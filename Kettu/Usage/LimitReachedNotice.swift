@@ -7,7 +7,7 @@ struct LimitReachedNotice: View {
   let model: SessionModel
   let session: SessionView
   let limit: PlanLimit
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   /// The used-up window that holds back the session's model, if one is.
   static func limit(_ model: SessionModel, _ session: SessionView) -> PlanLimit? {
@@ -25,6 +25,10 @@ struct LimitReachedNotice: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     TimelineView(.periodic(from: .now, by: 30)) { context in
       let now = context.date.timeIntervalSince1970 * 1000
       NoticeFrame {

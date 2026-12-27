@@ -70,7 +70,7 @@ struct RoutineStrip: View {
     }
     .frame(height: big ? 40 : 22)
     .contentShape(Rectangle())
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.size.width
     } action: {
       width = $0
@@ -90,11 +90,11 @@ private struct StripPicking: ViewModifier {
   func body(content: Content) -> some View {
     if let pick {
       content
-        .onTapGesture { point in
+        .usageTap { point in
           guard width > 0, !runs.isEmpty else { return }
           pick(runs[min(runs.count - 1, max(0, Int(point.x / width * CGFloat(slots))))])
         }
-        .sensoryFeedback(.selection, trigger: picked)
+        .kettuSensoryFeedback(.selection, trigger: picked)
         .accessibilityElement()
         .accessibilityLabel(Text("Past runs"))
         .accessibilityValue(value)
@@ -127,15 +127,16 @@ struct RoutineCard: View {
   private var off: Bool { !routine.enabled || routine.state == .off || routine.state == .done }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     TimelineView(.everyMinute) { context in
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 8) {
           RoutineMark(host: host, routine: routine, size: 20)
           // Large text has no room for both on a line.
-          let head =
-            type.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
-          head {
+          KettuAdaptiveStack(vertical: type.isAccessibilitySize, rowSpacing: 8, columnSpacing: 2) {
             Text(verbatim: routine.name).font(Typography.scaled(16, .medium, relativeTo: .callout))
               .foregroundStyle(Palette.ink)
               .lineLimit(type.isAccessibilitySize ? 2 : 1)
@@ -191,7 +192,7 @@ struct RoutineCard: View {
     case .waiting:
       guard let ask else { return (.chatQuestion, Palette.att, Text("Waiting for you")) }
       if case .permission(let tool) = ask, tool.toolKind == .fetch,
-        let site = URL(string: PermissionSubject.of(tool, folder: nil))?.host()
+        let site = URL(string: PermissionSubject.of(tool, folder: nil))?.kettuHost()
       {
         return (.chatQuestion, Palette.att, Text("Waiting for you: may it open \(site)?"))
       }

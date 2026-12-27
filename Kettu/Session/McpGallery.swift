@@ -23,6 +23,10 @@
     private var name: String { Self.pages[page % Self.pages.count] }
 
     var body: some View {
+      observingReads { observedContent }
+    }
+
+    @ViewBuilder private var observedContent: some View {
       VStack(spacing: 0) {
         HStack {
           Text(verbatim: name).font(.footnote.monospaced()).foregroundStyle(Palette.ink3)
@@ -56,7 +60,7 @@
         }
       }
       .task {
-        while !host.state.isConnected { try? await Task.sleep(for: .milliseconds(50)) }
+        while !host.state.isConnected { try? await Task.kettuSleep(for: .milliseconds(50)) }
         for id in ["folder", "agent", "info", "info-run"] { await host.session(id).open() }
       }
     }
@@ -119,7 +123,7 @@
         case "extension-switch":
           card(Self.extensionSwitch, agent).environment(\.answersInDock, true)
         case "extension-states":
-          ForEach(Self.extensionStates, id: \.id) { card($0, agent) }
+          ForEach(Self.extensionStates, id: \.id) { item in observingReads { card(item, agent) } }
           caption("A sub-agent's card, answered on the card")
           card(Self.skillCard, agent).environment(\.answersInDock, false)
         default:

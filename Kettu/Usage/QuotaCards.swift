@@ -208,14 +208,13 @@ extension PlanCard.Failure {
 
 /// The plan windows and balances the computers read outside their agents, and which of them count
 /// in the main ring, a choice of this device.
-@Observable
 final class QuotaSources {
   static let shared = QuotaSources()
   private static let ringKey = "quotaRingSources"
 
-  private(set) var byHost: [String: ExternalQuotas] = [:]
-  private(set) var ring: Set<String>
-  @ObservationIgnored private var asked: Set<String> = []
+  @KettuTracked private(set) var byHost: [String: ExternalQuotas] = [:]
+  @KettuTracked private(set) var ring: Set<String>
+  private var asked: Set<String> = []
 
   private init() {
     ring = Set(UserDefaults.standard.stringArray(forKey: Self.ringKey) ?? [])

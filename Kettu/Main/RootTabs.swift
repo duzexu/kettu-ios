@@ -14,63 +14,138 @@ struct RootTabs: View {
 
   /// The tabs stand in the system's column at the side of the window (`SideTabs`), not under the list.
   var barless = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.colorScheme) private var scheme
   @State private var tab = Choice.section(.home)
   @State private var startingNewSession = false
 
   var body: some View {
-    TabView(selection: $tab) {
-      Tab(value: Choice.section(.home)) {
-        root(.home) { StandingPage { HomeView() }.equatable() }
-      } label: {
-        TabIcon.view(.home, "Home", scheme: scheme)
-      }
-      Tab(value: Choice.section(.library)) {
-        root(.library) { StandingPage { LibraryView() }.equatable() }
-      } label: {
-        TabIcon.view(.library, "Library", mark: app.tabMark(.library), scheme: scheme)
-      }
-      Tab(value: Choice.section(.routines)) {
-        root(.routines) { StandingPage { RoutinesView(root: true) }.equatable() }
-      } label: {
-        TabIcon.view(.routines, "Routines", mark: app.tabMark(.routines), scheme: scheme)
-      }
-      Tab(value: Choice.section(.computers)) {
-        root(.computers) { StandingPage { ComputersTab() }.equatable() }
-      } label: {
-        TabIcon.view(.laptop, "Computers", scheme: scheme)
-      }
-      // New session is the separate round button and never stays chosen.
-      Tab(value: Choice.newSession, role: Self.separate) {
-        Color.clear
-      } label: {
-        TabIcon.view(.newSession, "New session", scheme: scheme)
-      }
-    }
     // The chosen tab is ink on the selected gray; the pages keep the blue tint.
-    .tint(Palette.ink)
-    .toolbar(.hidden, for: .navigationBar)
-    .kettuTabBarMinimizeOnScrollDown()
-    .requestBarAccessory(!barless)
-    .onChange(of: tab) { old, new in
-      switch new {
-      case .section(let section):
-        app.section = section
-        if startingNewSession {
-          startingNewSession = false
-          app.startNewSession()
+    observingProperties([app.requests.digestChanges]) { tabs }
+      .tint(Palette.ink)
+      .kettuTabRootNavigationBarHidden()
+      .kettuTabBarMinimizeOnScrollDown()
+      .requestBarAccessory(!barless)
+      .kettuOnChange(of: tab) { old, new in
+        switch new {
+        case .section(let section):
+          app.section = section
+          if startingNewSession {
+            startingNewSession = false
+            app.startNewSession()
+          }
+        case .newSession:
+          // Switching back inside the change itself left the section's stack with the tab bar over
+          // its pushed pages and without their top inset, so the tabs go back on the next turn and
+          // New session is pushed once they are there.
+          startingNewSession = true
+          DispatchQueue.main.async { tab = old }
         }
-      case .newSession:
-        // Switching back inside the change itself left the section's stack with the tab bar over
-        // its pushed pages and without their top inset, so the tabs go back on the next turn and
-        // New session is pushed once they are there.
-        startingNewSession = true
-        DispatchQueue.main.async { tab = old }
+      }
+      .kettuOnChange(of: app.section, initial: true) { tab = .section(app.section) }
+  }
+
+  // Tab and TabRole require iOS 18. Both containers use the same pages, icons and selection.
+  @ViewBuilder private var tabs: some View {
+    if #available(iOS 18.0, *) {
+      TabView(selection: $tab) {
+        Tab(value: Choice.section(.home)) {
+          homePage
+        } label: {
+          homeIcon
+        }
+        Tab(value: Choice.section(.library)) {
+          libraryPage
+        } label: {
+          libraryIcon
+        }
+        Tab(value: Choice.section(.routines)) {
+          routinesPage
+        } label: {
+          routinesIcon
+        }
+        Tab(value: Choice.section(.computers)) {
+          computersPage
+        } label: {
+          computersIcon
+        }
+        Tab(value: Choice.newSession, role: Self.separate) {
+          Color.clear
+        } label: {
+          newSessionIcon
+        }
+      }
+    } else {
+      TabView(selection: legacySelection) {
+        homePage.tabItem { homeIcon }.tag(Choice.section(.home))
+        libraryPage.tabItem { libraryIcon }.tag(Choice.section(.library))
+        routinesPage.tabItem { routinesIcon }.tag(Choice.section(.routines))
+        computersPage.tabItem { computersIcon }.tag(Choice.section(.computers))
+        if #available(iOS 16.0, *) {
+          Color.clear.tabItem { newSessionIcon }.tag(Choice.newSession)
+        }
       }
     }
-    .onChange(of: app.section, initial: true) { tab = .section(app.section) }
   }
+
+  // On iOS 15 the separate button triggers the same tab change, but the
+  // visible page stays put while the original handler restores the section.
+  private var legacySelection: Binding<Choice> {
+    if #available(iOS 16.0, *) { return $tab }
+    return Binding(get: { tab == .newSession ? .section(app.section) : tab }, set: { tab = $0 })
+  }
+
+  private var floatingTabs: some View {
+    HStack(spacing: 8) {
+      HStack(spacing: 0) {
+        sectionButton(.home) { homeIcon }
+        sectionButton(.library) { libraryIcon }
+        sectionButton(.routines) { routinesIcon }
+        sectionButton(.computers) { computersIcon }
+      }
+      .padding(4)
+      .kettuGlass(in: Capsule())
+      Button {
+        tab = .newSession
+      } label: {
+        newSessionIcon
+          .frame(width: 62, height: 62)
+          .contentShape(Circle())
+      }
+      .kettuGlass(in: Circle(), interactive: true)
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(Palette.ink)
+    .frame(maxWidth: 520)
+    .padding(.horizontal, 21)
+    .frame(maxWidth: .infinity)
+  }
+
+  private func sectionButton(_ section: AppSection, @ViewBuilder icon: () -> some View) -> some View {
+    let selected = legacySelection.wrappedValue == .section(section)
+    return Button {
+      tab = .section(section)
+    } label: {
+      icon()
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .background { if selected { Capsule().fill(Palette.ink.opacity(0.08)) } }
+        .contentShape(Rectangle())
+    }
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private var homePage: some View { root(.home) { StandingPage { HomeView() }.equatable() } }
+  private var libraryPage: some View { root(.library) { StandingPage { LibraryView() }.equatable() } }
+  private var routinesPage: some View { root(.routines) { StandingPage { RoutinesView(root: true) }.equatable() } }
+  private var computersPage: some View { root(.computers) { StandingPage { ComputersTab() }.equatable() } }
+
+  private var homeIcon: some View { TabIcon.view(.home, "Home", scheme: scheme) }
+  private var libraryIcon: some View { TabIcon.view(.library, "Library", mark: app.tabMark(.library), scheme: scheme) }
+  private var routinesIcon: some View {
+    TabIcon.view(.routines, "Routines", mark: app.tabMark(.routines), scheme: scheme)
+  }
+  private var computersIcon: some View { TabIcon.view(.laptop, "Computers", scheme: scheme) }
+  private var newSessionIcon: some View { TabIcon.view(.newSession, "New session", scheme: scheme) }
 
   /// Wraps a tab root with the page blue tint (since `TabView` uses `Palette.ink` for the selected
   /// tab item) and the fallback bottom request bar inset only when the system tab bar cannot host
@@ -79,9 +154,32 @@ struct RootTabs: View {
   @ViewBuilder
   private func root<Content: View>(_ section: AppSection, @ViewBuilder _ content: () -> Content) -> some View {
     let page = content().tint(Palette.control).measuresTabBar(section)
-    if barless {
+    if #unavailable(iOS 16.0) {
+      // TabView on iOS 15 does not reliably forward an outer bottom inset to
+      // its lists. Reserve the bar inside each page, below any request bar.
+      GeometryReader { proxy in
+        page.requestBarInset(true)
+          .safeAreaInset(edge: .bottom, spacing: barless ? 0 : 8) {
+            if !barless {
+              let ground = section == .library || section == .routines ? Palette.desk : Palette.app
+              floatingTabs
+                .padding(.bottom, max(-13, 12 - proxy.safeAreaInsets.bottom))
+                .background {
+                  LinearGradient(
+                    colors: [ground.opacity(0), ground.opacity(0.65), ground],
+                    startPoint: .top, endPoint: .bottom
+                  )
+                  .ignoresSafeArea(.container, edges: .bottom)
+                  .allowsHitTesting(false)
+                }
+            }
+          }
+          .kettuReplacedTabBar()
+      }
+      .ignoresSafeArea(.keyboard, edges: .bottom)
+    } else if barless {
       page.requestBarInset(true)
-        .toolbar(.hidden, for: .tabBar)
+        .kettuHiddenTabBar()
     } else if RequestBarPlace.inTabBar {
       page
     } else {
@@ -91,6 +189,7 @@ struct RootTabs: View {
 
   /// iOS 27+ 用 `.prominent`、iOS 26 用 `.search` 将新建会话拆成独立悬浮圆钮；
   /// iOS 18 底栏不支持分离角色，返回 `nil` 作为常规第 5 个标签触发新建会话。
+  @available(iOS 18.0, *)
   private static var separate: TabRole? {
     #if compiler(>=6.4)
       if #available(iOS 27.0, *) {
@@ -108,13 +207,17 @@ struct RootTabs: View {
 /// The same tabs standing in the column an open iPhone Duo on its side keeps for the time and the
 /// page's buttons. A tab bar there would belong to the list and lie under the page.
 struct SideTabs: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.colorScheme) private var scheme
   @Namespace private var chosen
 
   private static let width: CGFloat = 48
 
   var body: some View {
+    observingProperties([app.requests.digestChanges]) { tabColumn }
+  }
+
+  @ViewBuilder private var tabColumn: some View {
     VStack(spacing: 12) {
       VStack(spacing: 0) {
         tab(.home) { TabIcon.view(.home, "Home", scheme: scheme) }
@@ -164,13 +267,14 @@ struct SideTabs: View {
 /// The tabs filling the window, in one `NavigationStack` around them so a pushed page covers the
 /// tab bar natively and going back slides it in again from the first frame.
 struct TabsMain: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var showingShortcuts = false
 
   var body: some View {
-    NavigationStack(path: Binding(get: { app.paths[.home] ?? [] }, set: { app.paths[.home] = $0 })) {
+    KettuPathStack(path: Binding(get: { app.paths[.home] ?? [] }, set: { app.paths[.home] = $0 })) {
       RootTabs()
-        .navigationDestination(for: AppRoute.self) { RouteView(route: $0) }
+    } destination: {
+      RouteView(route: $0)
     }
     .tint(Palette.control)
     .kettuKeyboardShortcuts(

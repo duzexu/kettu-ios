@@ -91,11 +91,100 @@ extension View {
   /// The kit's sheet look: its own ground, the white card or the gray desk for a grouped one,
   /// with the system's grabber.
   func kettuSheet(desk: Bool = false) -> some View {
-    popHost()
-      .presentationBackground(desk ? Palette.desk : Palette.card)
-      .presentationDragIndicator(.visible)
-      // iOS 26 适配大圆角浮动卡片风格，iOS 18 贴边面板采用更协调的 24pt 圆角。
-      .presentationCornerRadius(kettuSheetCornerRadius)
+    popHost().kettuSheetSurface(desk ? Palette.desk : Palette.card, radius: kettuSheetCornerRadius)
+  }
+
+  @ViewBuilder
+  func kettuSheetSurface(_ color: Color, radius: CGFloat? = nil) -> some View {
+    if #available(iOS 16.4, *) {
+      if let radius {
+        presentationBackground(color)
+          .presentationDragIndicator(.visible)
+          .presentationCornerRadius(radius)
+      } else {
+        presentationDragIndicator(.visible).presentationBackground(color)
+      }
+    } else {
+      background(color.ignoresSafeArea())
+        .background(SheetSurface(color: UIColor(color), radius: radius))
+    }
+  }
+
+  /// Large is the default. Only sheets that also offer medium need a UIKit override on iOS 15.
+  @ViewBuilder
+  func kettuSheetSizes(includesMedium: Bool = false) -> some View {
+    if #available(iOS 16.0, *) {
+      presentationDetents(includesMedium ? [.medium, .large] : [.large])
+    } else if includesMedium {
+      background(SheetDetents())
+    } else {
+      self
+    }
+  }
+
+  /// UIKit on iOS 15 offers medium and large detents only. Allow expansion for
+  /// longer content and use the full height in compact vertical size classes.
+  @ViewBuilder
+  func kettuSheetHeight(_ height: CGFloat) -> some View {
+    if #available(iOS 16.0, *) {
+      presentationDetents([.height(height)])
+    } else {
+      background(SheetDetents())
+    }
+  }
+}
+
+private struct SheetSurface: UIViewControllerRepresentable {
+  let color: UIColor
+  let radius: CGFloat?
+
+  func makeUIViewController(context: Context) -> SheetProbe { SheetProbe() }
+
+  func updateUIViewController(_ controller: SheetProbe, context: Context) {
+    controller.configure = { sheet in
+      sheet.prefersGrabberVisible = true
+      if let radius { sheet.preferredCornerRadius = radius }
+      sheet.presentedViewController.view.backgroundColor = color
+    }
+  }
+}
+
+struct SheetDetents: UIViewControllerRepresentable {
+  func makeUIViewController(context: Context) -> SheetProbe { SheetProbe() }
+
+  func updateUIViewController(_ controller: SheetProbe, context: Context) {
+    controller.configure = { sheet in
+      sheet.detents = [.medium(), .large()]
+    }
+  }
+}
+
+/// Stay in the containing presentation. Do not look through a window or a
+/// presenting controller, which may belong to a different sheet.
+final class SheetProbe: UIViewController {
+  var configure: ((UISheetPresentationController) -> Void)? {
+    didSet { apply() }
+  }
+
+  override func didMove(toParent parent: UIViewController?) {
+    super.didMove(toParent: parent)
+    apply()
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    apply()
+  }
+
+  private func apply() {
+    var ancestor = parent
+    while let controller = ancestor {
+      if controller.presentingViewController != nil, controller.parent == nil {
+        if let sheet = controller.sheetPresentationController { configure?(sheet) }
+        return
+      }
+      ancestor = controller.parent
+    }
   }
 }
 
@@ -170,5 +259,30 @@ extension ButtonStyle where Self == KettuButtonStyle {
   /// An answer on a request card: 42 points high, radius 13, stretched.
   static func card(_ kind: KettuButtonStyle.Kind) -> KettuButtonStyle {
     KettuButtonStyle(kind: kind, size: .regular, fill: true, card: true)
+  }
+}
+
+extension View {
+  @ViewBuilder func kettuSheetFraction(_ fraction: CGFloat) -> some View {
+    if #available(iOS 16.0, *) {
+      presentationDetents([.fraction(fraction), .large])
+    } else {
+      kettuSheetSizes(includesMedium: true)
+    }
+  }
+
+  @ViewBuilder func kettuSheetGrabber() -> some View {
+    if #available(iOS 16.0, *) {
+      presentationDragIndicator(.visible)
+    } else {
+      background(SheetGrabber())
+    }
+  }
+}
+
+private struct SheetGrabber: UIViewControllerRepresentable {
+  func makeUIViewController(context: Context) -> SheetProbe { SheetProbe() }
+  func updateUIViewController(_ controller: SheetProbe, context: Context) {
+    controller.configure = { $0.prefersGrabberVisible = true }
   }
 }

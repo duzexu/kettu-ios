@@ -11,6 +11,10 @@ struct RolesPage: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let custom = (roles?.roles ?? []).filter { $0.origin == .user }
     let plugins = (roles?.roles ?? []).filter { $0.origin != .user }
     Form {
@@ -70,7 +74,7 @@ struct RolesPage: View {
             SetRow(Text(starter.title), note: Text(starter.line), lead: .icon(starter.icon)) {
               Button("Use") { editing = RoleEdit(starter: starter, taken: taken) }
                 .buttonStyle(.secondary(.small))
-                .accessibilityLabel(Text("Use \(String(localized: starter.title))"))
+                .accessibilityLabel(Text("Use \(starter.title.string)"))
             }
           }
         } header: {
@@ -80,12 +84,10 @@ struct RolesPage: View {
     }
     .disabled(roles != nil && !host.state.isConnected)
     .formPage(Text("Roles"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if roles != nil {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("New role", image: .plus) { editing = RoleEdit(taken: taken) }
-            .disabled(!host.state.isConnected)
-        }
+        Button("New role", image: .plus) { editing = RoleEdit(taken: taken) }
+          .disabled(!host.state.isConnected)
       }
     }
     .refreshable { await read() }
@@ -152,9 +154,9 @@ struct RolesPage: View {
 struct RoleStarter: Identifiable {
   let slug: String
   let icon: ImageResource
-  let title: LocalizedStringResource
-  let line: LocalizedStringResource
-  let body: LocalizedStringResource
+  let title: KettuTextResource
+  let line: KettuTextResource
+  let body: KettuTextResource
 
   var id: String { slug }
 
@@ -210,8 +212,8 @@ struct RoleEdit: Identifiable {
 
   init(starter: RoleStarter, taken: Set<String>) {
     draft = RoleDraft(
-      slug: "", title: String(localized: starter.title), description: String(localized: starter.line),
-      body: String(localized: starter.body))
+      slug: "", title: starter.title.string, description: starter.line.string,
+      body: starter.body.string)
     self.taken = taken
   }
 }
@@ -243,7 +245,11 @@ private struct RoleEditor: View {
   }
 
   var body: some View {
-    NavigationStack {
+    observingProperties([host.$agentOptions, host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
       Form {
         Section {
           SetField(Text("Name"), prompt: Text("Code Reviewer"), text: $draft.title)
@@ -251,14 +257,13 @@ private struct RoleEditor: View {
         }
         runsWith
         Section {
-          TextField(
-            "Role instructions", text: $draft.body,
-            prompt: Text("Who it is, what it looks at first, and how it answers").foregroundStyle(Palette.faint),
-            axis: .vertical
+          KettuMultilineField(
+            Text("Role instructions"), text: $draft.body,
+            prompt: Text("Who it is, what it looks at first, and how it answers").kettuTextColor(Palette.faint),
+            lines: 8...
           )
           .font(Typography.body)
           .foregroundStyle(Palette.ink)
-          .lineLimit(8...)
           .lineSpacing(2)
         } header: {
           SetHead(title: Text("Role instructions")) {
@@ -273,7 +278,7 @@ private struct RoleEditor: View {
         }
       }
       .formPage(edit.slug == nil ? Text("New role") : Text(verbatim: title))
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {

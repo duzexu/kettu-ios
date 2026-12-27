@@ -1,28 +1,39 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
+
+@available(iOS 17.0, *)
+extension HostPlugins: Observable {}
 
 /// One host's Kettu plugins as the Marketplace, the composer, New session and the thread show them:
 /// what is installed, and what the plugins and the user's own folder give the slash list, the `@`
 /// menu, New session's roles and the links in replies. Read when a screen that needs it appears,
 /// and again on `plugins.changed` and each connection while one does. A host before plugins says
 /// so once per connection, and its screens show what they showed before.
-@Observable
 @MainActor
-final class HostPlugins {
+final class HostPlugins: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $installed, $refs, $commands, $roles, $own,
+        $loaded, $error, $supported,
+      ].compactMap { $0 })
+  }
+
   let host: HostModel
-  private(set) var installed: [InstalledKettuPlugin] = []
-  private(set) var refs: [PluginRefSource] = []
-  private(set) var commands: [KettuCommand] = []
-  private(set) var roles: [KettuRole] = []
+  @KettuTracked private(set) var installed: [InstalledKettuPlugin] = []
+  @KettuTracked private(set) var refs: [PluginRefSource] = []
+  @KettuTracked private(set) var commands: [KettuCommand] = []
+  @KettuTracked private(set) var roles: [KettuRole] = []
   /// The plugins the agents keep themselves, which Kettu only lists; read when the Marketplace asks.
-  private(set) var own: AgentOwnPlugins?
-  private(set) var loaded = false
-  private(set) var error: String?
+  @KettuTracked private(set) var own: AgentOwnPlugins? = nil
+  @KettuTracked private(set) var loaded = false
+  @KettuTracked private(set) var error: String? = nil
   /// False once the host said it does not know plugins.
-  private(set) var supported = true
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var following: Task<Void, Never>?
+  @KettuTracked private(set) var supported = true
+  private var followers = 0
+  private var following: Task<Void, Never>?
 
   private static var all: [String: HostPlugins] = [:]
 
@@ -79,7 +90,7 @@ final class HostPlugins {
       following = Task { [weak self] in await self?.run() }
     }
     // Held until the screen goes, which cancels this task.
-    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     followers -= 1
     if followers == 0 {
       following?.cancel()

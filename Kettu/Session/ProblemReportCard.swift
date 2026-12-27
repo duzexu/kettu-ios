@@ -12,12 +12,16 @@ struct ProblemReportCard: View {
   /// Drawn as the dock's answer: Don't send, Edit… and Send.
   var dock = false
   @Environment(\.answersInDock) private var inDock
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var busy: String?
   @State private var saving: ZipDocument?
   @State private var failure: String?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if dock { dockBody } else { card }
     }
@@ -36,7 +40,7 @@ struct ProblemReportCard: View {
   private var dockBody: some View {
     AnswerDock {
       DockHead(icon: .bug) {
-        Text("Send \(Text(verbatim: entry.title).fontWeight(.semibold).foregroundStyle(Palette.ink)) to Kettu")
+        Text("Send \(Text(verbatim: entry.title).fontWeight(.semibold).kettuTextColor(Palette.ink)) to Kettu")
       } trail: {
         EmptyView()
       }
@@ -192,6 +196,10 @@ struct ProblemReportLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(
       entry.outcome == .skipped ? .no : .ok, title, subject: entry.title, device: model.otherDevice(entry.device))
   }

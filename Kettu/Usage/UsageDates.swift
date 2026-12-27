@@ -29,12 +29,13 @@ struct UsageDatesDrawer: View {
   var body: some View {
     VStack(spacing: 0) {
       UsageDrawerHead(title: Text("Dates")) {
-        Button("Apply") {
+        Button {
           guard let from, let to else { return }
           apply(DayRange(from: from, to: to))
           putAway()
+        } label: {
+          Text("Apply").fontWeight(.semibold)
         }
-        .fontWeight(.semibold)
         .frame(minHeight: 44).contentShape(Rectangle())
         .disabled(to == nil)
         .opacity(to == nil ? 0.35 : 1)
@@ -51,8 +52,8 @@ struct UsageDatesDrawer: View {
       .padding(.horizontal, 16)
     }
     .drawerHeight(.fit)
-    .sensoryFeedback(.selection, trigger: from)
-    .sensoryFeedback(.selection, trigger: to)
+    .kettuSensoryFeedback(.selection, trigger: from)
+    .kettuSensoryFeedback(.selection, trigger: to)
   }
 
   // MARK: Periods
@@ -180,7 +181,7 @@ struct UsageDatesDrawer: View {
         .frame(maxWidth: .infinity, minHeight: 44)
         .background {
           if inside {
-            UnevenRoundedRectangle(
+            KettuUnevenRoundedRectangle(
               topLeadingRadius: starts ? 19 : 0, bottomLeadingRadius: starts ? 19 : 0,
               bottomTrailingRadius: ends ? 19 : 0, topTrailingRadius: ends ? 19 : 0
             )

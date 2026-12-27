@@ -43,7 +43,7 @@
       switch method {
       case "remoteDesktop.open":
         Task { [events] in
-          try? await Task.sleep(for: .milliseconds(300))
+          try? await Task.kettuSleep(for: .milliseconds(300))
           let picture = await DesktopPicture.jpeg()
           for seq in 1...600 {
             events.yield(
@@ -51,7 +51,7 @@
                 "type": "remoteDesktop.frame", "viewerId": "g-viewer", "kind": "jpeg", "seq": .int(seq),
                 "width": 1512, "height": 982, "displayIndex": 0, "cursorIncluded": true, "data": .bytes(picture),
               ]))
-            try? await Task.sleep(for: .milliseconds(seq < 4 ? 60 : 1000))
+            try? await Task.kettuSleep(for: .milliseconds(seq < 4 ? 60 : 1000))
           }
         }
         return [
@@ -162,7 +162,7 @@
         watching = Task {
           let until = Date.now.addingTimeInterval(HostLoadProtocol.lease)
           while !Task.isCancelled, Date.now < until {
-            try? await Task.sleep(for: .seconds(HostLoadProtocol.read))
+            try? await Task.kettuSleep(for: .seconds(HostLoadProtocol.read))
             guard !Task.isCancelled else { return }
             send(load())
           }

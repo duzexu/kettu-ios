@@ -29,7 +29,8 @@ public enum IslandMotion: String, Codable, CaseIterable, Hashable, Sendable {
 extension AppGroupFile {
   public static func islandMotion(in folder: URL) -> Self where Value == IslandMotion {
     Self(
-      url: folder.appending(path: "island-motion.json"), protection: .completeFileProtectionUntilFirstUserAuthentication
+      url: folder.kettuAppendingLocal(path: "island-motion.json"),
+      protection: .completeFileProtectionUntilFirstUserAuthentication
     )
   }
 }

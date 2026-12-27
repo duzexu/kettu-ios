@@ -109,8 +109,9 @@ struct ModeButton: View {
 
   var body: some View {
     PopButton(items: items) {
-      ViewThatFits(in: .horizontal) {
+      KettuHorizontalFit {
         ModeChipLabel(mode: mode)
+      } narrow: {
         ModeChipLabel(mode: mode, compact: true)
       }
     }

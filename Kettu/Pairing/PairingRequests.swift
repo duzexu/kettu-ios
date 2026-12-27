@@ -1,11 +1,14 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension PairingRequests: Observable {}
+
 /// The requests of the owner's account to join a computer this iPhone may use, which it answers as
 /// the computer's own window does, and the notices of devices that joined one. Every computer
 /// sends them to each device it welcomed; the first answer counts, and the others close.
-@Observable
 final class PairingRequests {
   /// One request waiting on one computer.
   struct Waiting: Hashable {
@@ -32,24 +35,24 @@ final class PairingRequests {
     var formattedCode: String { "\(code.prefix(3)) \(code.suffix(3))" }
   }
 
-  private(set) var waiting: [Waiting] = []
-  @ObservationIgnored weak var app: AppModel?
+  @KettuTracked private(set) var waiting: [Waiting] = []
+  weak var app: AppModel?
   /// Background timer that expires dismissed or active pending requests when their deadline passes.
-  @ObservationIgnored private var expirationTask: Task<Void, Never>?
+  private var expirationTask: Task<Void, Never>?
   /// The requests this iPhone added, by computer and device name, so their joined notice is not
   /// shown again.
-  @ObservationIgnored private var added: [(id: UUID, hostId: String, name: String, at: Date)] = []
+  private var added: [(id: UUID, hostId: String, name: String, at: Date)] = []
   /// What this iPhone answered itself, by request: whether it added and the device name used.
-  @ObservationIgnored private var answered: [String: (add: Bool, name: String)] = [:]
+  private var answered: [String: (add: Bool, name: String)] = [:]
   /// Requests the user swiped away on this device without answering the host.
-  private var dismissed: Set<String> = []
+  @KettuTracked private var dismissed: Set<String> = []
   /// Devices that just joined, so one notice can offer to remove a device from every computer it
   /// joined at once; a device's id is the same on each.
-  @ObservationIgnored private var joins: [(host: HostModel, device: JoinedDevice, at: Date)] = []
+  private var joins: [(host: HostModel, device: JoinedDevice, at: Date)] = []
   /// A request added on another device a moment ago, by its computers, whose joined notice keeps
   /// its words. The two are matched by computer, as a request names the device as it asked and the
   /// notice as it was added.
-  @ObservationIgnored private var addedElsewhere: (hostIds: Set<String>, message: String, at: Date)?
+  private var addedElsewhere: (hostIds: Set<String>, message: String, at: Date)?
 
   /// The first visible card, which the sheet shows: the one asked for, else the oldest.
   var front: Card? {
@@ -61,7 +64,9 @@ final class PairingRequests {
     cards.filter { isDismissed($0) }
   }
   /// The computer whose request was asked for, from a notification or its row in Computers.
-  private var forward: String?
+  @KettuTracked private var forward: String? = nil
+
+  var cardChanges: [ObservableObjectPublisher?] { [$waiting, $dismissed, $forward] }
 
   /// Shows the request that waits on the computer first, fetching from the host if connected.
   func bringForward(_ hostId: String) {
@@ -100,7 +105,7 @@ final class PairingRequests {
     let delay = max(0, soonest / 1000 - Date.now.timeIntervalSince1970)
     expirationTask = Task { [weak self] in
       if delay > 0 {
-        try? await Task.sleep(for: .seconds(delay + 0.2))
+        try? await Task.kettuSleep(for: .seconds(delay + 0.2))
       }
       guard !Task.isCancelled else { return }
       self?.expire()

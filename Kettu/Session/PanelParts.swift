@@ -98,6 +98,6 @@ struct PanelRowStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .contentShape(Rectangle())
-      .background(configuration.isPressed || selected ? Palette.selected : .clear)
+      .background(configuration.kettuRowPressed || selected ? Palette.selected : .clear)
   }
 }

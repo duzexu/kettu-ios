@@ -22,12 +22,17 @@ enum StarInk {
 /// then the star filled in fox orange and Starred, with a burst when it was starred here. ↗ when
 /// it opens the repository in Safari instead.
 struct StarButton: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var small = false
   var wide = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.openURL) private var openURL
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let phase = app.star.phase(app)
     let browser = app.star.via(app) == nil
     Button {
@@ -45,10 +50,10 @@ struct StarButton: View {
         case .starred: Text("Starred")
         }
         if browser && phase == .idle {
-          Image(icon: .external).font(Typography.icon(small ? 13 : 15)).foregroundStyle(Palette.faint)
+          Image(icon: .external).font(Typography.icon(small ? 13 : 15)).foregroundStyle(surfaceColors.faint)
         }
       }
-      .foregroundStyle(phase == .starring ? Palette.ink2 : Palette.ink)
+      .foregroundStyle(phase == .starring ? surfaceColors.ink2 : surfaceColors.ink)
       .frame(maxWidth: wide ? .infinity : nil)
       .fixedSize(horizontal: !wide, vertical: false)
     }
@@ -61,9 +66,10 @@ struct StarButton: View {
 /// The fox-orange star, hollow until starred; it pops and throws a burst of small stars when the
 /// star was made while it is on screen.
 struct StarGlyph: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let on: Bool
   var size: CGFloat = 14
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var seen: Int?
   @State private var thrown = false
@@ -71,7 +77,7 @@ struct StarGlyph: View {
   var body: some View {
     Image(icon: on ? .starFill : .star)
       .font(Typography.icon(size))
-      .foregroundStyle(Palette.attDot)
+      .foregroundStyle(surfaceColors.attDot)
       .scaleEffect(thrown && !reduceMotion ? 1.25 : 1)
       .overlay {
         if !reduceMotion {
@@ -80,7 +86,7 @@ struct StarGlyph: View {
             let reach = thrown ? (index.isMultiple(of: 2) ? 20.0 : 14.0) : 0
             Image(icon: .star)
               .font(.system(size: index.isMultiple(of: 3) ? 8 : 6))
-              .foregroundStyle(index.isMultiple(of: 2) ? Palette.limitWarn : Palette.attDot)
+              .foregroundStyle(index.isMultiple(of: 2) ? surfaceColors.limitWarn : surfaceColors.attDot)
               .offset(x: cos(angle) * reach, y: sin(angle) * reach)
               .opacity(thrown ? 0 : 1)
               .opacity(seen.map { app.star.burst > $0 } ?? false ? 1 : 0)
@@ -88,7 +94,7 @@ struct StarGlyph: View {
         }
       }
       .onAppear { seen = app.star.burst }
-      .onChange(of: app.star.burst) { _, _ in
+      .kettuOnChange(of: app.star.burst) { _, _ in
         guard !reduceMotion else { return }
         thrown = false
         withAnimation(.spring(response: 0.42, dampingFraction: 0.55)) { thrown = true }
@@ -100,9 +106,13 @@ struct StarGlyph: View {
 /// ask with its last half in a warm gradient, and a Star button over a soft fox glow at the card's
 /// bottom. The whole card is not a button.
 struct StarCard: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let done = app.star.phase(app) == .starred
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 7) {
@@ -124,14 +134,20 @@ struct StarCard: View {
       Group {
         if done {
           Text("Thanks for the star!").fontWeight(.medium).foregroundStyle(StarInk.warm)
-        } else {
+        } else if #available(iOS 17.0, *) {
           Text(
             "\(Text("If you like Kettu, "))\(Text("give it a star.").fontWeight(.medium).foregroundStyle(StarInk.warm))"
           )
+        } else {
+          // Before styled Text runs, let only the suffix inherit the gradient.
+          Text(
+            "\(Text("If you like Kettu, ").foregroundColor(Palette.ink))\(Text("give it a star.").fontWeight(.medium))"
+          )
+          .foregroundStyle(StarInk.warm)
         }
       }
       .font(Typography.scaled(16, relativeTo: .callout))
-      .contentTransition(.opacity)
+      .kettuOpacityTransition()
       .padding(.top, 6)
       .padding(.bottom, 12)
       StarButton(wide: true)
@@ -183,9 +199,13 @@ extension StarPrompt {
 /// New session's quiet line over the composer while nothing is typed: GitHub's mark, a short
 /// line, a small Star and a faint close that always shows, since a phone has no hover.
 struct StarLine: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let done = app.star.phase(app) == .starred
     HStack(spacing: 7) {
       GitHubMark(size: 14).foregroundStyle(Palette.ink3)
@@ -213,11 +233,12 @@ struct StarLine: View {
 /// The block at the end of onboarding: GitHub's mark, Kettu is free and open source, and Star.
 /// Not starring goes on as usual.
 struct StarBlock: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var body: some View {
     HStack(spacing: 12) {
       GitHubMark(size: 17)
         .frame(width: 30, height: 30)
-        .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(surfaceColors.subtle, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       VStack(alignment: .leading, spacing: 1) {
         Text("Kettu is free and open source").fontWeight(.medium)
         Text("A star on GitHub helps others find it.").font(.subheadline).foregroundStyle(.secondary)

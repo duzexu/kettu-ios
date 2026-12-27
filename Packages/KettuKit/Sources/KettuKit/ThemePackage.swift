@@ -256,7 +256,7 @@ public enum KettuThemePath {
           return ThemeFileError(code: "unsafe-svg", file: file, line: line)
         }
         let header = text[searchStart..<endRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        if sawRoot || header.firstMatch(of: /^(?i:xml)(?:\s|$)/) == nil {
+        if sawRoot || header.kettuFirstMatch(of: #"^(?i:xml)(?:\s|$)"#) == nil {
           return ThemeFileError(code: "unsafe-svg", file: file, line: line)
         }
         pos = endRange.upperBound
@@ -308,10 +308,10 @@ public enum KettuThemePath {
       let tagInner = String(text[text.index(after: pos)..<cursor])
       let trimmedEnd = tagInner.trimmingCharacters(in: .whitespacesAndNewlines)
       let selfClosing = trimmedEnd.hasSuffix("/")
-      guard let nameMatch = tagInner.firstMatch(of: /^([A-Za-z_][A-Za-z0-9_.:-]*)/) else {
+      guard let nameMatch = tagInner.kettuFirstMatch(of: #"^([A-Za-z_][A-Za-z0-9_.:-]*)"#) else {
         return ThemeFileError(code: "unsafe-svg", file: file, line: line)
       }
-      let localTag = localXmlName(String(nameMatch.1))
+      let localTag = localXmlName(String(nameMatch[1]))
       if !sawRoot {
         guard localTag == "svg" else {
           return ThemeFileError(code: "unsafe-svg", file: file, line: line)
@@ -332,14 +332,14 @@ public enum KettuThemePath {
         if attrPos >= attrEnd { break }
         let slice = tagInner[attrPos..<attrEnd]
         guard
-          let attrMatch = slice.firstMatch(of: /^([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/)
+          let attrMatch = slice.kettuFirstMatch(of: #"^([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
         else {
           return ThemeFileError(code: "unsafe-svg", file: file, line: line)
         }
         attrPos = attrMatch.range.upperBound
-        let attrName = String(attrMatch.1).lowercased()
+        let attrName = String(attrMatch[1]).lowercased()
         let localAttr = localXmlName(attrName)
-        let rawVal = attrMatch.2.map(String.init) ?? attrMatch.3.map(String.init) ?? ""
+        let rawVal = attrMatch[optional: 2].map(String.init) ?? attrMatch[optional: 3].map(String.init) ?? ""
         let decodedVal = decodeXmlEntities(rawVal).trimmingCharacters(in: .whitespacesAndNewlines)
 
         if localAttr.hasPrefix("on") {
@@ -379,7 +379,8 @@ public enum KettuThemePath {
       // Validate inline <style> blocks.
       if localTag == "style" && !selfClosing {
         let remaining = text[pos...]
-        guard let closeMatch = remaining.firstMatch(of: /<\/\s*(?:[A-Za-z_][A-Za-z0-9_.-]*:)?(?i:style)\s*>/) else {
+        guard let closeMatch = remaining.kettuFirstMatch(of: #"<\/\s*(?:[A-Za-z_][A-Za-z0-9_.-]*:)?(?i:style)\s*>"#)
+        else {
           return ThemeFileError(code: "unsafe-svg", file: file, line: line)
         }
         let rawStyle = String(remaining[..<closeMatch.range.lowerBound])
@@ -461,7 +462,7 @@ public enum KettuThemePath {
   }
 
   private static func isSafeSvgFragment(_ value: String) -> Bool {
-    value.wholeMatch(of: /#[A-Za-z_][A-Za-z0-9_.:-]*/) != nil
+    value.kettuWholeMatch(of: #"#[A-Za-z_][A-Za-z0-9_.:-]*"#) != nil
   }
 
   private static func isDangerousSvgURI(_ compact: String) -> Bool {
@@ -472,8 +473,8 @@ public enum KettuThemePath {
   }
 
   private static func hasUnsafeSvgUrls(_ decodedValue: String) -> Bool {
-    for match in decodedValue.matches(of: /(?i:url)\s*\(([^)]*)\)/) {
-      var inner = String(match.1).trimmingCharacters(in: .whitespacesAndNewlines)
+    for match in decodedValue.kettuMatches(of: #"(?i:url)\s*\(([^)]*)\)"#) {
+      var inner = String(match[1]).trimmingCharacters(in: .whitespacesAndNewlines)
       if (inner.hasPrefix("\"") && inner.hasSuffix("\"")) || (inner.hasPrefix("'") && inner.hasSuffix("'")),
         inner.count >= 2
       {
@@ -485,15 +486,17 @@ public enum KettuThemePath {
   }
 
   private static func isSafeSvgCss(_ css: String) -> Bool {
-    let stripped = css.replacing(/(?i:url)\(\s*['"]?(#[A-Za-z_][A-Za-z0-9_.:-]*)['"]?\s*\)/, with: "none")
+    let stripped = css.kettuReplacing(#"(?i:url)\(\s*['"]?(#[A-Za-z_][A-Za-z0-9_.:-]*)['"]?\s*\)"#, with: "none")
     let lower = stripped.lowercased()
     if lower.contains("@import") || lower.contains("@charset") || lower.contains("expression(")
       || lower.contains("behavior:") || lower.contains("-moz-binding")
     {
       return false
     }
-    if stripped.firstMatch(of: /(?i:url)\s*\(/) != nil { return false }
-    if stripped.firstMatch(of: /(?i:javascript|vbscript|data|http|https|file|blob|ftp)\s*:/) != nil { return false }
+    if stripped.kettuFirstMatch(of: #"(?i:url)\s*\("#) != nil { return false }
+    if stripped.kettuFirstMatch(of: #"(?i:javascript|vbscript|data|http|https|file|blob|ftp)\s*:"#) != nil {
+      return false
+    }
     return true
   }
 
@@ -521,13 +524,15 @@ public enum KettuThemePath {
   private static func decodeXmlEntities(_ input: String) -> String {
     var result = ""
     var pos = input.startIndex
-    for match in input.matches(of: /&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/) {
+    for match in input.kettuMatches(of: #"&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));"#) {
       result += input[pos..<match.range.lowerBound]
-      if let dec = match.1, let code = UInt32(dec, radix: 10), code > 0, let scalar = UnicodeScalar(code) {
+      if let dec = match[optional: 1], let code = UInt32(dec, radix: 10), code > 0, let scalar = UnicodeScalar(code) {
         result.append(Character(scalar))
-      } else if let hex = match.2, let code = UInt32(hex, radix: 16), code > 0, let scalar = UnicodeScalar(code) {
+      } else if let hex = match[optional: 2], let code = UInt32(hex, radix: 16), code > 0,
+        let scalar = UnicodeScalar(code)
+      {
         result.append(Character(scalar))
-      } else if let named = match.3 {
+      } else if let named = match[optional: 3] {
         switch named {
         case "amp": result.append("&")
         case "lt": result.append("<")
@@ -1956,27 +1961,27 @@ public enum KettuThemeManifestParser {
   }
 
   private static func isValidSemver(_ version: String) -> Bool {
-    version.wholeMatch(of: /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/) != nil
+    version.kettuWholeMatch(of: #"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"#) != nil
   }
 
   private static func isValidCodeThemeName(_ name: String) -> Bool {
-    name.wholeMatch(of: /[a-z0-9-]{1,64}/) != nil
+    name.kettuWholeMatch(of: #"[a-z0-9-]{1,64}"#) != nil
   }
 
   private static func isValidFontFamily(_ name: String) -> Bool {
-    name.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9 _-]{0,63}/) != nil
+    name.kettuWholeMatch(of: #"[A-Za-z0-9][A-Za-z0-9 _-]{0,63}"#) != nil
   }
 
   private static func isValidIconKey(_ key: String) -> Bool {
-    key.wholeMatch(of: /[A-Za-z0-9._-]{1,64}/) != nil
+    key.kettuWholeMatch(of: #"[A-Za-z0-9._-]{1,64}"#) != nil
   }
 
   private static func isValidOptionIdentifier(_ raw: String) -> Bool {
-    raw.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}/) != nil
+    raw.kettuWholeMatch(of: #"[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}"#) != nil
   }
 
   private static func isValidLocaleKey(_ raw: String) -> Bool {
-    raw.wholeMatch(of: /[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}/) != nil
+    raw.kettuWholeMatch(of: #"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}"#) != nil
   }
 }
 

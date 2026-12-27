@@ -7,7 +7,7 @@ import SwiftUI
 /// What follows Add for a server that signs in: GitHub's device code entered here, or a browser
 /// sign-in finished on the computer, where its callback lands; or that it could not be checked.
 struct AddedServerSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let added: AddedServer
   @Environment(\.putAway) private var putAway
   @Environment(\.openURL) private var openURL
@@ -19,12 +19,16 @@ struct AddedServerSheet: View {
   /// named by the URL.
   private var service: String {
     if added.flow == "device" { return "GitHub" }
-    let parts = URL(string: server.spec.url ?? "")?.host()?.split(separator: ".").map(String.init) ?? []
+    let parts = URL(string: server.spec.url ?? "")?.kettuHost()?.split(separator: ".").map(String.init) ?? []
     let named = parts.dropLast().last { !["mcp", "api", "www", "app"].contains($0) } ?? parts.first ?? server.name
     return MarketText.title(named)
   }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       MarketSheetHead(title: String(localized: "Connect \(server.name)"))
       MarketSheetCard {
@@ -65,7 +69,7 @@ struct AddedServerSheet: View {
         done
       }
     }
-    .onChange(of: model.connecting) { _, now in
+    .kettuOnChange(of: model.connecting) { _, now in
       // Connected: the sheet closes and the page's toast says who can use it.
       if now == nil, added.flow == "device", model.toast != nil { putAway() }
     }
@@ -73,7 +77,7 @@ struct AddedServerSheet: View {
 
   private var shortURL: String {
     let url = server.spec.url ?? server.spec.runs
-    return url.replacing(/^https?:\/\//, with: "").replacing(/\/$/, with: "")
+    return url.kettuReplacing(#"^https?:\/\/"#, with: "").kettuReplacing(#"\/$"#, with: "")
   }
 
   private func note(_ text: Text) -> some View {
@@ -149,10 +153,14 @@ struct AddedServerSheet: View {
 /// Unified folder browser on the host: marks folders holding `plugin.json`, `SKILL.md`,
 /// a workflow `.yaml` file, or a `.mcpb` MCP bundle, and routes to the matching add flow.
 struct SkillFolderSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   var follow: (MarketSheet) -> Void = { _ in }
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HostFolderBrowser(
       host: model.host, action: "Choose", verb: "Inspects",
       note: Text(
@@ -181,7 +189,7 @@ struct SkillFolderSheet: View {
 
 /// Inspects a chosen folder on the host to decide whether it holds a plugin, skill, `.mcpb` bundle or workflow.
 private struct UnifiedFolderAddPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let path: String
   let follow: (MarketSheet) -> Void
   let close: () -> Void
@@ -224,7 +232,7 @@ private struct UnifiedFolderAddPage: View {
               }
             }
             .padding(.vertical, 4)
-            LabeledContent("Folder") {
+            KettuLabeledContent("Folder") {
               Text(verbatim: InstalledList.homeShort(path))
                 .font(Typography.mono(13, relativeTo: .footnote))
                 .lineLimit(1)
@@ -342,7 +350,7 @@ struct MarketGitHubAddSheet: View {
     }
   }
 
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let follow: (MarketSheet) -> Void
   @State private var kind: Kind = .skill
   @State private var url = ""
@@ -380,7 +388,7 @@ struct MarketGitHubAddSheet: View {
         submit()
       }
     }
-    .onChange(of: url) { _, next in
+    .kettuOnChange(of: url) { _, next in
       let low = next.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       if low.hasSuffix(".yaml") || low.hasSuffix(".yml") {
         kind = .workflow
@@ -440,7 +448,7 @@ struct MarketGitHubAddSheet: View {
 
 /// The skill a folder holds, as the computer read it, and the agents to give it to.
 private struct FolderSkillPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let path: String
   let close: () -> Void
   @State private var skill: MarketSkill?
@@ -449,6 +457,10 @@ private struct FolderSkillPage: View {
   @State private var busy = false
 
   var body: some View {
+    observingProperties([model.host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         if let skill {
@@ -471,7 +483,7 @@ private struct FolderSkillPage: View {
         } else {
           FormLoadingRow()
         }
-        LabeledContent {
+        KettuLabeledContent {
           Text(verbatim: InstalledList.homeShort(path)).font(Typography.mono(13.5, relativeTo: .footnote))
             .lineLimit(1).truncationMode(.head)
         } label: {
@@ -519,6 +531,7 @@ private struct FolderSkillPage: View {
           DotMatrix(phase: .chase, size: 16, tint: Palette.ink3)
         } else {
           Button("Add", image: .check, action: add)
+            .kettuBarIcon()
             .disabled(skill == nil || chosen.isEmpty)
         }
       }

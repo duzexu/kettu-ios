@@ -23,10 +23,10 @@ public struct GitHubReference: Hashable, Sendable {
   /// The pull request or issue a github.com link points into, such as its files tab or one of its
   /// comments; nil for any other link.
   public init?(link: URL) {
-    guard link.scheme == "https", link.port == nil, link.user() == nil, link.password() == nil,
-      let host = link.host(), host == "github.com" || host == "www.github.com"
+    guard link.scheme == "https", link.port == nil, link.kettuEncodedUser() == nil, link.kettuEncodedPassword() == nil,
+      let host = link.kettuHost(), host == "github.com" || host == "www.github.com"
     else { return nil }
-    let parts = link.path().split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+    let parts = link.kettuPath().split(separator: "/", omittingEmptySubsequences: false).dropFirst()
     guard parts.count >= 4 else { return nil }
     let (owner, repo, kind, digits) = (parts[1], parts[2], parts[3], parts[4])
     guard kind == "pull" || kind == "issues", digits.count <= 15, digits.allSatisfy(\.isASCII),

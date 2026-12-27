@@ -41,7 +41,7 @@ struct AgentPanel: View {
   @State private var hint: String?
   /// What was chosen for agents only looked at, by agent.
   @State private var picks: [String: [String: ConfigValue]] = [:]
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @ScaledMetric(relativeTo: .callout) private var height: CGFloat = 494
   @AppStorage(PlanLimitDisplayMode.storageKey) private var limitMode = PlanLimitDisplayMode.used
@@ -75,6 +75,10 @@ struct AgentPanel: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 0) {
       rail
       Rectangle().fill(Palette.line).frame(width: 0.5).ignoresSafeArea(edges: .bottom)
@@ -88,7 +92,7 @@ struct AgentPanel: View {
       .frame(maxWidth: .infinity)
     }
     .drawerHeight(.half(height), fill: Palette.panel)
-    .sensoryFeedback(.selection, trigger: place)
+    .kettuSensoryFeedback(.selection, trigger: place)
     .task { await host.refreshAgentOptions() }
   }
 
@@ -97,24 +101,27 @@ struct AgentPanel: View {
   private var rail: some View {
     VStack(spacing: 0) {
       ScrollViewReader { reader in
-        ScrollView {
-          VStack(spacing: 3) {
-            if pickRole != nil {
-              slot(.roles, label: String(localized: "Roles")) {
-                Image(icon: .userStar).font(Typography.icon(20)).foregroundStyle(Palette.ink2)
+        observingReads {
+          FittingScrollView(showsIndicators: false) {
+            VStack(spacing: 3) {
+              if pickRole != nil {
+                slot(.roles, label: String(localized: "Roles")) {
+                  Image(icon: .userStar).font(Typography.icon(20)).foregroundStyle(Palette.ink2)
+                }
+                Rectangle().fill(Palette.line).frame(width: 26, height: 0.5).padding(.vertical, 3)
               }
-              Rectangle().fill(Palette.line).frame(width: 26, height: 0.5).padding(.vertical, 3)
+              ForEach(agents) { item in
+                observingReads {
+                  slot(.agent(item.id), label: host.agentName(item.id)) { mark(item) }
+                }
+                .id(item.id)
+              }
             }
-            ForEach(agents) { item in
-              slot(.agent(item.id), label: host.agentName(item.id)) { mark(item) }.id(item.id)
-            }
+            .padding(.top, 16)
+            .padding(.bottom, 10)
           }
-          .padding(.top, 16)
-          .padding(.bottom, 10)
+          .onAppear { reader.scrollTo(agentId) }
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .onAppear { reader.scrollTo(agentId) }
       }
       Button {
         open(.agents)
@@ -255,33 +262,33 @@ struct AgentPanel: View {
 
   private func card(_ id: String, sources: ModelSources, short: [ModelSources.Entry], more: Int) -> some View {
     GeometryReader { proxy in
-      ScrollView {
-        VStack(spacing: 0) {
-          ForEach(short) { row($0, of: id, sources: sources) }
-          if more > 0 {
-            Button {
-              withAnimation(.snappy(duration: 0.26)) { showsMore = true }
-            } label: {
-              HStack(spacing: 6) {
-                Text("More models").foregroundStyle(Palette.ink2)
-                Spacer()
-                Text(more, format: .number).monospacedDigit().foregroundStyle(Palette.ink3)
-                Image(icon: .chevronRight).font(Typography.icon(13)).foregroundStyle(Palette.ink3)
+      observingReads {
+        FittingScrollView(showsIndicators: false) {
+          VStack(spacing: 0) {
+            ForEach(short) { row($0, of: id, sources: sources) }
+            if more > 0 {
+              Button {
+                withAnimation(.snappy(duration: 0.26)) { showsMore = true }
+              } label: {
+                HStack(spacing: 6) {
+                  Text("More models").foregroundStyle(Palette.ink2)
+                  Spacer()
+                  Text(more, format: .number).monospacedDigit().foregroundStyle(Palette.ink3)
+                  Image(icon: .chevronRight).font(Typography.icon(13)).foregroundStyle(Palette.ink3)
+                }
+                .font(Typography.scaled(15, relativeTo: .subheadline))
+                .padding(.horizontal, 13)
+                .frame(minHeight: 41)
+                .contentShape(Rectangle())
               }
-              .font(Typography.scaled(15, relativeTo: .subheadline))
-              .padding(.horizontal, 13)
-              .frame(minHeight: 41)
-              .contentShape(Rectangle())
+              .buttonStyle(RowPressStyle())
             }
-            .buttonStyle(RowPressStyle())
+            Spacer(minLength: 0)
+            settings(id, sources: sources)
           }
-          Spacer(minLength: 0)
-          settings(id, sources: sources)
+          .frame(minHeight: proxy.size.height)
         }
-        .frame(minHeight: proxy.size.height)
       }
-      .scrollBounceBehavior(.basedOnSize)
-      .scrollIndicators(.hidden)
     }
   }
 
@@ -383,7 +390,7 @@ struct AgentPanel: View {
             hint = String(localized: "Higher thinks longer, uses more of your plan")
             if value != option.stringValue { change(option, .string(value), of: id) }
             Task {
-              try? await Task.sleep(for: .seconds(0.24))
+              try? await Task.kettuSleep(for: .seconds(0.24))
               withAnimation(.snappy(duration: 0.26)) { wideEffort = false }
             }
           }),
@@ -460,7 +467,7 @@ struct AgentPanel: View {
             change(option, .bool($0), of: id)
           })
       ) { name }
-      .labelsHidden()
+      .kettuToggleLabelsHidden()
       .toggleStyle(.soft)
       .controlSize(.small)
       .disabled(held)
@@ -521,7 +528,7 @@ struct AgentPanel: View {
     if total > 14 {
       SearchField(prompt: Text("Search models"), text: $query).padding(.horizontal, 12).padding(.bottom, 4)
     }
-    ScrollView {
+    ScrollView(showsIndicators: false) {
       LazyVStack(alignment: .leading, spacing: 0) {
         if groups.isEmpty {
           Text("No models match").font(Typography.facts).foregroundStyle(Palette.ink3)
@@ -548,7 +555,6 @@ struct AgentPanel: View {
         }
       }
     }
-    .scrollIndicators(.hidden)
   }
 
   /// What the short list leaves out, under each source, or under the headings the agent itself
@@ -620,10 +626,9 @@ struct AgentPanel: View {
       .padding(20)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
-      ScrollView {
-        VStack(spacing: 0) { ForEach(roles) { roleRow($0) } }
+      FittingScrollView {
+        VStack(spacing: 0) { ForEach(roles) { item in observingReads { roleRow(item) } } }
       }
-      .scrollBounceBehavior(.basedOnSize)
     }
     foot(Text("Pick a role to set up this session"))
   }
@@ -687,7 +692,7 @@ struct AgentPanel: View {
       .padding(.horizontal, 13)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
-      .contentTransition(.opacity)
+      .kettuOpacityTransition()
       .animation(.easeOut(duration: 0.2), value: hint)
   }
 

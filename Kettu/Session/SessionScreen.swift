@@ -4,30 +4,29 @@ import UIKit
 
 /// Where the thread is scrolled to. `SessionScreen`'s own body reads none of it, only the small views
 /// that show it do, so the first move of a finger never draws the whole screen again.
-@Observable
 private final class ScrollTracking {
   /// Whether the thread keeps its end in view.
-  var following = true
+  @KettuTracked var following = true
   /// The user scrolled well up, which offers the way back to the end.
-  var farFromEnd = false
+  @KettuTracked var farFromEnd = false
   /// The thread has grown since the user scrolled up.
-  var newBelow = false
+  @KettuTracked var newBelow = false
   /// Content lies under the top bar.
-  var underBar = false
-  @ObservationIgnored var dragging = false
-  @ObservationIgnored var phase: ScrollPhase = .idle
+  @KettuTracked var underBar = false
+  var dragging = false
+  var phase: KettuScrollPhase = .idle
   /// The thread that opened has landed at its end. Its list is laid out from the top first, which
   /// is no one scrolling there: earlier items drawn then held up the push for rows no one sees.
-  @ObservationIgnored var landed = false
+  var landed = false
 
   /// When the host's earlier page could not be read, which is asked for again a little later.
-  @ObservationIgnored var failedAt: ContinuousClock.Instant?
+  var failedAt: KettuClock.Instant?
   /// Earlier items are being put above.
-  @ObservationIgnored var reaching = false
+  var reaching = false
   /// A jump to an earlier message waits for the page being read, which then comes in at once.
-  @ObservationIgnored var hurried = false
+  var hurried = false
   /// Counts the sessions shown on this screen, so what was started for one leaves the next alone.
-  @ObservationIgnored var visit = 0
+  var visit = 0
 
   /// Starts over for another session.
   func reset() {
@@ -39,7 +38,7 @@ private final class ScrollTracking {
     follow(true)
   }
 
-  var canAsk: Bool { failedAt.map { ContinuousClock.now - $0 > .seconds(3) } ?? true }
+  var canAsk: Bool { failedAt.map { KettuClock.now - $0 > .seconds(3) } ?? true }
 
   /// Follows the end, where nothing new is below, or lets go of it.
   func follow(_ now: Bool) {
@@ -49,6 +48,7 @@ private final class ScrollTracking {
 }
 
 struct SessionScreen: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   let model: SessionModel
   /// Optional Bot header configuration when presenting a Bot's main coordinator conversation.
   var botHeader: BotChatHeaderContext? = nil
@@ -58,7 +58,7 @@ struct SessionScreen: View {
   var onOpenSwarmPanel: (() -> Void)? = nil
   /// Optional integration callback for opening Workstream 3's Computer panel directly.
   var onOpenComputerPanel: (() -> Void)? = nil
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.inSplitLayout) private var inSplitLayout
   @Environment(\.isSplitRoot) private var isSplitRoot
@@ -364,11 +364,23 @@ struct SessionScreen: View {
   }
 
   var body: some View {
+    observingProperties([
+      model.$session, model.$failure, model.$summary, model.$cachedAt, model.$requests,
+      model.$waitingDecision, model.$latestPlan, model.$status, model.$rowCount,
+      model.host.$info, model.host.$state, model.host.$viewers, model.host.$cachedPermissionCount,
+      tabletWorkbench?.$isOpen, tabletWorkbench?.$selectedPanel, outline.$rows,
+      step?.$ref, step?.$task, step?.task?.$view, model.host.$tasks, model.$finding,
+      finder.$query, finder.$matches, finder.$index,
+      devices?.$offered, devices?.$environment, devices?.$devices,
+    ]) { observingReads { sessionPage } }
+  }
+
+  @ViewBuilder private var sessionPage: some View {
     Group {
       if let session = model.session {
         conversation(session)
       } else if let failure = model.failure {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Can't open this session", image: .alert)
         } description: {
           Text(failure)
@@ -393,17 +405,18 @@ struct SessionScreen: View {
         allowInteractivePop: !planOpen
       )
     )
-    .toolbar {
-      // Attach the waiting badge to the 44 pt glass back button and hide the shared glass capsule
-      // so the overhanging badge is never clipped.
-      if showsBadgedBackButton {
-        ToolbarItem(placement: .topBarLeading) {
+    // Attach the waiting badge to the 44 pt glass back button and hide the shared glass capsule
+    // so the overhanging badge is never clipped.
+    .kettuToolbarItem(placement: .topBarLeading, hideBackground: true) {
+      observingReads {
+        if showsBadgedBackButton {
           SessionBackButton(count: waitingElsewhere, action: goBack)
         }
-        .kettuSharedBackgroundHidden()
       }
-      if !showsVerticalRail {
-        ToolbarItem(placement: .principal) {
+    }
+    .kettuToolbarItem(placement: .principal) {
+      observingReads {
+        if !showsVerticalRail {
           if let botHeader {
             BotNavTitleView(context: botHeader)
               .frame(maxWidth: titleWidth)
@@ -412,8 +425,10 @@ struct SessionScreen: View {
           }
         }
       }
+    }
+    .kettuTrailingItems {
       if botHeader == nil, !isCompactHeaderWidth, swarm.hasSwarm {
-        ToolbarItem(placement: .topBarTrailing) {
+        observingReads {
           SwarmHeaderChip(
             counts: swarm.activityCounts,
             isOpen: isSwarmPanelOpen,
@@ -422,18 +437,17 @@ struct SessionScreen: View {
           )
         }
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        if let botHeader {
-          BotNavTrailingActions(context: botHeader)
-        } else {
-          SessionToolsButton(panelSummary: panelSummary, open: toggleTools, openLast: openLastPart)
-        }
+    } last: {
+      if let botHeader {
+        BotNavTrailingActions(context: botHeader)
+      } else {
+        SessionToolsButton(panelSummary: panelSummary, open: toggleTools, openLast: openLastPart)
       }
     }
     .modifier(RailTitle(title: showsVerticalRail ? AnyView(titleItem) : nil))
     .navigationTitle(showsVerticalRail ? "" : (botHeader?.bot.name ?? displayTitle))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbarBackgroundVisibility(showsVerticalRail || coversBotHeader ? .hidden : .automatic, for: .navigationBar)
+    .kettuNavigationBackgroundHidden(showsVerticalRail || coversBotHeader || usesFrostedHeader)
     .provideMenuSafeTop()
     .modifier(FlashedPill(model: model, topInset: topBaseInset, reduceMotion: reduceMotion))
     .modifier(
@@ -600,7 +614,7 @@ struct SessionScreen: View {
         guard model.finding else { return }
         await finder.search(model)
       }
-      .safeAreaInset(edge: .bottom, spacing: 0) { threadBottomInset(session) }
+      .safeAreaInset(edge: .bottom, spacing: 0) { observingReads { threadBottomInset(session) } }
   }
 
   private func conversationList(_ session: SessionView) -> some View {
@@ -649,7 +663,9 @@ struct SessionScreen: View {
         }
         ThreadRows(
           model: model, track: track, start: start, running: session.isActivelyRunning, waiting: waiting,
-          shown: shown, marks: marks, insets: insets)
+          shown: shown, marks: marks, insets: insets
+        )
+        .environment(\.threadReplyWidth, max(0, viewportMeasurement.width - 2 * threadHorizontalInset))
         Group {
           if waiting, model.items.last?.isUser == true { WorktreeWaitNote() }
           if let worktree = summary?.worktree {
@@ -748,6 +764,7 @@ struct SessionScreen: View {
       SessionListScrollModifier(
         model: model,
         scrollState: scrollState,
+        usesFrostedHeader: usesFrostedHeader,
         track: track,
         followPace: followPace,
         listScroller: listScroller,
@@ -821,7 +838,7 @@ struct SessionScreen: View {
   @ViewBuilder
   private func threadBottomInset(_ session: SessionView) -> some View {
     KeyboardSafeBottomBar(observer: keyboard) {
-      Group {
+      observingReads {
         // A sub-agent takes no messages; its requests are answered on their cards.
         if session.origin == .subagent {
           SubagentBar(model: model, session: session)
@@ -873,14 +890,14 @@ struct SessionScreen: View {
       .animation(.easeOut(duration: 0.22), value: waitingDecision?.id)
       .animation(.easeOut(duration: 0.22), value: model.botWorkDirectRestricted)
       .animation(.easeOut(duration: 0.22), value: model.replyingInstead)
-      .onChange(of: model.dockRequests.map(\.id)) { old, new in
+      .kettuOnChange(of: model.dockRequests.map(\.id)) { old, new in
         // A new request brings the dock back over a reply being written.
         if new.contains(where: { !old.contains($0) }) { model.replyingInstead = false }
       }
-      .onChange(of: waitingDecision?.id) { old, new in
+      .kettuOnChange(of: waitingDecision?.id) { old, new in
         if new != nil, new != old { model.replyingInstead = false }
       }
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         GeometrySafety.nonNegativeFinite($0.size.height)
       } action: {
         if GeometrySafety.valueChangedMeaningfully(from: bottomHeight, to: $0) { bottomHeight = $0 }
@@ -1230,7 +1247,7 @@ struct SessionScreen: View {
       defer { scrollState.hurried = false }
       var waited = 0
       while model.loadingOlder, waited < 200 {
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.kettuSleep(for: .milliseconds(50))
         guard !Task.isCancelled else { return }
         waited += 1
       }
@@ -1244,11 +1261,11 @@ struct SessionScreen: View {
       scrollState.follow(false)
       track.setFollowing(false)
       track.anchor(on: entryId)
-      try? await Task.sleep(for: .milliseconds(60))
+      try? await Task.kettuSleep(for: .milliseconds(60))
       guard !Task.isCancelled else { return }
       scrollToEntry(entryId, animated: !reduceMotion)
       // The rows above it size themselves as they come in, which can move it; once more after.
-      try? await Task.sleep(for: .milliseconds(350))
+      try? await Task.kettuSleep(for: .milliseconds(350))
       guard !Task.isCancelled else { return }
       scrollToEntry(entryId, animated: false)
       track.anchor(on: entryId)
@@ -1293,7 +1310,7 @@ struct SessionScreen: View {
         // A thread shorter than the screen now has more to show below its new top.
         if scrollState.visit == visit, scrollState.following { scrollToEnd(animated: false) }
         // Once the list has laid them out: a page of steps alone takes little room.
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.kettuSleep(for: .milliseconds(100))
       }
     }
   }
@@ -1313,7 +1330,7 @@ struct SessionScreen: View {
     guard !scrollState.landed else { return }
     let visit = scrollState.visit
     Task {
-      try? await Task.sleep(for: .milliseconds(600))
+      try? await Task.kettuSleep(for: .milliseconds(600))
       guard scrollState.visit == visit else { return }
       scrollState.landed = true
       // One short enough to show its top has what is above it put there.
@@ -1325,7 +1342,7 @@ struct SessionScreen: View {
   private func trimAbove() {
     let visit = scrollState.visit
     Task {
-      try? await Task.sleep(for: .seconds(1))
+      try? await Task.kettuSleep(for: .seconds(1))
       let start = model.rowCount - 2 * Self.firstDrawn
       guard scrollState.visit == visit, scrollState.following, scrollState.phase == .idle, scrollState.underBar,
         !scrollState.reaching,
@@ -1341,7 +1358,7 @@ struct SessionScreen: View {
   private func restOrNearTop() async {
     for _ in 0..<60
     where scrollState.phase != .idle && !scrollState.hurried && !listScroller.isNearTop(Self.screensLeft) {
-      try? await Task.sleep(for: .milliseconds(50))
+      try? await Task.kettuSleep(for: .milliseconds(50))
     }
   }
 
@@ -1415,6 +1432,12 @@ struct SessionScreen: View {
   /// True when the compact outer-display side vertical bar is active on a regular session screen.
   private var showsVerticalRail: Bool {
     verticalBarEdge != nil && botHeader == nil
+  }
+
+  // Only the regular iOS 15 thread needs a replacement for the system bar material.
+  private var usesFrostedHeader: Bool {
+    if #available(iOS 16.0, *) { return false }
+    return botHeader == nil && !showsVerticalRail
   }
 
   /// Before iOS 26 the bar's material would lie over a Bot's picture, which stands under the bar.
@@ -1496,13 +1519,13 @@ struct SessionScreen: View {
         .focused($titleFocused)
         .submitLabel(.done)
         .onSubmit(finishRename)
-        .onChange(of: titleFocused) { _, focused in
+        .kettuOnChange(of: titleFocused) { _, focused in
           if !focused { finishRename() }
         }
         .frame(maxWidth: titleWidth)
         .task {
           // Focus waits for the menu to finish closing, or the keyboard does not come up.
-          try? await Task.sleep(for: .milliseconds(400))
+          try? await Task.kettuSleep(for: .milliseconds(400))
           titleFocused = true
         }
     } else if isStep {
@@ -1639,7 +1662,7 @@ struct SessionScreen: View {
           model.host.pin(summary.id, !pinned)
         })
     }
-    if let muted = NotificationsModel.shared.states[model.host.id]?.choices.muted.contains(summary.id) {
+    if let muted = notificationModel.states[model.host.id]?.choices.muted.contains(summary.id) {
       items.append(
         .row(muted ? String(localized: "Unmute") : String(localized: "Mute"), icon: muted ? .bell : .bellOff) {
           Task { try? await NotificationsModel.shared.setMuted(!muted, session: summary.id, on: model.host) }
@@ -1754,7 +1777,7 @@ struct SessionScreen: View {
 /// it ends, so a reply being written does not restart the ease with every update.
 private final class FollowPace {
   static let ease = 0.16
-  private var until = ContinuousClock.now
+  private var until = KettuClock.now
   private var waiting = false
   private var pendingStep: (() -> Void)?
   private var task: Task<Void, Never>?
@@ -1765,7 +1788,7 @@ private final class FollowPace {
   }
 
   func run(_ step: @escaping () -> Void) {
-    let now = ContinuousClock.now
+    let now = KettuClock.now
     guard now >= until else {
       pendingStep = step
       guard !waiting else { return }
@@ -1773,7 +1796,7 @@ private final class FollowPace {
       let at = until
       task?.cancel()
       task = Task { @MainActor [weak self] in
-        try? await Task.sleep(until: at, clock: .continuous)
+        try? await Task.kettuSleep(until: at)
         guard let self, !Task.isCancelled else { return }
         self.waiting = false
         self.task = nil
@@ -1795,9 +1818,9 @@ private final class FollowPace {
   }
 
   /// 取消当前待发跟随并将下一次允许触发的时间推迟指定时长，避免流式输出打断主动跳底动画。
-  func pause(for duration: Duration) {
+  func pause(for duration: KettuDuration) {
     cancel()
-    until = ContinuousClock.now + duration
+    until = KettuClock.now + duration
   }
 }
 
@@ -1809,6 +1832,10 @@ private struct DeleteFromTitle: ViewModifier {
   let deleted: () -> Void
 
   func body(content: Content) -> some View {
+    observingProperties([host.$info]) { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     if let summary {
       content.deleteSessionAlert(isPresented: $isPresented, host: host, summary: summary, deleted: deleted)
     } else {
@@ -1921,6 +1948,10 @@ private struct OutlineListLayer: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    observingProperties([track.$tick]) { outlineLayer }
+  }
+
+  @ViewBuilder private var outlineLayer: some View {
     GeometryReader { geometry in
       let containerWidth = GeometrySafety.nonNegativeFinite(geometry.size.width)
       let containerHeight = GeometrySafety.nonNegativeFinite(geometry.size.height)
@@ -1982,7 +2013,7 @@ private struct SessionViewportChromeModifier: ViewModifier {
         ThemeBackgroundLayer(region: .thread, fallbackRegion: .window)
           .ignoresSafeArea()
       }
-      .onGeometryChange(for: SessionViewportMeasurement.self) { proxy in
+      .kettuGeometry(for: SessionViewportMeasurement.self) { proxy in
         SessionViewportMeasurement(
           width: Double(proxy.size.width),
           leadingSafeArea: Double(proxy.safeAreaInsets.leading),
@@ -1994,14 +2025,14 @@ private struct SessionViewportChromeModifier: ViewModifier {
           keyboard.scheduleReconcile(delayMilliseconds: 60)
         }
       }
-      .onGeometryChange(for: CGFloat.self) { proxy in
+      .kettuGeometry(for: CGFloat.self) { proxy in
         GeometrySafety.nonNegativeFinite(proxy.size.height)
       } action: { height in
         if GeometrySafety.valueChangedMeaningfully(from: viewportHeight, to: height) {
           viewportHeight = height
         }
       }
-      .onGeometryChange(for: CGFloat.self) { proxy in
+      .kettuGeometry(for: CGFloat.self) { proxy in
         GeometrySafety.nonNegativeFinite(proxy.safeAreaInsets.top)
       } action: { top in
         if GeometrySafety.valueChangedMeaningfully(from: viewportTopSafeArea, to: top) {
@@ -2014,9 +2045,9 @@ private struct SessionViewportChromeModifier: ViewModifier {
           keyboard.scheduleReconcile(delayMilliseconds: 60)
         }
       }
-      .toolbarVisibility(.hidden, for: .tabBar)
-      .toolbarVisibility(.visible, for: .navigationBar)
-      .toolbarVisibility(.hidden, for: .bottomBar)
+      .kettuHiddenTabBar()
+      .kettuNavigationBarHidden(false)
+      .kettuHiddenBottomBar()
       .navigationBarBackButtonHidden(showsBadgedBackButton)
       .background {
         InteractivePopEnabler(enabled: showsBadgedBackButton, allowPop: allowInteractivePop)
@@ -2033,6 +2064,10 @@ private struct FlashedPill: ViewModifier {
   let reduceMotion: Bool
 
   func body(content: Content) -> some View {
+    observingProperties([model.$flashed]) { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     content
       .overlay(alignment: .top) {
         if let flashed = model.flashed {
@@ -2048,7 +2083,9 @@ private struct FlashedPill: ViewModifier {
           .id(flashed.id)
           .transition(.move(edge: .top).combined(with: .opacity))
           .accessibilityAddTraits(.isStaticText)
-          .onAppear { AccessibilityNotification.Announcement(flashed.text).post() }
+          .onAppear {
+            kettuAnnounce(flashed.text)
+          }
         }
       }
       .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: model.flashed)
@@ -2093,9 +2130,13 @@ private struct SessionFeedbackAndKeyboardModifier: ViewModifier {
   let onSessionIdChange: () -> Void
 
   func body(content: Content) -> some View {
+    observingProperties([model.$actionFailure]) { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     content
-      .onChange(of: model.id) { onSessionIdChange() }
-      .onChange(of: externalBackfillKey, initial: true) {
+      .kettuOnChange(of: model.id) { onSessionIdChange() }
+      .kettuOnChange(of: externalBackfillKey, initial: true) {
         app.backfillExternalSessionIfNeeded(hostId: model.host.id, sessionId: model.id, sessionView: model.session)
       }
       .overlay(alignment: .bottom) {
@@ -2126,22 +2167,28 @@ private struct SessionSheetsModifier: ViewModifier {
   @Binding var openedFile: FileTarget?
 
   func body(content: Content) -> some View {
+    observingProperties([model.$reportDraft]) { sheets(content) }
+  }
+
+  private func sheets(_ content: Content) -> some View {
     content
       .sheet(item: $openedFile) { target in
-        if let folder = model.folder ?? model.projectPath {
-          NavigationStack {
-            FilePreview(host: model.host, projectPath: folder, target: target, change: nil)
-              .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                  Button("Close", image: .close) { openedFile = nil }
+        observingReads {
+          if let folder = model.folder ?? model.projectPath {
+            KettuNavigationStack {
+              FilePreview(host: model.host, projectPath: folder, target: target, change: nil)
+                .toolbar {
+                  ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", image: .close) { openedFile = nil }
+                  }
                 }
-              }
+            }
+            .popHost()
           }
-          .popHost()
         }
       }
       .sheet(item: Binding(get: { model.reportDraft }, set: { model.reportDraft = $0 })) { draft in
-        NavigationStack {
+        KettuNavigationStack {
           ReportPage(host: model.host, draft: draft)
             .toolbar {
               ToolbarItem(placement: .cancellationAction) {
@@ -2164,6 +2211,10 @@ private struct SessionLinksModifier: ViewModifier {
   let openFileLink: (URL) -> Bool
 
   func body(content: Content) -> some View {
+    observingReads { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     content
       .environment(
         \.openPullRequest,
@@ -2267,8 +2318,12 @@ private struct SessionTasksModifier: ViewModifier {
   @Binding var planOpen: Bool
 
   func body(content: Content) -> some View {
+    observingReads { sessionTasks(content) }
+  }
+
+  @ViewBuilder private func sessionTasks(_ content: Content) -> some View {
     content
-      .onChange(of: liveSession, initial: true) { _, live in
+      .kettuOnChange(of: liveSession, initial: true) { _, live in
         guard let live else { return }
         drawnLive = live
         // Once the frame that draws it is laid out.
@@ -2319,13 +2374,13 @@ private struct SessionTasksModifier: ViewModifier {
       .task(id: model.session == nil) {
         guard model.session != nil, !entered else { return }
         // One frame for the thread to settle at its end before the blocks rise.
-        if !reduceMotion { try? await Task.sleep(for: .milliseconds(40)) }
+        if !reduceMotion { try? await Task.kettuSleep(for: .milliseconds(40)) }
         entered = true
       }
-      .onChange(of: planIsNil) { _, gone in
+      .kettuOnChange(of: planIsNil) { _, gone in
         if gone { planOpen = false }
       }
-      .onChange(of: model.finding) { _, finding in
+      .kettuOnChange(of: model.finding) { _, finding in
         if finding { planOpen = false }
       }
   }
@@ -2344,6 +2399,10 @@ private struct SessionPresentationAndPresenceModifier: ViewModifier {
   let onDeleted: () -> Void
 
   func body(content: Content) -> some View {
+    observingProperties([model.$viewing, model.$forked]) { presentation(content) }
+  }
+
+  private func presentation(_ content: Content) -> some View {
     content
       .fullScreenCover(item: Binding(get: { model.viewing }, set: { model.viewing = $0 })) { target in
         MediaViewer(host: model.host, items: target.items, start: target.index)
@@ -2352,7 +2411,7 @@ private struct SessionPresentationAndPresenceModifier: ViewModifier {
       .environment(\.mediaZoom, mediaZoom)
       // Route forked sessions through the single root NavigationStack path instead of registering
       // recursive navigationDestination modifiers inside pushed SessionScreen instances.
-      .onChange(of: model.forked) { _, forkedId in
+      .kettuOnChange(of: model.forked) { _, forkedId in
         guard let forkedId else { return }
         model.forked = nil
         app.open(.session(SessionRef(hostId: model.host.id, sessionId: forkedId)))
@@ -2360,7 +2419,7 @@ private struct SessionPresentationAndPresenceModifier: ViewModifier {
       .background {
         WindowPresence(app: app, screen: screen, model: model, changed: onWindowPresence)
       }
-      .onChange(of: ref) { _, next in
+      .kettuOnChange(of: ref) { _, next in
         app.sessionRefChanged(screen, ref: next)
       }
       .modifier(DeleteFromTitle(isPresented: $deleting, host: model.host, summary: summary, deleted: onDeleted))
@@ -2419,6 +2478,12 @@ private struct SessionConversationOverlaysModifier: ViewModifier {
   }
 
   func body(content: Content) -> some View {
+    observingProperties([outline.$rows, finder.$matches, model.$finding, model.$userMessages, model.host.$state]) {
+      overlays(content)
+    }
+  }
+
+  @ViewBuilder private func overlays(_ content: Content) -> some View {
     content
       .overlay(alignment: .bottom) {
         JumpLayer(
@@ -2426,7 +2491,9 @@ private struct SessionConversationOverlaysModifier: ViewModifier {
           state: jumpState, reduceMotion: reduceMotion, jump: jump)
       }
       .overlay(alignment: .top) {
-        topFloatingStack.underBotHeader()
+        observingReads {
+          topFloatingStack.underBotHeader()
+        }
       }
       .overlay {
         // The thread fades behind the outline's card, so the card never mixes with its text.
@@ -2470,16 +2537,16 @@ private struct SessionConversationOverlaysModifier: ViewModifier {
         await outline.refresh(model)
         track.setRows(outline.rows)
       }
-      .onChange(of: model.host.state.isConnected) { was, now in
+      .kettuOnChange(of: model.host.state.isConnected) { was, now in
         guard now, !was else { return }
         backOnline = true
         Task {
           // Once the session is live again, what was written meanwhile goes in order.
-          try? await Task.sleep(for: .seconds(1))
+          try? await Task.kettuSleep(for: .seconds(1))
           model.sendHeld()
         }
         Task {
-          try? await Task.sleep(for: .seconds(2.5))
+          try? await Task.kettuSleep(for: .seconds(2.5))
           backOnline = false
         }
       }
@@ -2569,6 +2636,10 @@ private struct JumpLayer: View {
   let jump: () -> Void
 
   var body: some View {
+    observingProperties([scroll.$farFromEnd, scroll.$newBelow]) { observingReads { jumpControl } }
+  }
+
+  @ViewBuilder private var jumpControl: some View {
     Group {
       if scroll.farFromEnd {
         Group {
@@ -2594,6 +2665,10 @@ private struct EarlierPageSpinner: View {
   let scroll: ScrollTracking
 
   var body: some View {
+    observingProperties([scroll.$underBar, model.$loadingOlder]) { spinner }
+  }
+
+  @ViewBuilder private var spinner: some View {
     let shown = model.loadingOlder && !scroll.underBar
     Group {
       if shown { ProgressView().allowsHitTesting(false).transition(.opacity) }
@@ -2620,6 +2695,10 @@ private struct ThreadRows: View {
   static let rising = 14
 
   var body: some View {
+    observingProperties([model.itemChanges]) { rows }
+  }
+
+  @ViewBuilder private var rows: some View {
     let items = model.items
     let last = items.last?.id
     let rises = Dictionary(
@@ -2659,9 +2738,9 @@ private struct SessionListStyleModifier: ViewModifier {
   func body(content: Content) -> some View {
     content
       .listStyle(.plain)
-      .scrollContentBackground(.hidden)
+      .kettuPlainListBackground()
       // The outline is the thread's scroll bar, drawn in its place.
-      .scrollIndicators(.hidden)
+      .kettuHideListIndicators()
       .environment(\.defaultMinListRowHeight, 0)
       .environment(\.replyRuns, replyRuns)
       .environment(
@@ -2679,12 +2758,12 @@ private struct SessionListStyleModifier: ViewModifier {
       .environment(\.sessionUserBubbleAvailableWidth, userBubbleAvailableWidth)
       .buttonStyle(.borderless)
       // Room for the capsule that floats over the top of the thread; the task's crumb takes its own.
-      .contentMargins(.top, topMargin, for: .scrollContent)
+      .kettuListMargin(.top, topMargin)
       .kettuScrollEdgeTopHidden(hideTopScrollEdgeEffect)
-      .defaultScrollAnchor(.bottom)
+      .threadScrollAnchor()
       // 底部使用自管键盘垫高底栏，需滚动即收起键盘，避免 .interactively 在上下拖动时无响应。
-      .scrollDismissesKeyboard(.immediately)
-      // Persistent container-level probe so the session's UICollectionView stays reachable when sentinels scroll off.
+      .kettuScrollKeyboardDismissal(immediately: true)
+      // Keep the list reachable when both sentinel rows scroll offscreen.
       .background {
         ThreadListContainerProbe(scroller: listScroller)
           .allowsHitTesting(false)
@@ -2693,10 +2772,23 @@ private struct SessionListStyleModifier: ViewModifier {
   }
 }
 
-/// Scroll geometry, phase tracking, and iOS 18 top-bar ground fallback for the conversation `List`.
+private extension View {
+  @ViewBuilder func threadScrollAnchor() -> some View {
+    if #available(iOS 16.0, *) {
+      kettuDefaultScrollAnchor(.bottom)
+    } else {
+      // UITableView estimates change every time a tall cell is reused. Only align short
+      // threads here. The session scroller handles landing, following and explicit jumps.
+      kettuScrollAnchors(alignment: .bottom)
+    }
+  }
+}
+
+/// Scroll geometry, phase tracking, and top-bar ground for the conversation `List`.
 private struct SessionListScrollModifier: ViewModifier {
   let model: SessionModel
   let scrollState: ScrollTracking
+  let usesFrostedHeader: Bool
   let track: OutlineTrack
   let followPace: FollowPace
   let listScroller: ThreadListScroller
@@ -2706,10 +2798,14 @@ private struct SessionListScrollModifier: ViewModifier {
   let rested: () -> Void
 
   func body(content: Content) -> some View {
+    observingProperties([scrollState.$following, scrollState.$underBar]) { scrolling(content) }
+  }
+
+  @ViewBuilder private func scrolling(_ content: Content) -> some View {
     content
       // One rounded reading for both the distance to the end and the outline: to 2 pt within 160 pt of
       // the end, to 12 pt further up, so most scrolling changes nothing.
-      .onScrollGeometryChange(for: ThreadOutlineScroll.self) { geometry in
+      .kettuScrollGeometry(for: ThreadOutlineScroll.self) { geometry in
         ThreadOutlineScroll.quantized(
           contentOffsetY: Double(geometry.contentOffset.y),
           contentHeight: Double(geometry.contentSize.height),
@@ -2734,10 +2830,10 @@ private struct SessionListScrollModifier: ViewModifier {
         reachUp()
       }
       .onDisappear { model.isScrolling = false }
-      .onChange(of: scrollState.following, initial: true) { _, now in
+      .kettuOnChange(of: scrollState.following, initial: true) { _, now in
         track.setFollowing(now)
       }
-      .onScrollGeometryChange(for: Bool.self) {
+      .kettuScrollGeometry(for: Bool.self) {
         $0.contentOffset.y + $0.contentInsets.top > 4
       } action: { _, now in
         scrollState.underBar = now
@@ -2745,12 +2841,12 @@ private struct SessionListScrollModifier: ViewModifier {
         if !now { reachUp() }
       }
       .overlay(alignment: .top) {
-        // 仅在 iOS 18 绘制顶部白底渐隐层；iOS 26+ 统一依赖液态玻璃导航栏自然承接滚动边缘。
+        // Newer bars provide the scroll edge themselves.
         if #unavailable(iOS 26.0) {
-          TopBarGround(shown: scrollState.underBar)
+          TopBarGround(shown: scrollState.underBar, frosted: usesFrostedHeader)
         }
       }
-      .onScrollPhaseChange { oldPhase, phase in
+      .kettuScrollPhase { oldPhase, phase in
         scrollState.dragging = phase == .interacting
         track.setScrolling(phase == .interacting || phase == .decelerating)
         if phase == .interacting {
@@ -2770,13 +2866,26 @@ private struct SessionListScrollModifier: ViewModifier {
       }
       #if DEBUG
         // The scroll bench moves the list as a finger would, so following lets go of the end.
-        .onChange(of: SessionBench.shared.driving) { _, driving in
-          scrollState.dragging = driving
-          track.setScrolling(driving)
-        }
+        .modifier(BenchScrollChanges(scrollState: scrollState, track: track))
       #endif
   }
 }
+
+#if DEBUG
+  private struct BenchScrollChanges: ViewModifier {
+    let scrollState: ScrollTracking
+    let track: OutlineTrack
+
+    func body(content: Content) -> some View {
+      observingProperties([SessionBench.shared.$driving]) {
+        content.kettuOnChange(of: SessionBench.shared.driving) { _, driving in
+          scrollState.dragging = driving
+          track.setScrolling(driving)
+        }
+      }
+    }
+  }
+#endif
 
 /// Thread pagination, search reveal, live update auto-follow, and keyboard reveal sync for the `List`.
 private struct SessionListSyncModifier: ViewModifier {
@@ -2798,8 +2907,12 @@ private struct SessionListSyncModifier: ViewModifier {
   let onSessionStatusChange: () -> Void
 
   func body(content: Content) -> some View {
+    observingProperties([finder.$matches, finder.$index]) { observingReads { synchronized(content) } }
+  }
+
+  @ViewBuilder private func synchronized(_ content: Content) -> some View {
     content
-      .onChange(of: model.items.dropFirst(firstDrawn).first?.id) {
+      .kettuOnChange(of: model.items.dropFirst(firstDrawn).first?.id) {
         // Items came above, or went: the list keeps what is on screen in place.
         track.invalidateOffscreen()
       }
@@ -2807,7 +2920,7 @@ private struct SessionListSyncModifier: ViewModifier {
         if scrollState.following { landAtEnd() }
         settleLanding()
       }
-      .onChange(of: finder.current) { _, target in
+      .kettuOnChange(of: finder.current) { _, target in
         guard model.finding, let target else { return }
         scrollState.follow(false)
         reveal(target, finder.position(of: target))
@@ -2817,18 +2930,18 @@ private struct SessionListSyncModifier: ViewModifier {
         guard revealOnOpenId != nil, let target = model.revealOnOpen else { return }
         model.revealOnOpen = nil
         scrollState.follow(false)
-        try? await Task.sleep(for: .milliseconds(120))
+        try? await Task.kettuSleep(for: .milliseconds(120))
         reveal(target.entryId, target.pos)
       }
-      .onChange(of: model.mark) { old, new in
+      .kettuOnChange(of: model.mark) { old, new in
         onMarkChange(old, new)
       }
-      .onChange(of: sessionStatus) {
+      .kettuOnChange(of: sessionStatus) {
         onSessionStatusChange()
       }
       // The dock, the reply box or the queue can take the composer's place after the thread first
       // lands at its end, and the end has to stay above whatever is there.
-      .onChange(of: bottomHeight) {
+      .kettuOnChange(of: bottomHeight) {
         guard scrollState.following else { return }
         // On the next turn, once the list has the new inset.
         scrollToEnd(false, false)
@@ -2839,7 +2952,7 @@ private struct SessionListSyncModifier: ViewModifier {
           scrollToEnd(false, false)
           // Re-scroll once the keyboard lift finishes so the latest message stays clear of the composer.
           Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(280))
+            try? await Task.kettuSleep(for: .milliseconds(280))
             guard scrollState.following, !scrollState.dragging else { return }
             scrollToEnd(false, false)
           }
@@ -2857,6 +2970,12 @@ private struct SessionToolsButton: View {
   @Environment(\.tabletWorkbench) private var tabletWorkbench
 
   var body: some View {
+    observingProperties(panelSummary.badgeChanges + [tabletWorkbench?.$isOpen, tabletWorkbench?.$canDock]) {
+      toolsButton
+    }
+  }
+
+  @ViewBuilder private var toolsButton: some View {
     if !(tabletWorkbench?.isOpen == true && tabletWorkbench?.isDocked == true) {
       Button(action: open) {
         PanelButtonLabel(dot: panelSummary.hasNew)

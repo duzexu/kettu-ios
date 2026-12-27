@@ -51,7 +51,7 @@ public enum ShownLanguage {
     var bundles: [String: Bundle] = [:]
   }
 
-  private static let state = OSAllocatedUnfairLock(initialState: State())
+  private static let state = KettuUnfairLock(initialState: State())
 
   /// The localization shown, as `zh-Hans`; nil while it is the one the app started in.
   public static var code: String? { state.withLock { $0.code } }
@@ -70,11 +70,20 @@ public enum ShownLanguage {
         return
       }
       state.code = code
-      var parts = Locale.Components(locale: .current)
-      var language = Locale.Language.Components(identifier: code)
-      language.region = Locale.current.region
-      parts.languageComponents = language
-      state.locale = Locale(components: parts)
+      if #available(iOS 16.0, *) {
+        var parts = Locale.Components(locale: .current)
+        var language = Locale.Language.Components(identifier: code)
+        language.region = Locale.current.region
+        parts.languageComponents = language
+        state.locale = Locale(components: parts)
+      } else {
+        var parts = NSLocale.components(fromLocaleIdentifier: Locale.current.identifier)
+        let language = NSLocale.components(fromLocaleIdentifier: code)
+        for key in [NSLocale.Key.languageCode, .scriptCode] {
+          parts[key.rawValue] = language[key.rawValue]
+        }
+        state.locale = Locale(identifier: NSLocale.localeIdentifier(fromComponents: parts))
+      }
     }
   }
 

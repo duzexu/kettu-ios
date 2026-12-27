@@ -1,6 +1,6 @@
 import CoreText
+import KettuKit
 import SwiftUI
-import Synchronization
 import UIKit
 
 /// The kit's type: the system font everywhere, SF Mono for code, paths and commands, and Source
@@ -36,7 +36,7 @@ enum Typography {
     var heading: String?
   }
 
-  nonisolated private static let themeFontFamilies = Mutex<ThemeFontFamilies>(ThemeFontFamilies())
+  nonisolated private static let themeFontFamilies = KettuMutex<ThemeFontFamilies>(ThemeFontFamilies())
 
   /// Applies optional theme font family overrides without altering user-configured text size.
   nonisolated static func applyThemeFonts(ui: String?, prose: String?, code: String?, heading: String?) {
@@ -72,7 +72,7 @@ enum Typography {
 
   /// Fonts scaled at the text size now, which views ask for on every draw; emptied when the text
   /// size or active theme font changes.
-  nonisolated private static let scaledFonts = Mutex<[FontKey: ScaledFont]>([:])
+  nonisolated private static let scaledFonts = KettuMutex<[FontKey: ScaledFont]>([:])
 
   private static func customUIFont(family: String, size: CGFloat, weight: UIFont.Weight) -> UIFont? {
     let baseDesc = UIFontDescriptor(fontAttributes: [
@@ -214,5 +214,262 @@ extension Font.TextStyle {
     case .caption2: .caption2
     default: .body
     }
+  }
+}
+
+/// A row whose existing contents stack when the text size or card requires it.
+/// The app and widgets share this file. AnyLayout requires iOS 16.
+struct KettuAdaptiveStack<Content: View>: View {
+  let vertical: Bool
+  var alignment: HorizontalAlignment = .leading
+  let rowSpacing: CGFloat
+  let columnSpacing: CGFloat
+  @ViewBuilder var content: () -> Content
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      let layout =
+        vertical
+        ? AnyLayout(VStackLayout(alignment: alignment, spacing: columnSpacing))
+        : AnyLayout(HStackLayout(spacing: rowSpacing))
+      layout { content() }
+    } else if vertical {
+      VStack(alignment: alignment, spacing: columnSpacing) { content() }
+    } else {
+      HStack(spacing: rowSpacing) { content() }
+    }
+  }
+}
+
+private struct HorizontalChoiceWidths: PreferenceKey {
+  static var defaultValue: [Int: CGFloat] { [:] }
+
+  static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+    value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+  }
+}
+
+/// The sizing closure can omit animated layers and callbacks. Only content receives input.
+/// A nil index means that none of the natural widths fits the available space.
+struct LegacyHorizontalChoices<Probe: View, Content: View>: View {
+  let count: Int
+  @ViewBuilder let measure: (Int) -> Probe
+  @ViewBuilder let content: (Int?) -> Content
+  @State private var widths: [Int: CGFloat] = [:]
+  // Candidate indices start at zero. The same preference carries the width offered to this row.
+  private var available: CGFloat? { widths[-1] }
+
+  private var chosen: Int? {
+    guard let available else { return count > 0 ? 0 : nil }
+    return (0..<count).first { (widths[$0] ?? 0) <= available }
+  }
+
+  var body: some View {
+    ZStack {
+      Color.clear.frame(idealWidth: widths[0], maxHeight: 0)
+        .background {
+          GeometryReader { proxy in
+            Color.clear.preference(key: HorizontalChoiceWidths.self, value: [-1: proxy.size.width])
+          }
+        }
+        .layoutPriority(-1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      content(chosen)
+    }
+    .background {
+      ZStack {
+        ForEach(0..<count, id: \.self) { index in
+          measure(index)
+            .fixedSize(horizontal: true, vertical: false)
+            .background {
+              GeometryReader { proxy in
+                Color.clear.preference(key: HorizontalChoiceWidths.self, value: [index: proxy.size.width])
+              }
+            }
+        }
+      }
+      .hidden()
+      .accessibilityHidden(true)
+      .allowsHitTesting(false)
+    }
+    .onPreferenceChange(HorizontalChoiceWidths.self) { widths = $0 }
+    .transformPreference(HorizontalChoiceWidths.self) { $0.removeAll() }
+  }
+}
+
+/// A grid of flexible cells or explicitly aligned label columns shared by the app and widgets.
+struct KettuGrid<Content: View>: View {
+  var alignment: Alignment = .center
+  let horizontalSpacing: CGFloat
+  let verticalSpacing: CGFloat
+  @ViewBuilder var content: Content
+  @State private var widths: [Int: CGFloat] = [:]
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      Grid(alignment: alignment, horizontalSpacing: horizontalSpacing, verticalSpacing: verticalSpacing) {
+        content
+      }
+    } else {
+      VStack(alignment: alignment.horizontal, spacing: verticalSpacing) { content }
+        .environment(
+          \.kettuGridMetrics, GridMetrics(alignment: alignment, spacing: horizontalSpacing, widths: widths)
+        )
+        .onPreferenceChange(GridColumnWidths.self) { widths = $0 }
+        .transformPreference(GridColumnWidths.self) { $0.removeAll() }
+    }
+  }
+}
+
+private struct GridMetrics {
+  var alignment: Alignment = .center
+  var spacing: CGFloat = 0
+  var widths: [Int: CGFloat] = [:]
+}
+
+private extension EnvironmentValues {
+  @Entry var kettuGridMetrics = GridMetrics()
+}
+
+struct KettuGridRow<Content: View>: View {
+  @ViewBuilder var content: Content
+  @Environment(\.kettuGridMetrics) private var metrics
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      GridRow { content }
+    } else {
+      HStack(alignment: metrics.alignment.vertical, spacing: metrics.spacing) { content }
+    }
+  }
+}
+
+private struct GridColumnWidths: PreferenceKey {
+  static var defaultValue: [Int: CGFloat] { [:] }
+
+  static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+    value.merge(nextValue(), uniquingKeysWith: max)
+  }
+}
+
+private struct LegacyGridColumn: ViewModifier {
+  let index: Int
+  @Environment(\.kettuGridMetrics) private var metrics
+
+  func body(content: Content) -> some View {
+    content
+      .fixedSize(horizontal: true, vertical: false)
+      .background {
+        GeometryReader { proxy in
+          Color.clear.preference(key: GridColumnWidths.self, value: [index: proxy.size.width])
+        }
+      }
+      .frame(
+        width: metrics.widths[index], alignment: Alignment(horizontal: metrics.alignment.horizontal, vertical: .center))
+  }
+}
+
+extension View {
+  /// Match the widest label in this column. Leave flexible cells unmarked.
+  @ViewBuilder func kettuGridColumn(_ index: Int) -> some View {
+    if #available(iOS 16.0, *) { self } else { modifier(LegacyGridColumn(index: index)) }
+  }
+}
+
+/// Short time labels used by the app and the system cards. DateComponentsFormatter
+/// on iOS 15 truncates units, so round to the smallest displayed unit first.
+nonisolated enum KettuTimeText {
+  enum Unit: Int {
+    case days = 86400, hours = 3600, minutes = 60, seconds = 1
+
+    @available(iOS 16.0, *)
+    var native: Duration.UnitsFormatStyle.Unit {
+      switch self {
+      case .days: .days
+      case .hours: .hours
+      case .minutes: .minutes
+      case .seconds: .seconds
+      }
+    }
+
+    var calendarUnit: NSCalendar.Unit {
+      switch self {
+      case .days: .day
+      case .hours: .hour
+      case .minutes: .minute
+      case .seconds: .second
+      }
+    }
+  }
+
+  enum Width { case abbreviated, narrow, wide }
+
+  static func units(
+    _ seconds: Double, allowed: [Unit] = [.seconds], width: Width, maximumUnitCount: Int? = nil
+  ) -> String {
+    if #available(iOS 16.0, *) {
+      return format(.seconds(seconds), allowed, width, maximumUnitCount)
+    }
+    return legacy(seconds, allowed, width, maximumUnitCount)
+  }
+
+  static func units(milliseconds: Double, allowed: [Unit], width: Width, maximumUnitCount: Int) -> String {
+    if #available(iOS 16.0, *) {
+      return format(.milliseconds(milliseconds), allowed, width, maximumUnitCount)
+    }
+    return legacy(milliseconds / 1000, allowed, width, maximumUnitCount)
+  }
+
+  @available(iOS 16.0, *)
+  private static func format(_ duration: Duration, _ allowed: [Unit], _ width: Width, _ count: Int?) -> String {
+    let style: Duration.UnitsFormatStyle.UnitWidth =
+      switch width {
+      case .abbreviated: .abbreviated
+      case .narrow: .narrow
+      case .wide: .wide
+      }
+    return duration.formatted(.units(allowed: Set(allowed.map(\.native)), width: style, maximumUnitCount: count))
+  }
+
+  private static func legacy(_ seconds: Double, _ allowed: [Unit], _ width: Width, _ count: Int?) -> String {
+    let formatter = DateComponentsFormatter()
+    var calendar = Calendar.current
+    calendar.locale = ShownLanguage.locale
+    formatter.calendar = calendar
+    formatter.unitsStyle =
+      switch width {
+      case .abbreviated: .short
+      case .narrow: .abbreviated
+      case .wide: .full
+      }
+    formatter.maximumUnitCount = count ?? 0
+    var calendarUnits: NSCalendar.Unit = []
+    var remainder = abs(seconds)
+    var used = 0
+    var step = 1.0
+    for unit in allowed {
+      step = Double(unit.rawValue)
+      calendarUnits.insert(unit.calendarUnit)
+      if remainder >= step {
+        used += 1
+        remainder.formTruncatingRemainder(dividingBy: step)
+      }
+      if used == count { break }
+    }
+    formatter.allowedUnits = calendarUnits
+    return formatter.string(from: (seconds / step).rounded(.toNearestOrEven) * step) ?? ""
+  }
+
+  static func minuteSecond(_ seconds: Double) -> String {
+    if #available(iOS 16.0, *) { return Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)) }
+    let formatter = DateComponentsFormatter()
+    var calendar = Calendar.current
+    calendar.locale = ShownLanguage.locale
+    formatter.calendar = calendar
+    formatter.allowedUnits = [.minute, .second]
+    formatter.unitsStyle = .positional
+    formatter.zeroFormattingBehavior = .pad
+    return formatter.string(from: seconds.rounded(.toNearestOrEven)) ?? ""
   }
 }

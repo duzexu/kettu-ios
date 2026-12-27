@@ -39,6 +39,10 @@ struct OwnRelayPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { relayForm }
+  }
+
+  @ViewBuilder private var relayForm: some View {
     Form {
       Section {
         TextField(text: $address, prompt: Text(verbatim: "https://relay.example.com")) {
@@ -50,11 +54,11 @@ struct OwnRelayPage: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .focused($focused, equals: .address)
-        .onChange(of: address) { old, text in
+        .kettuOnChange(of: address) { old, text in
           handleAddressChange(old: old, new: text)
         }
         if let activePin {
-          LabeledContent {
+          KettuLabeledContent {
             HStack(spacing: 6) {
               Text(verbatim: "\(activePin.prefix(10))…")
                 .font(Typography.mono(12, relativeTo: .caption))
@@ -85,7 +89,7 @@ struct OwnRelayPage: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .focused($focused, equals: .key)
-          .onChange(of: key) { old, text in
+          .kettuOnChange(of: key) { old, text in
             handleKeyChange(old: old, new: text)
           }
           Button {

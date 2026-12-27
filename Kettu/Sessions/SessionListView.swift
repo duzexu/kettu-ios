@@ -5,7 +5,7 @@ import SwiftUI
 struct SessionListView: View {
   let hostId: String
   var filter = HostSessionFilter.all
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var projectFilter: String?
 
   private struct Entry: Identifiable {
@@ -28,7 +28,7 @@ struct SessionListView: View {
     }
   }
 
-  private typealias Group = (id: String, title: LocalizedStringResource, rows: [Entry])
+  private typealias Group = (id: String, title: KettuTextResource, rows: [Entry])
 
   private var hosts: [HostModel] { app.host(hostId).map { [$0] } ?? [] }
 
@@ -54,6 +54,10 @@ struct SessionListView: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     List {
       SwiftUI.Group {
         if projects.count > 1 {
@@ -66,17 +70,21 @@ struct SessionListView: View {
         ForEach(groups, id: \.id) { group in
           SectionTitle(text: Text(group.title.shown), count: group.rows.count) { EmptyView() }
           ForEach(group.rows) { row in
-            SessionLinkRow(host: row.host, summary: row.summary)
-            let swarmMembers = row.host.swarmSidebarMembers(for: row.summary)
-            if !swarmMembers.isEmpty {
-              ForEach(swarmMembers) { member in
-                SwarmSessionMemberRow(
-                  member: member,
-                  leadingIndent: 52,
-                  trailingPadding: 20,
-                  offline: row.host.isOffline
-                ) {
-                  app.openSwarmSidebarMember(host: row.host, coordinator: row.summary, member: member)
+            observingProperties([row.host.$state]) {
+              observingReads {
+                SessionLinkRow(host: row.host, summary: row.summary)
+                let swarmMembers = row.host.swarmSidebarMembers(for: row.summary)
+                if !swarmMembers.isEmpty {
+                  ForEach(swarmMembers) { member in
+                    SwarmSessionMemberRow(
+                      member: member,
+                      leadingIndent: 52,
+                      trailingPadding: 20,
+                      offline: row.host.isOffline
+                    ) {
+                      app.openSwarmSidebarMember(host: row.host, coordinator: row.summary, member: member)
+                    }
+                  }
                 }
               }
             }
@@ -86,7 +94,7 @@ struct SessionListView: View {
       .plainRow()
     }
     .plainList()
-    .contentMargins(.bottom, 24, for: .scrollContent)
+    .kettuListMargin(.bottom, 24)
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
   }

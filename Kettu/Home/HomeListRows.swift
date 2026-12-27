@@ -10,7 +10,7 @@ struct HomeProjectRow: View {
   var place: String?
   var dragging = false
   let toggle: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var removing = false
   @State private var archiving = false
   @State private var editing = false
@@ -18,6 +18,10 @@ struct HomeProjectRow: View {
   private var host: HostModel { item.host }
 
   var body: some View {
+    observingProperties([host.$state, host.$info]) { projectRow }
+  }
+
+  @ViewBuilder private var projectRow: some View {
     let empty = item.nodes.isEmpty
     Button {
       if empty { item.openProjectPage(in: app) } else { toggle() }
@@ -93,11 +97,15 @@ struct HomeNodeRow: View {
   /// In a list of several computers' rows, the one it is on.
   var computer: String?
   var selected = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var host: HostModel { node.host }
 
   var body: some View {
+    observingProperties([host.$state]) { nodeRows }
+  }
+
+  @ViewBuilder private var nodeRows: some View {
     Group {
       switch node.kind {
       case .session(let summary):
@@ -110,15 +118,17 @@ struct HomeNodeRow: View {
     }
     .plainRow()
     if let summary = node.session {
-      ForEach(host.swarmSidebarMembers(for: summary)) { member in
-        SwarmSessionMemberRow(
-          member: member,
-          selected: member.sessionId.map { app.selection == SessionRef(hostId: host.id, sessionId: $0) } ?? false,
-          offline: host.isOffline
-        ) {
-          app.openSwarmSidebarMember(host: host, coordinator: summary, member: member)
+      observingReads {
+        ForEach(host.swarmSidebarMembers(for: summary)) { member in
+          SwarmSessionMemberRow(
+            member: member,
+            selected: member.sessionId.map { app.selection == SessionRef(hostId: host.id, sessionId: $0) } ?? false,
+            offline: host.isOffline
+          ) {
+            app.openSwarmSidebarMember(host: host, coordinator: summary, member: member)
+          }
+          .plainRow()
         }
-        .plainRow()
       }
     }
   }
@@ -148,6 +158,7 @@ enum HomeNodePlace {
 
 /// What a session's or a task's row says.
 struct HomeNodeLabel: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   let node: HomeNode
   let run: RunLine?
   var place = HomeNodePlace.project
@@ -157,6 +168,10 @@ struct HomeNodeLabel: View {
   private var top: Bool { place == .top }
 
   var body: some View {
+    observingProperties([host.$state]) { nodeLabel }
+  }
+
+  @ViewBuilder private var nodeLabel: some View {
     HStack(spacing: top ? 10 : 9) {
       mark.frame(width: top ? HomeSize.mark : 18)
       HStack(spacing: 6) {
@@ -193,7 +208,7 @@ struct HomeNodeLabel: View {
 
   private var muted: Bool {
     guard let id = node.session?.id else { return false }
-    return NotificationsModel.shared.states[host.id]?.choices.muted.contains(id) == true
+    return notificationModel.states[host.id]?.choices.muted.contains(id) == true
   }
 }
 
@@ -223,7 +238,7 @@ struct HomeMoreRow: View {
 /// Where the first Bot of a computer is made.
 struct HomeFirstBotRow: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Button {
@@ -251,7 +266,7 @@ struct HomeFirstBotRow: View {
 /// already ran in its terminal.
 struct HomeFirstProjectRow: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Button {
@@ -304,7 +319,7 @@ struct HomeLoading: View {
 
 /// Home before any computer is paired: the one thing to do.
 struct HomeNoComputer: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     VStack(spacing: 0) {

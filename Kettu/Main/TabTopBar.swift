@@ -21,7 +21,7 @@ struct TabTopBar<Actions: View>: View {
   var home = false
   /// Actions before search, such as Home's Overview.
   @ViewBuilder var actions: Actions
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     HStack(spacing: 8) {
@@ -69,17 +69,19 @@ extension TabTopBar where Actions == EmptyView {
 /// The tightest plan window of the computers shown as a ring, which opens Usage, and search, in
 /// one capsule.
 struct UsageAndSearch: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     GlassGroup {
       Button {
         app.open(.usage(hostId: nil))
       } label: {
-        UsageRing()
-          .task(id: app.hosts.count { $0.state.isConnected }) { await QuotaSources.shared.readForRing(app.hosts) }
-          .padding(.leading, 14).padding(.trailing, 6).frame(minWidth: 44, minHeight: 44)
-          .contentShape(Rectangle())
+        observingReads {
+          UsageRing()
+            .task(id: app.hosts.count { $0.state.isConnected }) { await QuotaSources.shared.readForRing(app.hosts) }
+            .padding(.leading, 14).padding(.trailing, 6).frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
       }
       .accessibilityLabel("Usage")
       Button {
@@ -97,9 +99,13 @@ struct UsageAndSearch: View {
 struct UsageRing: View {
   /// Without its number, where the bar stands upright.
   var bare = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { ringContent }
+  }
+
+  @ViewBuilder private var ringContent: some View {
     let hosts = app.hostFilter.flatMap(app.host).map { [$0] } ?? app.hosts
     // With the API providers and plugins that Usage was told to count here.
     let used = (hosts.flatMap(\.agents).flatMap(\.limits) + QuotaSources.shared.ringLimits(hosts))
@@ -209,7 +215,7 @@ private struct TabTopBarModifier<Actions: View>: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .toolbar(.hidden, for: .navigationBar)
+      .kettuNavigationBarHidden()
       .overlay(alignment: .bottom) {
         // Soft bottom-edge feather for the iOS 26+ floating glass tab bar without darkening lower
         // content. Anchor inside a zero-height safe-area clip box (matching TabTopBarScrollMask)
@@ -236,7 +242,7 @@ private struct TabTopBarModifier<Actions: View>: ViewModifier {
             .allowsHitTesting(false)
         }
       }
-      .onScrollGeometryChange(for: Bool.self) {
+      .kettuScrollGeometry(for: Bool.self) {
         $0.contentOffset.y + $0.contentInsets.top > 4
       } action: { _, now in
         scrolled = now

@@ -44,6 +44,10 @@ struct SessionExportSheet: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerHead(title: Text("Export conversation"))
 
@@ -93,7 +97,7 @@ struct SessionExportSheet: View {
 
       Group {
         if let exportURL {
-          ShareLink(item: exportURL) {
+          KettuShareLink(item: exportURL) {
             Label {
               Text("Share…")
             } icon: {
@@ -103,7 +107,7 @@ struct SessionExportSheet: View {
           }
           .buttonStyle(.primary(.large, fill: true))
         } else {
-          ShareLink(item: markdown) {
+          KettuShareLink(item: markdown) {
             Label {
               Text("Share…")
             } icon: {

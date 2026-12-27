@@ -25,6 +25,10 @@ struct AddPanelSheet: View {
   private var entries: [PluginPanelEntry] { OpenedPluginPanels.available(on: host) }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerHead(title: Text("Add a panel"), note: Text("From your plugins on \(host.displayName)"))
       if !plugins.loaded {

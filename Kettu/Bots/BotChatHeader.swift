@@ -3,14 +3,14 @@ import SwiftUI
 
 /// Whether the header over a Bot's chat is drawn in: while the user reads further up or types. A
 /// class of its own, so a flip redraws the header and not the thread under it.
-@MainActor @Observable
+@MainActor
 final class BotHeaderState {
-  private(set) var tight = false
+  @KettuTracked private(set) var tight = false
   /// How much lower the header ends when it is not drawn in.
-  var lift: CGFloat = 0
-  @ObservationIgnored private var away = false
-  @ObservationIgnored private var atTop = false
-  @ObservationIgnored private var typing = false
+  @KettuTracked var lift: CGFloat = 0
+  private var away = false
+  private var atTop = false
+  private var typing = false
 
   /// `atTop` is where the thread begins: nothing lies under the header there, so it has all its room.
   func setAway(_ next: Bool, atTop: Bool) {
@@ -48,6 +48,10 @@ private struct UnderBotHeader: ViewModifier {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   func body(content: Content) -> some View {
+    observingProperties([header?.$tight, header?.$lift]) { positioned(content) }
+  }
+
+  @ViewBuilder private func positioned(_ content: Content) -> some View {
     let tight = header?.tight ?? false
     let lift = tight ? header?.lift ?? 0 : 0
     content
@@ -85,11 +89,15 @@ struct BotChatHeader: View {
   private var tightHeight: CGFloat { Self.picture / 2 + 5 + nameHeight * 0.76 }
 
   var body: some View {
+    observingProperties([state.$tight, host.$state]) { chatHeader }
+  }
+
+  @ViewBuilder private var chatHeader: some View {
     let tight = state.tight
     Color.clear
       .frame(height: max(0, tallHeight + 13 - barHeight))
       .frame(maxWidth: .infinity)
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         $0.frame(in: .global).minY
       } action: { top in
         let next = max(0, min(top - Self.screenTop, 80))
@@ -103,7 +111,7 @@ struct BotChatHeader: View {
         .offset(y: -barHeight)
         .animation(BotHeaderState.motion(calm: reduceMotion), value: tight)
       }
-      .onChange(of: tallHeight - tightHeight, initial: true) { _, less in state.lift = less - 1 }
+      .kettuOnChange(of: tallHeight - tightHeight, initial: true) { _, less in state.lift = less - 1 }
   }
 
   /// The page's own colour behind the header, up over the status bar, thinning out at its end.

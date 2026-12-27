@@ -36,7 +36,9 @@ nonisolated struct GlanceEntry: TimelineEntry {
 }
 
 /// The provider of every widget over what the app wrote: they differ in what their intent picks.
-nonisolated struct GlanceProvider<Intent: WidgetConfigurationIntent & GlanceIntent>: AppIntentTimelineProvider {
+nonisolated struct GlanceProvider<Intent: GlanceIntent> {
+  typealias Context = TimelineProviderContext
+
   func placeholder(in context: Context) -> GlanceEntry { .preview() }
 
   func snapshot(for configuration: Intent, in context: Context) async -> GlanceEntry {
@@ -69,6 +71,9 @@ nonisolated struct GlanceProvider<Intent: WidgetConfigurationIntent & GlanceInte
   }
 }
 
+@available(iOS 17.0, *)
+extension GlanceProvider: AppIntentTimelineProvider where Intent: WidgetConfigurationIntent {}
+
 nonisolated protocol GlanceIntent {
   static var followsLimits: Bool { get }
   func apply(to entry: inout GlanceEntry) async
@@ -78,27 +83,77 @@ nonisolated extension GlanceIntent {
   static var followsLimits: Bool { false }
 }
 
+private extension EnvironmentValues {
+  var cardIsFullColor: Bool {
+    if #available(iOS 16.0, *) { return widgetRenderingMode == .fullColor }
+    return true
+  }
+}
+
+private enum CardFamilies {
+  static let home: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
+
+  static var botAndSessions: [WidgetFamily] {
+    if #available(iOS 16.0, *) { return home + [.accessoryCircular, .accessoryRectangular, .accessoryInline] }
+    return home
+  }
+
+  static var project: [WidgetFamily] {
+    if #available(iOS 16.0, *) { return home + [.accessoryCircular, .accessoryRectangular] }
+    return home
+  }
+
+  static var limits: [WidgetFamily] {
+    if #available(iOS 16.0, *) { return home + [.accessoryRectangular, .accessoryCircular, .accessoryInline] }
+    return home
+  }
+}
+
+private struct RoundCardGround: View {
+  var body: some View {
+    if #available(iOS 16.0, *) { AccessoryWidgetBackground() }
+  }
+}
+
 /// Gives a card its colors, its faces and its moment, and the ground behind it.
 struct CardRoot<Content: View, Ground: View>: View {
   let date: Date
   @ViewBuilder var content: Content
   @ViewBuilder var ground: Ground
-  @Environment(\.widgetRenderingMode) private var mode
+  @Environment(\.cardIsFullColor) private var fullColor
   @Environment(\.showsWidgetContainerBackground) private var showsGround
   @Environment(\.widgetFamily) private var family
 
   var body: some View {
-    content
+    cardWithGround
+      .environment(\.inks, CardInks(kind: fullColor ? .plain : .white))
+      .environment(\.cardDate, date)
+  }
+
+  @ViewBuilder private var cardWithGround: some View {
+    let card =
+      content
       .background {
         // StandBy takes the ground away; a card that is its color keeps it.
-        if !showsGround, mode == .fullColor, isHome {
+        if !showsGround, fullColor, isHome {
           ground.clipShape(RoundedRectangle(cornerRadius: 27, style: .continuous))
         }
       }
       .environment(\.faces, .open())
-      .containerBackground(for: .widget) { ground.environment(\.faces, .open()) }
-      .environment(\.inks, CardInks(kind: mode == .fullColor ? .plain : .white))
-      .environment(\.cardDate, date)
+    if #available(iOS 17.0, *) {
+      card.containerBackground(for: .widget) { backdrop }
+    } else if fillsContainer {
+      card.frame(maxWidth: .infinity, maxHeight: .infinity).background { backdrop }
+    } else {
+      card.background { backdrop }
+    }
+  }
+
+  private var backdrop: some View { ground.environment(\.faces, .open()) }
+
+  private var fillsContainer: Bool {
+    if #available(iOS 16.0, *) { return isHome || family == .accessoryCircular }
+    return true
   }
 
   private var isHome: Bool {
@@ -128,6 +183,7 @@ struct NothingYet: View {
 
 // MARK: Bot
 
+@available(iOS 17.0, *)
 struct BotWidgetIntent: WidgetConfigurationIntent, GlanceIntent {
   static let title: LocalizedStringResource = "Bot"
   static let description = IntentDescription("One Bot, and what it is doing")
@@ -146,9 +202,7 @@ struct BotWidget: Widget {
     }
     .configurationDisplayName("Bot")
     .description("A Bot and what it is doing. Tap it to talk to it.")
-    .supportedFamilies([
-      .systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline,
-    ])
+    .supportedFamilies(CardFamilies.botAndSessions)
     .contentMarginsDisabled()
   }
 }
@@ -182,7 +236,7 @@ struct BotWidgetView: View {
       }
     } ground: {
       switch family {
-      case .accessoryCircular: AccessoryWidgetBackground()
+      case .accessoryCircular: RoundCardGround()
       case .accessoryRectangular, .accessoryInline: Color.clear
       default: if let bot { BotGround(bot: bot) } else { CardPaper() }
       }
@@ -245,7 +299,7 @@ private struct BotInline: View {
 
 struct BotsWidget: Widget {
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: "bots", intent: PlainIntent.self, provider: GlanceProvider<PlainIntent>()) {
+    plainConfiguration(kind: "bots") {
       BotsWidgetView(entry: $0)
     }
     .configurationDisplayName("Bots")
@@ -256,13 +310,35 @@ struct BotsWidget: Widget {
 }
 
 /// A widget with nothing to choose.
-struct PlainIntent: WidgetConfigurationIntent, GlanceIntent {
+nonisolated struct PlainIntent: GlanceIntent {
+  func apply(to entry: inout GlanceEntry) async {}
+}
+
+@available(iOS 17.0, *)
+nonisolated extension PlainIntent: WidgetConfigurationIntent {
   static let title: LocalizedStringResource = "Kettu"
   static let isDiscoverable = false
+}
 
-  init() {}
+/// Only the three widgets without parameters can use a static configuration before iOS 17.
+private func plainConfiguration<Content: View>(
+  kind: String, @ViewBuilder content: @escaping (GlanceEntry) -> Content
+) -> some WidgetConfiguration {
+  if #available(iOS 17.0, *) {
+    return AppIntentConfiguration(
+      kind: kind, intent: PlainIntent.self, provider: GlanceProvider<PlainIntent>(), content: content)
+  }
+  return StaticConfiguration(kind: kind, provider: GlanceProvider<PlainIntent>(), content: content)
+}
 
-  func apply(to entry: inout GlanceEntry) async {}
+extension GlanceProvider: TimelineProvider where Intent == PlainIntent {
+  func getSnapshot(in context: Context, completion: @escaping @Sendable (GlanceEntry) -> Void) {
+    Task { completion(await snapshot(for: PlainIntent(), in: context)) }
+  }
+
+  func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<GlanceEntry>) -> Void) {
+    Task { completion(await timeline(for: PlainIntent(), in: context)) }
+  }
 }
 
 private struct BotsWidgetView: View {
@@ -289,6 +365,7 @@ private struct BotsWidgetView: View {
 
 // MARK: Project
 
+@available(iOS 17.0, *)
 struct ProjectWidgetIntent: WidgetConfigurationIntent, GlanceIntent {
   static let title: LocalizedStringResource = "Project"
   static let description = IntentDescription("One project's sessions")
@@ -309,7 +386,7 @@ struct ProjectWidget: Widget {
     }
     .configurationDisplayName("Project")
     .description("One project's sessions: what waits, what runs and what is ready to read.")
-    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular])
+    .supportedFamilies(CardFamilies.project)
     .contentMarginsDisabled()
   }
 }
@@ -348,7 +425,7 @@ private struct ProjectWidgetView: View {
       }
     } ground: {
       switch family {
-      case .accessoryCircular: AccessoryWidgetBackground()
+      case .accessoryCircular: RoundCardGround()
       case .accessoryRectangular: Color.clear
       default: CardPaper()
       }
@@ -358,7 +435,7 @@ private struct ProjectWidgetView: View {
 
 struct ProjectsWidget: Widget {
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: "projects", intent: PlainIntent.self, provider: GlanceProvider<PlainIntent>()) {
+    plainConfiguration(kind: "projects") {
       ProjectsWidgetView(entry: $0)
     }
     .configurationDisplayName("Projects")
@@ -390,6 +467,7 @@ private struct ProjectsWidgetView: View {
 
 // MARK: Sessions
 
+@available(iOS 17.0, *)
 struct SessionsWidgetIntent: WidgetConfigurationIntent, GlanceIntent {
   static let title: LocalizedStringResource = "Sessions"
   static let description = IntentDescription("What needs you, then what is working")
@@ -413,9 +491,7 @@ struct SessionsWidget: Widget {
     }
     .configurationDisplayName("Sessions")
     .description("What needs you, then what is working.")
-    .supportedFamilies([
-      .systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline,
-    ])
+    .supportedFamilies(CardFamilies.botAndSessions)
     .contentMarginsDisabled()
   }
 }
@@ -438,7 +514,7 @@ private struct SessionsWidgetView: View {
       }
     } ground: {
       switch family {
-      case .accessoryCircular: AccessoryWidgetBackground()
+      case .accessoryCircular: RoundCardGround()
       case .accessoryRectangular, .accessoryInline: Color.clear
       default: CardPaper()
       }
@@ -485,6 +561,7 @@ private struct SessionsWidgetView: View {
 
 // MARK: Plan limits and use
 
+@available(iOS 17.0, *)
 struct PlanLimitsIntent: WidgetConfigurationIntent, GlanceIntent {
   static let title: LocalizedStringResource = "Plan limits"
   static let description = IntentDescription("How much of each plan is used")
@@ -512,9 +589,7 @@ struct PlanLimitsWidget: Widget {
     }
     .configurationDisplayName("Plan limits")
     .description("How much of each plan is used, and when it starts again.")
-    .supportedFamilies([
-      .systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline,
-    ])
+    .supportedFamilies(CardFamilies.limits)
     .contentMarginsDisabled()
   }
 }
@@ -581,7 +656,7 @@ private struct LimitInline: View {
 
 struct UsageWidget: Widget {
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: "usage", intent: PlainIntent.self, provider: GlanceProvider<PlainIntent>()) {
+    plainConfiguration(kind: "usage") {
       UsageWidgetView(entry: $0)
     }
     .configurationDisplayName("Usage")
@@ -613,6 +688,7 @@ private struct UsageWidgetView: View {
 
 // MARK: Overview
 
+@available(iOS 17.0, *)
 struct OverviewWidgetIntent: WidgetConfigurationIntent, GlanceIntent {
   static let title: LocalizedStringResource = "Overview"
   static let description = IntentDescription("What needs you beside how much of each plan is used")
@@ -677,6 +753,7 @@ private struct OverviewWidgetView: View {
 // MARK: New session
 
 /// A round Lock Screen button that starts a session.
+@available(iOS 16.0, *)
 struct NewSessionWidget: Widget {
   var body: some WidgetConfiguration {
     AppIntentConfiguration(

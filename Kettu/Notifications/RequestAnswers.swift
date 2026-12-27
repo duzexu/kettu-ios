@@ -6,9 +6,9 @@ import os
 
 extension NotificationsModel {
   /// How long an answer from a notification or Live Activity may take, within iOS's background budget.
-  private static let answerLimit: Duration = .seconds(20)
+  private static let answerLimit: KettuDuration = .seconds(20)
   /// Duration for which the optimistic confirmation feedback stays visible before transitioning.
-  private static let feedbackHold: Duration = .milliseconds(1200)
+  private static let feedbackHold: KettuDuration = .milliseconds(1200)
 
   /// Answers a request from its notification, Live Activity, or Home Screen widget in the
   /// background without blocking on SwiftUI scene attachment. Immediately renders a brief
@@ -24,7 +24,7 @@ extension NotificationsModel {
     let background = UIApplication.shared.beginBackgroundTask(withName: "Answer a request")
     defer { UIApplication.shared.endBackgroundTask(background) }
 
-    let feedbackShownAt = ContinuousClock.now
+    let feedbackShownAt = KettuClock.now
     let previousCount = await showFeedbackIfActive(
       notice: notice,
       tone: allow ? "allow" : "deny",
@@ -75,7 +75,7 @@ extension NotificationsModel {
       isQuestion
       ? String(localized: "Choice sent")
       : (allows ? String(localized: "Allowed") : String(localized: "Denied"))
-    let feedbackShownAt = ContinuousClock.now
+    let feedbackShownAt = KettuClock.now
     let previousCount = await showFeedbackIfActive(
       notice: notice, tone: tone, heading: heading, pill: String(localized: "Sending…"))
 
@@ -115,7 +115,7 @@ extension NotificationsModel {
     defer { UIApplication.shared.endBackgroundTask(background) }
 
     let heading = String(localized: "Answer sent")
-    let feedbackShownAt = ContinuousClock.now
+    let feedbackShownAt = KettuClock.now
     let previousCount = await showFeedbackIfActive(
       notice: notice, tone: "option", heading: heading, pill: String(localized: "Sending…"))
 
@@ -230,17 +230,17 @@ extension NotificationsModel {
   private func finishAnswered(
     _ notice: PushNotice,
     sessionId: String,
-    feedbackShownAt: ContinuousClock.Instant,
+    feedbackShownAt: KettuClock.Instant,
     previousWaitingCount: Int
   ) async {
     await removeDelivered(tag: notice.tag)
     await removeDelivered(host: notice.host, sessionId: sessionId, kind: .permission)
     for kind in AppModel.sessionWidgets { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
-    ControlCenter.shared.reloadControls(ofKind: "sh.kettu.ios.control.requests")
+    if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: "sh.kettu.ios.control.requests") }
 
-    let elapsed = ContinuousClock.now - feedbackShownAt
+    let elapsed = KettuClock.now - feedbackShownAt
     if elapsed < Self.feedbackHold {
-      try? await Task.sleep(for: Self.feedbackHold - elapsed)
+      try? await Task.kettuSleep(for: Self.feedbackHold - elapsed)
     }
 
     if app != nil {

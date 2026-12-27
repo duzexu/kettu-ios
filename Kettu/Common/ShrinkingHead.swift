@@ -1,3 +1,4 @@
+import KettuKit
 import SwiftUI
 
 /// The head of a page about one thing, its picture over its name, which shrinks into the bar as the
@@ -23,15 +24,15 @@ struct ShrinkingHeadLook: Equatable {
 
 /// Where a page's head is: how far the page scrolled, and where the head and the bar's middle lie.
 /// Only what draws the head reads it.
-@MainActor @Observable
+@MainActor
 final class ShrinkingHeadPlace {
-  var scrolled: CGFloat = 0
+  @KettuTracked var scrolled: CGFloat = 0
   /// The room's top and the name's middle in it, at the top of the page.
-  var top: CGFloat?
-  var nameMiddle: CGFloat = 0
-  var bar: CGFloat?
+  @KettuTracked var top: CGFloat? = nil
+  @KettuTracked var nameMiddle: CGFloat = 0
+  @KettuTracked var bar: CGFloat? = nil
   /// Whether the head is all in the bar, and rows run under it.
-  var docked = false
+  @KettuTracked var docked = false
 }
 
 extension EnvironmentValues {
@@ -48,13 +49,13 @@ struct ShrinkingHeadRoom: View {
     VStack(spacing: look.gap) {
       Color.clear.frame(width: look.picture, height: look.picture)
       name.font(look.name).tracking(look.tracking).lineLimit(1).opacity(0)
-        .onGeometryChange(for: CGFloat.self) {
+        .kettuGeometry(for: CGFloat.self) {
           $0.size.height
         } action: {
           place?.nameMiddle = look.picture + look.gap + $0 / 2
         }
     }
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.frame(in: .global).minY
     } action: { top in
       guard let place, place.top == nil || abs(place.scrolled) < 0.5 else { return }
@@ -79,8 +80,10 @@ private struct ShrinkingHeadLayer<Picture: View>: View {
   var body: some View {
     GeometryReader { page in
       let origin = page.frame(in: .global).minY
-      if let top = place.top {
-        draw(width: page.size.width, top: top - origin, bar: (place.bar ?? origin - 22) - origin)
+      observingProperties([place.$top, place.$bar, place.$nameMiddle, place.$scrolled]) {
+        if let top = place.top {
+          draw(width: page.size.width, top: top - origin, bar: (place.bar ?? origin - 22) - origin)
+        }
       }
     }
     .allowsHitTesting(false)
@@ -118,7 +121,7 @@ private struct ShrinkingHeadLayer<Picture: View>: View {
         .foregroundStyle(Palette.ink)
         .lineLimit(1)
         .minimumScaleFactor(0.85)
-        .onGeometryChange(for: CGSize.self) {
+        .kettuGeometry(for: CGSize.self) {
           $0.size
         } action: {
           nameSize = $0
@@ -132,7 +135,7 @@ private struct ShrinkingHeadLayer<Picture: View>: View {
           .foregroundStyle(Palette.faint)
           .lineLimit(1)
           .fixedSize()
-          .onGeometryChange(for: CGFloat.self) {
+          .kettuGeometry(for: CGFloat.self) {
             $0.size.width
           } action: {
             noteWidth = $0
@@ -154,7 +157,7 @@ private struct ShrinkingHead<Picture: View>: ViewModifier {
   func body(content: Content) -> some View {
     content
       .environment(\.headPlace, place)
-      .onScrollGeometryChange(for: CGFloat.self) {
+      .kettuScrollGeometry(for: CGFloat.self) {
         $0.contentOffset.y + $0.contentInsets.top
       } action: { _, y in
         place.scrolled = y
@@ -170,7 +173,7 @@ private struct ShrinkingHead<Picture: View>: ViewModifier {
         ToolbarItem(placement: .principal) {
           Color.clear
             .frame(width: 120, height: 30)
-            .onGeometryChange(for: CGFloat.self) {
+            .kettuGeometry(for: CGFloat.self) {
               $0.frame(in: .global).midY
             } action: {
               if $0 > 0 { place.bar = $0 }
@@ -193,11 +196,13 @@ private struct HeadEdge: ViewModifier {
     } else {
       // The bar's own background would lie over the head.
       content
-        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        .kettuNavigationBackgroundHidden()
         .overlay(alignment: .top) {
-          Color.clear.frame(height: 0)
-            .background { Palette.desk.ignoresSafeArea(edges: .top) }
-            .opacity(place.docked ? 1 : 0)
+          observingProperties([place.$docked]) {
+            Color.clear.frame(height: 0)
+              .background { Palette.desk.ignoresSafeArea(edges: .top) }
+              .opacity(place.docked ? 1 : 0)
+          }
         }
     }
   }

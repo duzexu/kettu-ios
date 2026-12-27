@@ -93,8 +93,8 @@ struct TaskLine: Identifiable {
     case .dropped: Text("Dropped, \(day)")
     case .running, .unknown:
       switch stand {
-      case .needsYou: Text("Needs you").foregroundStyle(Palette.att)
-      case .stopped: Text("Stopped").foregroundStyle(Palette.danger)
+      case .needsYou: Text("Needs you").kettuTextColor(Palette.att)
+      case .stopped: Text("Stopped").kettuTextColor(Palette.danger)
       default: Text("Running")
       }
     }
@@ -146,12 +146,18 @@ struct TaskListRow: View {
   let line: TaskLine
   /// Names the computer, where the list holds several.
   var naming = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { taskRow }
+  }
+
+  @ViewBuilder private var taskRow: some View {
     let stand = line.stand
     HomeTaskRow(host: line.host, task: line.task, swipes: false, holdsButtons: stand == .stopped) {
-      DeskRow(Text(verbatim: line.task.title), icon: icon(stand), note: note, noteLines: 2) { trail(stand) }
+      observingReads {
+        DeskRow(Text(verbatim: line.task.title), icon: icon(stand), note: note, noteLines: 2) { trail(stand) }
+      }
     }
     .buttonStyle(DeskPressStyle())
     .opacity(line.host.isOffline ? 0.5 : 1)

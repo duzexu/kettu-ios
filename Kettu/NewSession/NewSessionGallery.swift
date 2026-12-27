@@ -314,7 +314,7 @@
       if away {
         // It keeps the lists it sent before it dropped.
         Task { [events] in
-          try? await Task.sleep(for: .seconds(1.5))
+          try? await Task.kettuSleep(for: .seconds(1.5))
           events.yield(.state(.hostOffline(since: Date(timeIntervalSinceNow: -8.5 * 3600))))
         }
       }

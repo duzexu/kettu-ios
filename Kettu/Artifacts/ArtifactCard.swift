@@ -12,7 +12,7 @@ struct ArtifactCard: View {
   /// When the line says, where it is not the latest version's: when it was opened here.
   var time: Double?
   /// A tag on its panel, such as This session in a session's panel; Writing wins over it.
-  var tag: LocalizedStringResource?
+  var tag: KettuTextResource?
   /// 是否处于批量多选模式。
   var selecting: Bool = false
   /// 多选模式下当前卡片是否已勾选。
@@ -31,7 +31,9 @@ struct ArtifactCard: View {
         .lineLimit(1)
         .padding(.trailing, selecting && selectable ? 26 : 0)
       HStack(spacing: 5) {
-        if let agentId { AgentMark(agentId, size: 13) }
+        observingReads {
+          if let agentId { AgentMark(agentId, size: 13) }
+        }
         Text(verbatim: "\(artifact.kind.shortName) · \(ArtifactTime.card(time ?? artifact.updatedAt))")
         Spacer(minLength: 0)
         switch access {
@@ -74,7 +76,7 @@ struct ArtifactCard: View {
     if !artifact.editing.isEmpty, artifact.deletedAt == nil {
       parts.insert(String(localized: "Writing"), at: 0)
     } else if let tag {
-      parts.insert(String(localized: tag), at: 0)
+      parts.insert(tag.string, at: 0)
     }
     if let access { parts.append(String(localized: "shared \(access.word)")) }
     return parts.joined(separator: ", ")
@@ -111,7 +113,7 @@ private struct ArtifactSelectionBadge: View {
 struct ArtifactCardPanel: View {
   let host: HostModel
   let artifact: ArtifactSummary
-  var tag: LocalizedStringResource?
+  var tag: KettuTextResource?
   private static let height: CGFloat = 112
 
   var body: some View {
@@ -355,7 +357,7 @@ struct ArtifactSheetLoading: View {
   private var columns: some View {
     HStack(alignment: .bottom, spacing: 5) {
       ForEach(Array([0.4, 0.7, 0.55, 1, 0.62].enumerated()), id: \.offset) { index, share in
-        UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+        KettuUnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
           .fill(kind.color.opacity(index == 3 ? 0.8 : 0.5))
           .frame(height: 34 * share)
       }
@@ -439,6 +441,10 @@ struct ArtifactThumbnail: View {
   private var key: String { ArtifactThumbnails.key(hostId: host.id, artifact, dark: dark) }
 
   var body: some View {
+    observingProperties([thumbnails.$made, thumbnails.$pages]) { thumbnailContent }
+  }
+
+  @ViewBuilder private var thumbnailContent: some View {
     ZStack {
       if artifact.isCanvas { ground } else { Palette.artifactPage }
       switch thumbnails.made[key] {
@@ -478,7 +484,7 @@ struct ArtifactThumbnail: View {
     .accessibilityHidden(true)
     .onAppear { claim(key) }
     .onDisappear { release() }
-    .onChange(of: key) { claim(key) }
+    .kettuOnChange(of: key) { claim(key) }
   }
 
   private func claim(_ next: String) {

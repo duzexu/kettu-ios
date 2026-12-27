@@ -1,7 +1,6 @@
 #if DEBUG
   import Foundation
   import KettuKit
-  import Synchronization
 
   /// One computer on fixtures for the session panel's states a test host cannot make: Claude Code's
   /// requests with their token make-up, a pull request with a failing check, background commands
@@ -27,10 +26,10 @@
     static func hosts() -> [HostModel] {
       var answers = ComputersGallery.answers()
       let now = Date.now.timeIntervalSince1970 * 1000
-      let text = fixture.replacing(/"@T(\d+)"/) { match in
-        String(Int(now - (Double(match.1) ?? 0) * 1000))
+      let text = fixture.kettuReplacing(#""@T(\d+)""#) { match in
+        String(Int(now - (Double(match[1]) ?? 0) * 1000))
       }
-      .replacing(
+      .kettuReplacingLiteral(
         "\"@OPERATOR\"",
         with: state == "device" ? #"{"sessionId":"g-panel-main","agentName":"Claude Code","user":false}"# : "null")
       let parsed = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8))) ?? [:]
@@ -65,7 +64,7 @@
       answers["terminals.list"] = terminals(now)
       answers["terminals.attach#g-term-agent"] = ["replay": .string(replay)]
       var made: (@MainActor @Sendable (String, String) -> JSONValue?)?
-      var delay: (@Sendable (String, String) -> Duration?)?
+      var delay: (@Sendable (String, String) -> KettuDuration?)?
       if SessionBench.isMemory || SessionBench.isIdle || SessionBench.isCode || SessionBench.isOpen {
         // The memory, idle, code and open benches' sessions, made as each is opened, and the
         // pictures one names.
@@ -319,10 +318,10 @@
     let made: (@MainActor @Sendable (_ method: String, _ id: String) -> JSONValue?)?
     /// How long a call waits for its answer, by method and the id the call names, as a computer
     /// away from the phone takes; a batch of calls waits once, for its longest.
-    let delay: (@Sendable (_ method: String, _ id: String) -> Duration?)?
+    let delay: (@Sendable (_ method: String, _ id: String) -> KettuDuration?)?
     /// The calls answered so far, by method.
     var answered: [String: Int] { calls.withLock { $0 } }
-    private let calls = Mutex<[String: Int]>([:])
+    private let calls = KettuMutex<[String: Int]>([:])
     private let stream: AsyncStream<ChannelMessage>
     private let events: AsyncStream<ChannelMessage>.Continuation
     private static let idKeys = ["taskId", "id", "deviceId", "sessionId"]
@@ -330,7 +329,7 @@
     init(
       answers: [String: JSONValue], seed: Data?, paged: [JSONValue] = [],
       made: (@MainActor @Sendable (_ method: String, _ id: String) -> JSONValue?)? = nil,
-      delay: (@Sendable (_ method: String, _ id: String) -> Duration?)? = nil
+      delay: (@Sendable (_ method: String, _ id: String) -> KettuDuration?)? = nil
     ) {
       self.answers = answers
       self.seed = seed
@@ -343,13 +342,13 @@
     }
 
     func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
-      if let wait = wait(method, params) { try await Task.sleep(for: wait) }
+      if let wait = wait(method, params) { try await Task.kettuSleep(for: wait) }
       return try await answer(method, params)
     }
 
     func requests(_ calls: [(method: String, params: JSONValue)]) async -> [Result<JSONValue, any Error>] {
       // The whole batch in one round trip, as a host answers it.
-      if let wait = calls.compactMap({ wait($0.method, $0.params) }).max() { try? await Task.sleep(for: wait) }
+      if let wait = calls.compactMap({ wait($0.method, $0.params) }).max() { try? await Task.kettuSleep(for: wait) }
       var results: [Result<JSONValue, any Error>] = []
       for call in calls {
         do { results.append(.success(try await answer(call.method, call.params))) } catch {
@@ -359,7 +358,7 @@
       return results
     }
 
-    private func wait(_ method: String, _ params: JSONValue) -> Duration? {
+    private func wait(_ method: String, _ params: JSONValue) -> KettuDuration? {
       Self.idKeys.lazy.compactMap { params[$0]?.stringValue }.first.flatMap { delay?(method, $0) }
     }
 

@@ -1,5 +1,5 @@
+import Combine
 import KettuKit
-import Observation
 import SwiftUI
 
 /// Core session panels kept backward-compatible with `AppRoute.sessionPanel` and existing callers.
@@ -140,15 +140,14 @@ extension WorkbenchPanel {
 /// What each panel page holds right now, for the Workbench tiles and menu rows: uncommitted changes,
 /// pull request number, artifacts count, and model request count. What a part held when last opened
 /// is kept so the panel button can indicate fresh updates.
-@Observable
 final class PanelSummary {
   private struct CacheEntry {
     weak var host: HostModel?
     let summary: PanelSummary
   }
 
-  @ObservationIgnored private static var cache: [String: CacheEntry] = [:]
-  @ObservationIgnored private static var cacheOrder: [String] = []
+  private static var cache: [String: CacheEntry] = [:]
+  private static var cacheOrder: [String] = []
   private static let maxCachedSessions = 24
 
   /// Returns a shared `PanelSummary` for `(session.host, session.id)` so `SessionScreen` and
@@ -193,18 +192,22 @@ final class PanelSummary {
   }
 
   /// The working tree's changes; nil until the repository is read, and for a folder that is not one.
-  private(set) var changes: GitStatus.Changes?
-  private(set) var changedFiles: Int?
-  private(set) var pullRequestNumber: Int?
-  private(set) var artifacts: Int?
-  private(set) var sessionArtifacts: Int?
-  private(set) var requestCount: Int?
+  @KettuTracked private(set) var changes: GitStatus.Changes? = nil
+  @KettuTracked private(set) var changedFiles: Int? = nil
+  @KettuTracked private(set) var pullRequestNumber: Int? = nil
+  @KettuTracked private(set) var artifacts: Int? = nil
+  @KettuTracked private(set) var sessionArtifacts: Int? = nil
+  @KettuTracked private(set) var requestCount: Int? = nil
   /// The changes and artifacts as they were when their part was last opened, or first read.
-  private var seenChanges: [Int]?
-  private var seenArtifacts: Int?
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var activeFollowKey: String?
-  @ObservationIgnored private var followTask: Task<Void, Never>?
+  @KettuTracked private var seenChanges: [Int]? = nil
+  @KettuTracked private var seenArtifacts: Int? = nil
+  private var followers = 0
+  private var activeFollowKey: String?
+  private var followTask: Task<Void, Never>?
+
+  var badgeChanges: [ObservableObjectPublisher?] {
+    [$changes, $changedFiles, $seenChanges, $artifacts, $seenArtifacts]
+  }
 
   var insertions: Int { changes?.insertions ?? 0 }
   var deletions: Int { changes?.deletions ?? 0 }
@@ -249,7 +252,7 @@ final class PanelSummary {
       }
     }
     while !Task.isCancelled {
-      try? await Task.sleep(for: .seconds(3600))
+      try? await Task.kettuSleep(for: .seconds(3600))
     }
   }
 
@@ -374,7 +377,7 @@ struct SessionPanelPage: View {
   }
 
   var body: some View {
-    Group {
+    observingReads {
       switch target {
       case .files:
         if let folder = session.folder { FilesPage(session: session, projectPath: folder) } else { ProgressView() }
@@ -415,7 +418,7 @@ struct SessionPanelPage: View {
         }
       }
     }
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
   }
 }
 
@@ -433,6 +436,10 @@ struct SessionToolsDrawer: View {
   @Environment(\.putAway) private var putAway
 
   var body: some View {
+    observingProperties([session.$summary, session.$session]) { toolsDrawer }
+  }
+
+  @ViewBuilder private var toolsDrawer: some View {
     VStack(spacing: 0) {
       DrawerHead(
         title: Text("Around this session"),
@@ -541,6 +548,13 @@ private struct SessionToolsGrid: View {
   }
 
   var body: some View {
+    observingProperties([
+      summary.$changes, summary.$changedFiles, summary.$pullRequestNumber, summary.$artifacts,
+      summary.$sessionArtifacts, summary.$requestCount, terminals?.tabChanges, terminals?.$names, devices.$devices,
+    ]) { observingReads { toolsGrid } }
+  }
+
+  @ViewBuilder private var toolsGrid: some View {
     VStack(spacing: 16) {
       tileGrid.padding(.horizontal, 16)
       DrawerCard { rows }
@@ -594,7 +608,7 @@ private struct SessionToolsGrid: View {
       }
       gitTile
       terminalTile
-      pageTile
+      observingReads { pageTile }
       deviceTile
       computerTile
       if swarm.hasSwarm { SwarmTile(swarm: swarm) { onSelectPanel(.swarm) } }
@@ -737,6 +751,10 @@ private struct SubSessionsRow: View {
   let action: () -> Void
 
   var body: some View {
+    observingProperties([host.$summaries]) { subSessions }
+  }
+
+  @ViewBuilder private var subSessions: some View {
     let subs = host.subSessionList(of: sessionId)
     if !subs.isEmpty {
       let waiting = subs.count(where: \.needsAnswer)
@@ -762,6 +780,10 @@ private struct BoardTile: View {
   let action: () -> Void
 
   var body: some View {
+    observingReads { boardTile }
+  }
+
+  @ViewBuilder private var boardTile: some View {
     let waiting = host.subagents(of: session.id).count(where: \.needsAnswer)
     let running = BoardPage.running(host, session: session)
     SessionToolTile(.overview, Text("Board"), waiting: waiting > 0, action: action) {
@@ -781,6 +803,10 @@ private struct SwarmTile: View {
   let action: () -> Void
 
   var body: some View {
+    observingReads { swarmTile }
+  }
+
+  @ViewBuilder private var swarmTile: some View {
     let counts = swarm.activityCounts
     SessionToolTile(.users, Text("Swarm"), waiting: counts.needsYouCount > 0, action: action) {
       if counts.needsYouCount > 0 {
@@ -796,7 +822,7 @@ private struct SwarmTile: View {
 
 private struct PluginTiles: View {
   let host: HostModel
-  let plugins: HostPlugins
+  @ObservedObject var plugins: HostPlugins
   let onSelectPanel: (WorkbenchPanel) -> Void
 
   var body: some View {
@@ -904,6 +930,10 @@ struct SessionArtifactsPane: View {
   }
 
   var body: some View {
+    observingReads { paneContent }
+  }
+
+  @ViewBuilder private var paneContent: some View {
     let rawArtifacts =
       host.state.isConnected ? (model.live[host.id] ?? []) : (model.copies[host.id]?.artifacts ?? [])
     let snapshot = SessionArtifactsSnapshot.build(
@@ -949,12 +979,14 @@ struct SessionArtifactsPane: View {
               Button {
                 opened = ArtifactRef(hostId: host.id, id: artifact.id)
               } label: {
-                ArtifactCard(
-                  host: host,
-                  artifact: artifact,
-                  access: model.access(host.id, artifact.id),
-                  tag: artifact.sessionId == session.id ? LocalizedStringResource("This session") : nil
-                )
+                observingReads {
+                  ArtifactCard(
+                    host: host,
+                    artifact: artifact,
+                    access: model.access(host.id, artifact.id),
+                    tag: artifact.sessionId == session.id ? KettuTextResource("This session") : nil
+                  )
+                }
               }
               .buttonStyle(.plain)
             }
@@ -964,9 +996,9 @@ struct SessionArtifactsPane: View {
       }
       .padding(.bottom, 28)
     }
-    .refreshable { await model.load(host, includeDeleted: false) }
+    .kettuScrollRefreshable { await model.load(host, includeDeleted: false) }
     .panelPage(Text("Artifacts"), subtitle: projectPath.map { host.projectName($0) }, gradient: false)
-    .navigationDestination(item: $opened) { ref in
+    .kettuNavigationDestination(item: $opened) { ref in
       ArtifactViewer(host: host, id: ref.id)
     }
     .task(id: "\(host.id):\(host.state.isConnected)") {

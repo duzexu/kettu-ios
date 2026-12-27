@@ -124,6 +124,10 @@ struct AgentListRow: View {
   let agent: AgentStatus
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let off = agent.isOff
     let needsSignIn = host.requiresOfficialSignIn(agent)
     let officialDisabled = host.isOfficialDisabled(for: agent.id)
@@ -188,12 +192,14 @@ struct AgentListRow: View {
 
   private var trail: some View {
     TimelineView(.periodic(from: .now, by: 60)) { context in
-      if let window = host.planLimits(of: agent).tightest(now: context.date.timeIntervalSince1970 * 1000) {
-        UsageColumns(window: window)
-      } else if let balance = agent.balances?.first ?? agent.balance {
-        Text(balance.amount, format: .currency(code: balance.currency))
-          .font(Typography.scaled(13, .medium, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink2)
+      observingReads {
+        if let window = host.planLimits(of: agent).tightest(now: context.date.timeIntervalSince1970 * 1000) {
+          UsageColumns(window: window)
+        } else if let balance = agent.balances?.first ?? agent.balance {
+          Text(balance.amount, format: .currency(code: balance.currency))
+            .font(Typography.scaled(13, .medium, relativeTo: .footnote))
+            .foregroundStyle(Palette.ink2)
+        }
       }
     }
   }

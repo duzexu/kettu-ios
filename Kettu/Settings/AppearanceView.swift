@@ -4,18 +4,22 @@ import SwiftUI
 /// Appearance on this device: light or dark, the theme as a strip of cards with what it lets you
 /// adjust, the text size and the app's icon.
 struct AppearanceView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(TextSizeChoice.key) private var textSize = TextSizeChoice.followsIOS
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
   @AppStorage("appearance") private var appearance = Appearance.system
   @State private var icon = AppIconChoice.current
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
   @State private var adjusting: InstalledTheme?
 
   private var targetHost: HostModel? { themes.targetHost(in: app) }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let broken = themes.brokenActiveTheme {
         brokenThemeSection(broken)
@@ -63,7 +67,9 @@ struct AppearanceView: View {
     .task(id: targetHost?.id) {
       await themes.refresh(from: targetHost)
     }
-    .drawer(item: $adjusting) { ThemeAdjustDrawer(installed: $0, host: targetHost) }
+    .drawer(item: $adjusting) { installed in
+      observingReads { ThemeAdjustDrawer(installed: installed, host: targetHost) }
+    }
   }
 
   // MARK: Sections
@@ -117,17 +123,20 @@ struct AppearanceView: View {
   private var strip: some View {
     Section {
       ScrollViewReader { proxy in
-        ScrollView(.horizontal) {
-          HStack(alignment: .top, spacing: 10) {
-            card(nil)
-            ForEach(themes.installed) { card($0) }
-            more
+        observingReads {
+          KettuHorizontalScroll {
+            HStack(alignment: .top, spacing: 10) {
+              card(nil)
+              ForEach(themes.installed) { card($0) }
+              more
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
           }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 4)
+          .onAppear {
+            proxy.scrollTo(themes.activeInstalledTheme?.id ?? KettuThemeConstants.builtinId, anchor: .center)
+          }
         }
-        .scrollIndicators(.hidden)
-        .onAppear { proxy.scrollTo(themes.activeInstalledTheme?.id ?? KettuThemeConstants.builtinId, anchor: .center) }
       }
       .padding(.horizontal, -16)
       .formBareRow()
@@ -161,7 +170,7 @@ struct AppearanceView: View {
       Text("More").font(Typography.scaled(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
     }
     if let host = targetHost ?? app.hosts.first {
-      NavigationLink(value: AppRoute.marketplace(hostId: host.id, tab: .installedThemes)) { label }
+      KettuRouteLink(value: AppRoute.marketplace(hostId: host.id, tab: .installedThemes), indicator: false) { label }
         .buttonStyle(.plain)
         .accessibilityLabel("More themes")
     } else {
@@ -184,7 +193,7 @@ struct AppearanceView: View {
 
   private var sizeName: Text {
     TextSizeChoice.sizes.indices.contains(textSize)
-      ? Text(TextSizeChoice.size(textSize).name) : Text("Follow iOS")
+      ? TextSizeChoice.size(textSize).sizeLabel : Text("Follow iOS")
   }
 
   private var sizes: [PopItem] {
@@ -194,7 +203,7 @@ struct AppearanceView: View {
       .line,
     ]
       + TextSizeChoice.sizes.indices.map { index in
-        .row(String(localized: TextSizeChoice.size(index).name), icon: .font, on: textSize == index) {
+        .row(TextSizeChoice.size(index).sizeTitle, icon: .font, on: textSize == index) {
           textSize = index
         }
       }
@@ -248,7 +257,7 @@ private struct ThemeAdjustDrawer: View {
   let host: HostModel?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.putAway) private var putAway
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   private var values: [String: KettuThemeOptionValue] { themes.resolvedOptionValues(for: installed) }
 
@@ -261,7 +270,7 @@ private struct ThemeAdjustDrawer: View {
             .buttonStyle(.secondary(.small))
         }
       }
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 0) {
           SetFieldCard {
             ForEach(installed.theme.mobileVisibleOptions) { option in row(option, values) }
@@ -272,7 +281,6 @@ private struct ThemeAdjustDrawer: View {
         }
         .padding(.bottom, 12)
       }
-      .scrollBounceBehavior(.basedOnSize)
       Button("Done", action: putAway)
         .buttonStyle(.primary(.large, fill: true))
         .padding(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
@@ -455,6 +463,7 @@ enum TextSizeChoice {
   /// Sets the stored size on every window scene, or removes the override so iOS's size shows.
   static func apply(_ stored: Int) {
     Typography.sizeTraits = traits(stored)
+    guard #available(iOS 17.0, *) else { return }
     for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
       if sizes.indices.contains(stored) {
         scene.traitOverrides.preferredContentSizeCategory = sizes[stored]
@@ -467,7 +476,21 @@ enum TextSizeChoice {
 
 extension DynamicTypeSize {
   /// The size's name as iOS Settings says it.
-  var name: LocalizedStringResource {
+  fileprivate var sizeLabel: Text {
+    if #available(iOS 16.0, *) {
+      return Text(LocalizedStringResource(sizeName))
+    }
+    return Text(verbatim: String(localized: sizeName))
+  }
+
+  fileprivate var sizeTitle: String {
+    if #available(iOS 16.0, *) {
+      return String(localized: LocalizedStringResource(sizeName))
+    }
+    return String(localized: sizeName)
+  }
+
+  private var sizeName: String.LocalizationValue {
     switch self {
     case .xSmall: "Extra small"
     case .small: "Small"

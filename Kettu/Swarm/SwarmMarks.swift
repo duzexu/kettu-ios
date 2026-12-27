@@ -101,7 +101,7 @@ struct SwarmMemberMark: View {
 /// Account avatar mark for `You` on the Swarm message board.
 struct SwarmYouMark: View {
   var size: CGFloat = 16
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     let profile = app.account.account?.profile

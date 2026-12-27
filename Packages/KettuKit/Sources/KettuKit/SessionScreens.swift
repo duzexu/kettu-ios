@@ -302,7 +302,7 @@ public final class SessionScreens {
     expiry = nil
     guard let next = claims.nextExpiry else { return }
     expiry = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+      try? await Task.kettuSleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
       guard !Task.isCancelled, let self else { return }
       self.send(self.claims.expire(at: .now))
       self.scheduleExpiry()

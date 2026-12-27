@@ -7,15 +7,19 @@ import SwiftUI
 /// start of its result. The + starts a new sub-session.
 struct SubSessionsPage: View {
   let session: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([session.host.$summaries]) { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     SubSessionsList(session: session)
       .panelPage(
         Text("Sub-sessions"), subtitle: SubSessionsList.summary(session.host.subSessionList(of: session.id))
       )
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
+        KettuTrailingIcon {
           Button {
             app.open(.newSubSession(SessionRef(hostId: session.host.id, sessionId: session.id)))
           } label: {
@@ -30,10 +34,14 @@ struct SubSessionsPage: View {
 /// The Sub-sessions over a session on a phone.
 struct SubSessionsDrawer: View {
   let session: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
 
   var body: some View {
+    observingProperties([session.host.$summaries]) { drawerContent }
+  }
+
+  @ViewBuilder private var drawerContent: some View {
     VStack(spacing: 0) {
       DrawerHead(
         title: Text("Sub-sessions"),
@@ -57,7 +65,7 @@ struct SubSessionsDrawer: View {
 /// What the Sub-sessions list, in their panel or their drawer.
 struct SubSessionsList: View {
   let session: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @Environment(\.drawerPulledUp) private var pulledUp
   @State private var details = SubSessionDetails()
@@ -67,6 +75,12 @@ struct SubSessionsList: View {
   private var ref: SessionRef { SessionRef(hostId: host.id, sessionId: session.id) }
 
   var body: some View {
+    observingProperties([
+      details.$details, host.$summaries, host.$state, host.$agents, session.$thread,
+    ]) { listContent }
+  }
+
+  @ViewBuilder private var listContent: some View {
     let all = host.subSessionList(of: session.id)
     let waiting = all.filter(\.needsAnswer)
     let running = all.filter { !$0.needsAnswer && $0.runs }
@@ -89,11 +103,13 @@ struct SubSessionsList: View {
           SectionTitle(text: Text("Needs you"), count: waiting.count) { EmptyView() }.padding(.top, -10)
           VStack(spacing: 0) {
             ForEach(Array(waiting.enumerated()), id: \.element.id) { index, summary in
-              SubSessionNeed(host: host, summary: summary, kind: kind(summary), asks: asks) {
-                details.answered(summary.id)
-              }
-              .overlay(alignment: .top) {
-                if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 54) }
+              observingReads {
+                SubSessionNeed(host: host, summary: summary, kind: kind(summary), asks: asks) {
+                  details.answered(summary.id)
+                }
+                .overlay(alignment: .top) {
+                  if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 54) }
+                }
               }
             }
           }
@@ -107,7 +123,7 @@ struct SubSessionsList: View {
       }
       .padding(.bottom, 24)
     }
-    .scrollDisabled(!pulledUp)
+    .kettuScrollEnabled(pulledUp)
     .task(id: SubSessionDetails.key(host, all)) { await details.refresh(host, all) }
     .task(id: asks.key(sources)) { await asks.refresh(sources) }
   }
@@ -132,13 +148,15 @@ struct SubSessionsList: View {
     if !rows.isEmpty {
       SectionTitle(text: title, count: rows.count) { EmptyView() }.padding(.top, first ? -10 : 0)
       ForEach(rows) { summary in
-        Button {
-          putAway()
-          app.open(.session(SessionRef(hostId: host.id, sessionId: summary.id)))
-        } label: {
-          SubSessionRow(host: host, summary: summary, detail: details[summary.id], kind: kind(summary))
+        observingReads {
+          Button {
+            putAway()
+            app.open(.session(SessionRef(hostId: host.id, sessionId: summary.id)))
+          } label: {
+            SubSessionRow(host: host, summary: summary, detail: details[summary.id], kind: kind(summary))
+          }
+          .buttonStyle(PanelRowStyle())
         }
-        .buttonStyle(PanelRowStyle())
       }
     }
   }
@@ -164,15 +182,19 @@ private struct SubSessionNeed: View {
   let host: HostModel
   let summary: SessionSummary
   let kind: Text?
-  let asks: PendingAsks
+  @ObservedObject var asks: PendingAsks
   let answered: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @Environment(\.putAway) private var putAway
 
   private var ask: OpenRequest? { asks.ask(host, summary.id) }
 
   var body: some View {
+    observingProperties([host.$state, host.$info]) { requestContent }
+  }
+
+  @ViewBuilder private var requestContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button(action: open) { head }.buttonStyle(RowPressStyle())
       Group {
@@ -245,6 +267,10 @@ struct SubSessionRow: View {
   var result = true
 
   var body: some View {
+    observingProperties([host.$state, host.$agents]) { rowContent }
+  }
+
+  @ViewBuilder private var rowContent: some View {
     TimelineView(.periodic(from: .now, by: summary.runs ? 1 : 60)) { context in
       Row(
         title: Text(verbatim: summary.shownTitle), note: kind, time: time(at: context.date), plan: plan,

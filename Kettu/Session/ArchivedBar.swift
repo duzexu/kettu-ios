@@ -7,6 +7,10 @@ struct ArchivedBar: View {
   var onDelete: (() -> Void)? = nil
 
   var body: some View {
+    observingProperties([model.host.$state]) { barContent }
+  }
+
+  @ViewBuilder private var barContent: some View {
     let connected = model.host.state.isConnected
     NoComposerBar(icon: .archive) {
       Text("Archived \u{00B7} read-only")

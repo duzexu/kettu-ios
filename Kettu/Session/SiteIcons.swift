@@ -2,25 +2,27 @@ import KettuKit
 import Observation
 import UIKit
 
+@available(iOS 17.0, *)
+extension SiteIcons: Observable {}
+
 /// The icons of the sites that links and remote MCP servers point to, loaded from Google's favicon
 /// service as `SiteIcon` allows, without cookies, falling back from a subdomain to its registrable
 /// domain when the subdomain has no icon, and kept in the device's caches: an icon for a month and
 /// a missing-icon answer for a day.
-@Observable
 final class SiteIcons {
   static let shared = SiteIcons()
 
   /// Drawn as links show them, by full site host, each observed on its own.
-  @ObservationIgnored private let icons = ObservedByKey<String, UIImage>()
-  @ObservationIgnored private var order: [String] = []
+  private let icons = ObservedByKey<String, UIImage>()
+  private var order: [String] = []
   private static let maxKept = 200
   /// Sites currently being loaded so duplicate callers share one load.
-  @ObservationIgnored private var loading: Set<String> = []
+  private var loading: Set<String> = []
   /// Incremented on `clear()` so in-flight loads do not populate stale icons.
-  @ObservationIgnored private var generation = 0
+  private var generation = 0
   /// Where the icons are kept on disk.
-  static let folder = URL.cachesDirectory.appending(path: "SiteIcons", directoryHint: .isDirectory)
-  @ObservationIgnored private let store: SiteIconStore
+  static let folder = URL.kettuCachesDirectory.kettuAppendingLocal(path: "SiteIcons", directoryHint: .isDirectory)
+  private let store: SiteIconStore
 
   private init() {
     let configuration = URLSessionConfiguration.ephemeral

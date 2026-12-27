@@ -108,7 +108,7 @@ public struct SessionMentions: Hashable, Sendable {
     if let hostId, ThreadRefs.parse(link: ThreadRefTarget(kind: .session, id: id, hostId: hostId).link) == nil {
       return nil
     }
-    let title = rawTitle.replacing(#/\\([\[\]\\])/#) { $0.output.1 }
+    let title = rawTitle.kettuReplacing(#"\\([\[\]\\])"#) { String($0[1]) }
     let outside = project == "none"
     return SessionMention(
       sessionId: id, hostId: hostId, hostName: hostName, projectPath: outside ? "" : project,

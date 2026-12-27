@@ -44,6 +44,10 @@ struct SshServerForm: View {
   }
 
   var body: some View {
+    observingProperties([model.$snapshot]) { serverForm }
+  }
+
+  @ViewBuilder private var serverForm: some View {
     ScrollView {
       VStack(spacing: 0) {
         SetFieldCard {
@@ -53,7 +57,7 @@ struct SshServerForm: View {
           SetField(Text("User"), prompt: Text(verbatim: "root"), text: $user, keyboard: .asciiCapable)
           SetField(Text("Name"), text: $name)
         }
-        .onChange(of: address) { _, text in split(text) }
+        .kettuOnChange(of: address) { _, text in split(text) }
         SetNote(
           Text(
             "You can also paste \(Text(verbatim: "root@1.2.3.4:2222")) and it is split for you."))
@@ -82,7 +86,7 @@ struct SshServerForm: View {
       }
       .padding(.bottom, 20)
     }
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
     .safeAreaInset(edge: .bottom, spacing: 0) {
       Button {
         connect()
@@ -246,6 +250,10 @@ struct SshSignInFields: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties([model.$snapshot, host.$info]) { signInFields }
+  }
+
+  @ViewBuilder private var signInFields: some View {
     let kept = offersKept ? model.snapshot.activeCredentials : []
     VStack(spacing: 0) {
       Segmented(selection: $signIn.kind, options: [.password, .key, .agent], large: true) { kind in
@@ -311,12 +319,11 @@ struct SshSignInFields: View {
       if signIn.fromFile {
         SetField(Text("File"), prompt: Text(verbatim: "~/.ssh/id_ed25519"), text: $signIn.keyFile, mono: true)
       } else {
-        TextField(
-          "Private key", text: $signIn.keyText,
-          prompt: Text(verbatim: "-----BEGIN OPENSSH PRIVATE KEY-----").foregroundStyle(Palette.faint), axis: .vertical
+        KettuMultilineField(
+          Text("Private key"), text: $signIn.keyText,
+          prompt: Text(verbatim: "-----BEGIN OPENSSH PRIVATE KEY-----").kettuTextColor(Palette.faint), lines: 3...8
         )
         .font(Typography.mono(12.5, relativeTo: .footnote))
-        .lineLimit(3...8)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
       }

@@ -9,7 +9,7 @@ enum PublishLimits {
   static let name = 80
   static let line = 120
   static let about = 4000
-  static let handle = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/
+  static let handle: StaticString = #"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"#
 }
 
 extension MarketPublishEntry.Visibility {
@@ -84,13 +84,17 @@ private enum SessionLinks {
 /// Published's groups: who the account publishes as with its totals, what needs the user, and
 /// every listing of the account's own.
 struct PublishedSections: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @Binding var sheet: MarketSheet?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if !model.accountLoaded {
       FormLoadingRow().padding(.vertical, 40).formBareRow()
     } else if model.account == nil {
@@ -279,7 +283,7 @@ struct PublishedSections: View {
     } footer: {
       FormFootnoteMark {
         Text(
-          "Agents publish with the Marketplace tools on Kettu’s built-in server, and every time waits for you in the session. \(Text("[See the tools](kettu-tab:installed)").foregroundStyle(Palette.primaryInk))"
+          "Agents publish with the Marketplace tools on Kettu’s built-in server, and every time waits for you in the session. \(Text("[See the tools](kettu-tab:installed)").kettuTextColor(Palette.primaryInk))"
         )
         .environment(
           \.openURL,
@@ -353,12 +357,11 @@ private struct MineRow: View {
       HStack(spacing: 5) {
         statusBadge
         if let current = listing.current {
-          Text(verbatim: "·").foregroundStyle(Palette.faint)
-          Text(verbatim: current).monospacedDigit()
+          Text(verbatim: "·").tracking(-0.125).foregroundStyle(Palette.faint)
+          Text(verbatim: current).tracking(-0.125).monospacedDigit()
         }
       }
       .font(Typography.scaled(12.5, relativeTo: .caption))
-      .tracking(-0.125)
       .foregroundStyle(Palette.ink3)
       .lineLimit(1)
     } trailing: {
@@ -386,13 +389,13 @@ private struct MineRow: View {
     if listing.takenDown != nil {
       HStack(spacing: 4) {
         Image(icon: .alert).font(Typography.icon(13))
-        Text("Taken down")
+        Text("Taken down").tracking(-0.125)
       }
       .foregroundStyle(Palette.dangerStrong)
     } else if refused || listing.reviewVersions.first?.status == .refused {
       HStack(spacing: 4) {
         Circle().fill(Palette.dangerStrong).frame(width: 6, height: 6)
-        Text("Not approved")
+        Text("Not approved").tracking(-0.125)
       }
       .foregroundStyle(Palette.dangerStrong)
     } else if listing.reviewVersions.first?.status == .held
@@ -400,25 +403,25 @@ private struct MineRow: View {
     {
       HStack(spacing: 4) {
         Circle().fill(Palette.warning).frame(width: 6, height: 6)
-        Text("In review")
+        Text("In review").tracking(-0.125)
       }
       .foregroundStyle(Palette.warning)
     } else if listing.visibility == .onlyMe {
       HStack(spacing: 4) {
         Image(icon: .lock).font(Typography.icon(12))
-        Text("Only me")
+        Text("Only me").tracking(-0.125)
       }
       .foregroundStyle(Palette.ink3)
     } else if listing.visibility == .unlisted {
       HStack(spacing: 4) {
         Image(icon: .eyeOff).font(Typography.icon(12))
-        Text("Unlisted")
+        Text("Unlisted").tracking(-0.125)
       }
       .foregroundStyle(Palette.ink3)
     } else {
       HStack(spacing: 4) {
         Circle().fill(Palette.success).frame(width: 6, height: 6)
-        Text("Published")
+        Text("Published").tracking(-0.125)
       }
       .foregroundStyle(Palette.success)
     }
@@ -427,7 +430,7 @@ private struct MineRow: View {
 
 /// A version that waits for review or was not approved; its listing's page tells more of it.
 private struct ReviewRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listing: MineListing
   let version: MineVersion
   var icon: String?
@@ -454,7 +457,7 @@ private struct ReviewRow: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .kettuSeparatorLeading()
       }
     }
     .formRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
@@ -482,17 +485,21 @@ private struct ReviewPill: View {
 
 /// A draft that waits: put off or left unanswered in a session, or a version the service refused.
 private struct NeedRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let draft: PublishDraft
   let listing: MineListing?
   @Binding var sheet: MarketSheet?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var busy = false
   @State private var confirming = false
 
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info, host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let manifest = draft.manifest
     HStack(alignment: .top, spacing: 12) {
       MarketTile(art: .community(kind: manifest.kind, slug: manifest.slug), size: .list)
@@ -532,7 +539,7 @@ private struct NeedRow: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+      .kettuSeparatorLeading()
     }
     .formRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
     .alert(Text("Withdraw \(manifest.version)?"), isPresented: $confirming) {
@@ -579,9 +586,13 @@ private struct NeedRow: View {
 
 /// 电脑端文件夹选择器：自动识别 `plugin.json`、`SKILL.md`、`workflow.yaml` 与 `server.json` 清单。
 struct PublishFolderSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HostFolderBrowser(
       host: model.host, action: "Check", verb: "Checks",
       note: Text("Kettu checks the folder on \(model.host.displayName). Nothing is uploaded until you confirm."),
@@ -602,13 +613,13 @@ struct PublishFolderSheet: View {
 
 /// A checked folder, or a draft to review, confirmed on the same card a session shows.
 struct PublishCheckSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let path: String
   let draftId: String?
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       PublishCheckPage(model: model, path: path, draftId: draftId) { dismiss() }
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
@@ -631,7 +642,7 @@ private struct PublishRefusal: LocalizedError {
 }
 
 private struct PublishCheckPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let path: String
   let draftId: String?
   let close: () -> Void
@@ -650,6 +661,10 @@ private struct PublishCheckPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         if let plan {
@@ -748,7 +763,7 @@ private struct PublishCheckPage: View {
 
 /// The publisher name that goes on everything the account publishes.
 struct ProfileSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let current: String
   @State private var handle = ""
   @State private var busy = false
@@ -756,7 +771,7 @@ struct ProfileSheet: View {
   @Environment(\.putAway) private var putAway
 
   private var valid: Bool {
-    (try? PublishLimits.handle.wholeMatch(in: handle.trimmingCharacters(in: .whitespaces))) != nil
+    handle.trimmingCharacters(in: .whitespaces).kettuWholeMatch(of: PublishLimits.handle) != nil
   }
 
   var body: some View {
@@ -771,7 +786,7 @@ struct ProfileSheet: View {
           TextField("name", text: $handle)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .onChange(of: handle) { _, next in
+            .kettuOnChange(of: handle) { _, next in
               if next.lowercased() != next { handle = next.lowercased() }
               failure = nil
             }
@@ -808,7 +823,7 @@ struct ProfileSheet: View {
 
 /// A listing's details as people see them; its files change only with a new version.
 struct EditListingSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listing: MineListing
   @State private var name = ""
   @State private var line = ""
@@ -829,7 +844,7 @@ struct EditListingSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       Form {
         Section {
           TextField("Name", text: $name)
@@ -843,7 +858,7 @@ struct EditListingSheet: View {
           }
         }
         Section {
-          TextField("One line", text: $line, axis: .vertical).lineLimit(1...3)
+          KettuMultilineField(Text("One line"), text: $line, lines: 1...3)
         } header: {
           Text("One line")
         } footer: {
@@ -854,7 +869,7 @@ struct EditListingSheet: View {
           }
         }
         Section {
-          TextField("About", text: $about, axis: .vertical).lineLimit(4...12)
+          KettuMultilineField(Text("About"), text: $about, lines: 4...12)
         } header: {
           Text("About")
         } footer: {
@@ -880,12 +895,14 @@ struct EditListingSheet: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel", image: .close) { dismiss() }
+            .kettuBarIcon()
         }
         ToolbarItem(placement: .confirmationAction) {
           if busy {
             DotMatrix(phase: .chase, size: 16, tint: Palette.ink3)
           } else {
             Button("Save", image: .check, action: save)
+              .kettuBarIcon()
               .disabled(!nameOk || !lineOk || change.isEmpty)
           }
         }
@@ -926,7 +943,7 @@ struct EditListingSheet: View {
 
 /// What a version uploaded, as installs download it.
 struct VersionFilesSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listing: MineListing
   let version: String
   @State private var read: MarketVersionFiles?
@@ -934,7 +951,7 @@ struct VersionFilesSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       Form {
         if let read {
           if read.files.isEmpty {
@@ -942,7 +959,7 @@ struct VersionFilesSheet: View {
           } else {
             Section {
               ForEach(read.files, id: \.path) { file in
-                LabeledContent {
+                KettuLabeledContent {
                   Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
                     .monospacedDigit()
                 } label: {
@@ -984,9 +1001,9 @@ struct VersionFilesSheet: View {
 /// A listing of one's own: its state, New version, installs by day with the days versions came
 /// out, its versions with the checks on the current one, and what can be done with it.
 struct MineListingPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listingId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var sheet: MarketSheet?
   @State private var unlisting = false
@@ -997,12 +1014,16 @@ struct MineListingPage: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info, host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let published = model.published
     Group {
       if let listing = published?.mine?.listings.first(where: { $0.id == listingId }), let published {
         page(listing, published: published)
       } else if published != nil {
-        ContentUnavailableView(
+        KettuUnavailableView(
           "This isn't one of yours", image: .folderSearch, description: Text("It may have been deleted."))
       } else {
         DotMatrix(phase: .chase, size: 22, tint: Palette.ink3)
@@ -1010,7 +1031,7 @@ struct MineListingPage: View {
     }
     .marketSheets(model, $sheet)
     .marketToasts(quiet: sheet != nil)
-    .navigationDestination(isPresented: $preview) {
+    .kettuNavigationDestination(isPresented: $preview) {
       CommunityItemPage(model: model, listingId: listingId, name: "", preview: true)
     }
     .environment(\.openURL, SessionLinks.action(app, hostId: host.id))
@@ -1073,14 +1094,14 @@ struct MineListingPage: View {
       }
       Section {
         if let origin {
-          LabeledContent {
+          KettuLabeledContent {
             Text(verbatim: InstalledList.homeShort(origin.path)).font(Typography.mono(13.5, relativeTo: .footnote))
               .lineLimit(1).truncationMode(.head)
           } label: {
             Label("Folder", image: .folder)
           }
         }
-        LabeledContent {
+        KettuLabeledContent {
           HStack(spacing: 4) {
             ForEach(worksWith(listing), id: \.self) { AgentMark($0, size: 15) }
           }
@@ -1090,7 +1111,7 @@ struct MineListingPage: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, -16, for: .scrollContent)
+    .kettuListMargin(.top, -16)
     .navigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1355,7 +1376,7 @@ struct MineListingPage: View {
     }
     .buttonStyle(.plain)
     .formRowInsets(EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14))
-    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    .kettuSeparatorLeading()
     .accessibilityHint(Text("Shows what you can do with \(version.version)"))
   }
 
@@ -1481,43 +1502,11 @@ private struct InstallsChart: View {
     let days = Self.days(listing)
     let top = max(days.max() ?? 0, 1)
     VStack(spacing: 6) {
-      Chart {
-        ForEach(Array(days.enumerated()), id: \.offset) { index, count in
-          // An empty day is a 2-point track; a day with installs reaches 3/4 of the plot at the most.
-          BarMark(
-            x: .value("Day", index),
-            yStart: .value("From", 0),
-            yEnd: .value("Installs", count > 0 ? Double(count) / Double(top) : 0.027),
-            width: .fixed(7)
-          )
-          .foregroundStyle(
-            count == 0
-              ? Palette.ringTrack
-              : Palette.series[0].opacity(selected == nil || selected == index ? 1 : 0.4)
-          )
-          .cornerRadius(2)
-        }
-        ForEach(releases, id: \.index) { mark in
-          RuleMark(x: .value("Day", mark.index), yStart: .value("From", 0), yEnd: .value("To", 1.15))
-            .foregroundStyle(Palette.lineStrong)
-            .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
-            .annotation(position: .top, spacing: 1) {
-              Text(verbatim: mark.version).font(Typography.mono(10.5, relativeTo: .caption2))
-                .foregroundStyle(Palette.ink3)
-            }
-        }
-      }
-      .chartXScale(domain: -0.5...(Double(Self.length) - 0.5))
-      .chartYScale(domain: 0...1.3)
-      .chartXAxis(.hidden)
-      .chartYAxis(.hidden)
-      .chartPlotStyle { $0.padding(.zero) }
-      // A tap keeps its day selected; the default selection lasts only while the finger is down.
-      .chartGesture { proxy in
-        SpatialTapGesture().onEnded { tap in
-          guard let x = proxy.value(atX: tap.location.x, as: Double.self) else { return }
-          let index = min(max(Int(x.rounded()), 0), Self.length - 1)
-          selected = selected == index ? nil : index
+      Group {
+        if #available(iOS 16.0, *) {
+          chart(days, top: top)
+        } else {
+          bars(days, top: top)
         }
       }
       .frame(height: 96)
@@ -1533,6 +1522,111 @@ private struct InstallsChart: View {
         Text("Today")
       }
       .font(Typography.scaled(11.5, relativeTo: .caption2)).foregroundStyle(Palette.faint)
+    }
+  }
+
+  private func select(_ x: Double) {
+    let index = min(max(Int(x.rounded()), 0), Self.length - 1)
+    selected = selected == index ? nil : index
+  }
+
+  @available(iOS 16.0, *)
+  private func chart(_ days: [Int], top: Int) -> some View {
+    Chart {
+      ForEach(Array(days.enumerated()), id: \.offset) { index, count in
+        // An empty day is a 2-point track; a day with installs reaches 3/4 of the plot at the most.
+        BarMark(
+          x: .value("Day", index),
+          yStart: .value("From", 0),
+          yEnd: .value("Installs", count > 0 ? Double(count) / Double(top) : 0.027),
+          width: .fixed(7)
+        )
+        .foregroundStyle(
+          count == 0
+            ? Palette.ringTrack
+            : Palette.series[0].opacity(selected == nil || selected == index ? 1 : 0.4)
+        )
+        .cornerRadius(2)
+      }
+      ForEach(releases, id: \.index) { mark in
+        RuleMark(x: .value("Day", mark.index), yStart: .value("From", 0), yEnd: .value("To", 1.15))
+          .foregroundStyle(Palette.lineStrong)
+          .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+          .annotation(position: .top, spacing: 1) {
+            Text(verbatim: mark.version).font(Typography.mono(10.5, relativeTo: .caption2))
+              .foregroundStyle(Palette.ink3)
+          }
+      }
+    }
+    .chartXScale(domain: -0.5...(Double(Self.length) - 0.5))
+    .chartYScale(domain: 0...1.3)
+    .chartXAxis(.hidden)
+    .chartYAxis(.hidden)
+    .chartPlotStyle { $0.padding(.zero) }
+    // A tap keeps its day selected; the default selection lasts only while the finger is down.
+    .installsTap { proxy in
+      SpatialTapGesture().onEnded { tap in
+        guard let x = proxy.value(atX: tap.location.x, as: Double.self) else { return }
+        select(x)
+      }
+    }
+  }
+
+  private func bars(_ days: [Int], top: Int) -> some View {
+    GeometryReader { geometry in
+      let step = geometry.size.width / CGFloat(Self.length)
+      let unit = geometry.size.height / 1.3
+      ZStack(alignment: .bottomLeading) {
+        ForEach(Array(days.enumerated()), id: \.offset) { index, count in
+          let h = unit * (count > 0 ? CGFloat(count) / CGFloat(top) : 0.027)
+          RoundedRectangle(cornerRadius: 2)
+            .fill(
+              count == 0 ? Palette.ringTrack : Palette.series[0].opacity(selected == nil || selected == index ? 1 : 0.4)
+            )
+            .frame(width: 7, height: h)
+            .position(x: step * (CGFloat(index) + 0.5), y: geometry.size.height - h / 2)
+            .accessibilityLabel(Text(date(index).formatted(.dateTime.month(.abbreviated).day())))
+            .accessibilityValue(Text(count, format: .number))
+            .accessibilityAction { select(Double(index)) }
+        }
+        ForEach(releases, id: \.index) { mark in
+          let x = step * (CGFloat(mark.index) + 0.5)
+          let y = geometry.size.height - 1.15 * unit
+          Path { path in
+            path.move(to: CGPoint(x: x, y: geometry.size.height))
+            path.addLine(to: CGPoint(x: x, y: y))
+          }
+          .stroke(Palette.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+          Text(verbatim: mark.version).font(Typography.mono(10.5, relativeTo: .caption2))
+            .foregroundStyle(Palette.ink3).fixedSize()
+            .position(x: x, y: y / 2)
+        }
+      }
+      .contentShape(Rectangle())
+      .usageTap { point in
+        guard step > 0 else { return }
+        select(Double(point.x / step) - 0.5)
+      }
+    }
+  }
+}
+
+@available(iOS 16.0, *)
+private extension View {
+  /// The chart has no axes or plot padding. Keep the gesture local to its plot.
+  @ViewBuilder func installsTap<G: Gesture>(_ make: @escaping (ChartProxy) -> G) -> some View {
+    if #available(iOS 17.0, *) {
+      chartGesture(make)
+    } else {
+      chartOverlay { proxy in
+        GeometryReader { geometry in
+          let plot = geometry[proxy.plotAreaFrame]
+          Color.clear.contentShape(Rectangle())
+            .frame(width: plot.width, height: plot.height)
+            .gesture(make(proxy))
+            .position(x: plot.midX, y: plot.midY)
+        }
+      }
     }
   }
 }

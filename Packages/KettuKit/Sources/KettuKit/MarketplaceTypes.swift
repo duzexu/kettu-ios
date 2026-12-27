@@ -103,11 +103,11 @@ public enum McpFingerprint {
 
   /// 根据本地 stdio 命令与参数计算标准化指纹。
   public static func stdio(command: String, args: [String]) -> String {
-    let npxPackage = #/^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)(?:@[^/\\\s]+)?$/#.ignoresCase()
+    let npxPackage: StaticString = #"(?i)^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)(?:@[^/\\\s]+)?$"#
     if command == "npx", args.count >= 2, args[0] == "-y" || args[0] == "--yes",
-      let match = args[1].wholeMatch(of: npxPackage)
+      let match = args[1].kettuWholeMatch(of: npxPackage)
     {
-      let pkg = String(match.output.1)
+      let pkg = String(match[1])
       return encode(["npx", pkg] + Array(args.dropFirst(2)))
     }
     return encode(["stdio", command] + args)
@@ -249,7 +249,7 @@ public struct MarketOpenConnectResult: Hashable, Sendable, Codable {
 public enum MarketOAuthBrowserState {
   /// 从 OAuth 授权地址中提取用于展示的简洁域名（去掉常见 `www.` 前缀），无法解析时返回 `nil`。
   public static func displayDomain(for urlString: String) -> String? {
-    guard let url = URL(string: urlString), let rawHost = url.host(), !rawHost.isEmpty else { return nil }
+    guard let url = URL(string: urlString), let rawHost = url.kettuHost(), !rawHost.isEmpty else { return nil }
     let lowered = rawHost.lowercased()
     if lowered.hasPrefix("www."), lowered.count > 4 {
       return String(lowered.dropFirst(4))
@@ -345,14 +345,14 @@ public struct MarketServer: Hashable, Sendable, Codable, Identifiable {
   public static func name(for id: String, kept: [MarketServer]) -> String {
     let last = id.split(separator: "/").last.map(String.init) ?? id
     func plain(_ text: String) -> String {
-      var out = text.lowercased().replacing(/[^a-z0-9_-]+/, with: "-")
-      out = out.replacing(/-{2,}/, with: "-")
-      return out.replacing(/^[^a-z0-9]+|[-_]+$/, with: "")
+      var out = text.lowercased().kettuReplacing(#"[^a-z0-9_-]+"#, with: "-")
+      out = out.kettuReplacing(#"-{2,}"#, with: "-")
+      return out.kettuReplacing(#"^[^a-z0-9]+|[-_]+$"#, with: "")
     }
-    let trimmed = last.replacing(/(?i)^mcp[-_]?(server)?[-_]?|[-_]?mcp([-_]?server)?$/, with: "")
+    let trimmed = last.kettuReplacing(#"(?i)^mcp[-_]?(server)?[-_]?|[-_]?mcp([-_]?server)?$"#, with: "")
     let short = plain(trimmed)
     let base = String((short.isEmpty ? plain(last) : short).prefix(40))
-    let valid = base.wholeMatch(of: /[a-z0-9][a-z0-9_-]{0,47}/) != nil
+    let valid = base.kettuWholeMatch(of: #"[a-z0-9][a-z0-9_-]{0,47}"#) != nil
     let taken = Set(kept.map(\.name) + ["kettu"])
     let start = valid ? base : "server"
     guard taken.contains(start) else { return start }

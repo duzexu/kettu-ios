@@ -94,7 +94,11 @@ struct FileEditorView: View {
   private var exceedsSizeLimit: Bool { Data(text.utf8).count > FileWriteLimits.limit(for: path) }
 
   var body: some View {
-    NavigationStack {
+    observingProperties([host.$projects, host.$info]) { editorContent }
+  }
+
+  @ViewBuilder private var editorContent: some View {
+    KettuNavigationStack {
       VStack(spacing: 0) {
         if showingFind {
           findAndReplaceCard
@@ -171,9 +175,9 @@ struct FileEditorView: View {
         }
       }
       .interactiveDismissDisabled(isDirty || saving)
-      .onChange(of: text) { recomputeMatches() }
-      .onChange(of: findQuery) { recomputeMatches(resetIndex: true) }
-      .onChange(of: findOptions) { recomputeMatches(resetIndex: true) }
+      .kettuOnChange(of: text) { recomputeMatches() }
+      .kettuOnChange(of: findQuery) { recomputeMatches(resetIndex: true) }
+      .kettuOnChange(of: findOptions) { recomputeMatches(resetIndex: true) }
       .alert("Save changes to \(fileName)?", isPresented: $confirmDiscard) {
         Button("Don't save", role: .destructive) { dismiss() }
         Button("Save") { Task { await saveAndDismiss() } }

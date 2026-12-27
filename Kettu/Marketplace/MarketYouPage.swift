@@ -5,8 +5,8 @@ import SwiftUI
 /// centered profile header, 3-column stats card, `Needs you` with `Fix in a session`,
 /// `Your listings` with `+ Publish`, and clear signed-out empty guide.
 struct MarketYouPage: View {
-  let model: MarketplaceModel
-  @Environment(AppModel.self) private var app
+  @ObservedObject var model: MarketplaceModel
+  @EnvironmentObject private var app: AppModel
   @State private var sheet: MarketSheet?
   @State private var openPublicProfile = false
 
@@ -23,6 +23,10 @@ struct MarketYouPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if !model.accountLoaded {
         Section {
@@ -46,18 +50,16 @@ struct MarketYouPage: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, -10, for: .scrollContent)
+    .kettuListMargin(.top, -10)
     .navigationTitle(Text("Your page"))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if let handle = publisherHandle, let url = URL(string: "https://kettu.sh/marketplace/@\(handle)") {
-        ToolbarItem(placement: .topBarTrailing) {
-          ShareLink(item: url) { Image(icon: .share) }
-            .accessibilityLabel(Text("Share your page"))
-        }
+        KettuShareLink(item: url) { Image(icon: .share) }
+          .accessibilityLabel(Text("Share your page"))
       }
     }
-    .navigationDestination(isPresented: $openPublicProfile) {
+    .kettuNavigationDestination(isPresented: $openPublicProfile) {
       if let handle = publisherHandle {
         MarketPublicPublisherPage(
           model: model,

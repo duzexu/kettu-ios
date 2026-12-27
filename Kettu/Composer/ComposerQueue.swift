@@ -94,6 +94,10 @@ struct ComposerQueue: View {
   }
 
   var body: some View {
+    observingProperties([model.$puttingBack, model.$rewinding]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     ZStack(alignment: .top) {
       if showsTopBar {
         floatingTopBar
@@ -103,7 +107,7 @@ struct ComposerQueue: View {
           .transition(.opacity)
       }
 
-      cardDeck
+      observingProperties([model.queueSend.$inFlightItemId, model.queueEdit.$inFlightItemId]) { cardDeck }
     }
     .frame(maxWidth: .infinity)
     .frame(height: containerHeight, alignment: .top)
@@ -123,7 +127,7 @@ struct ComposerQueue: View {
     .animation(isDraggingStack ? nil : settleAnimation, value: scrollOffset)
     .animation(settleAnimation, value: queue.count)
     .animation(.easeOut(duration: 0.16), value: selected)
-    .onChange(of: queue.map(\.id)) { _, ids in
+    .kettuOnChange(of: queue.map(\.id)) { _, ids in
       if ids.count <= 1 {
         open = false
         scrollOffset = 0
@@ -135,11 +139,11 @@ struct ComposerQueue: View {
         self.selected = nil
       }
     }
-    .onChange(of: capacity) { _, newCapacity in
+    .kettuOnChange(of: capacity) { _, newCapacity in
       scrollOffset = ComposerQueueStackLayout.clampedOffset(
         scrollOffset, count: queue.count, capacity: newCapacity)
     }
-    .onChange(of: open) { _, isOpen in
+    .kettuOnChange(of: open) { _, isOpen in
       if !isOpen {
         scrollOffset = 0
         dragStartOffset = nil
@@ -172,10 +176,13 @@ struct ComposerQueue: View {
           }
         }
         if paused {
-          Button("Resume") { model.resumeQueue() }
-            .fontWeight(.semibold)
-            .foregroundStyle(Palette.control)
-            .buttonStyle(.plain)
+          Button {
+            model.resumeQueue()
+          } label: {
+            Text("Resume").fontWeight(.semibold)
+          }
+          .foregroundStyle(Palette.control)
+          .buttonStyle(.plain)
         }
       }
       .font(.system(size: 11.5, weight: .medium))
@@ -423,13 +430,12 @@ private struct QueueStackCard: View {
   @State private var dragX: CGFloat = 0
   @Environment(\.colorScheme) private var colorScheme
 
-  private var cardShape: UnevenRoundedRectangle {
-    UnevenRoundedRectangle(
+  private var cardShape: KettuUnevenRoundedRectangle {
+    KettuUnevenRoundedRectangle(
       topLeadingRadius: CGFloat(placement.topCornerRadius),
       bottomLeadingRadius: CGFloat(placement.bottomCornerRadius),
       bottomTrailingRadius: CGFloat(placement.bottomCornerRadius),
-      topTrailingRadius: CGFloat(placement.topCornerRadius),
-      style: .continuous
+      topTrailingRadius: CGFloat(placement.topCornerRadius)
     )
   }
 
@@ -438,7 +444,7 @@ private struct QueueStackCard: View {
       return Palette.queueFocused
     }
     let mixFraction = min(placement.depth, 3.0) * 0.20
-    return Palette.queueFront.mix(with: Palette.app, by: mixFraction)
+    return Palette.queueFront.kettuMix(with: Palette.app, by: mixFraction)
   }
 
   private var borderColor: Color {
@@ -453,6 +459,10 @@ private struct QueueStackCard: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let contentAlpha = isFocused ? 1.0 : placement.contentOpacity
     HStack(spacing: 8) {
       Text(number, format: .number)
@@ -489,7 +499,7 @@ private struct QueueStackCard: View {
             .foregroundStyle(.tertiary)
             .lineLimit(1)
         } else if item.from == nil, let device = item.device, device.name != host.deviceName {
-          Text("From \(Text(verbatim: device.name).foregroundStyle(.secondary))")
+          Text("From \(Text(verbatim: device.name).kettuSecondaryText())")
             .font(.caption2)
             .foregroundStyle(.tertiary)
             .lineLimit(1)
@@ -499,7 +509,7 @@ private struct QueueStackCard: View {
             let sender = host.summary(from.sessionId)
             if let sender { AgentMark(sender.agentId, size: 10) }
             if let title = sender?.title ?? from.title {
-              Text("From \(Text(verbatim: title).foregroundStyle(.secondary))").lineLimit(1)
+              Text("From \(Text(verbatim: title).kettuSecondaryText())").lineLimit(1)
             } else {
               Text("From another session")
             }
@@ -604,6 +614,10 @@ struct HeldMessages: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.heldChanges]) { tab }
+  }
+
+  private var tab: some View {
     ComposerTab {
       VStack(alignment: .leading, spacing: 4) {
         ForEach(model.held) { message in

@@ -5,10 +5,14 @@ import SwiftUI
 /// shows under its chips.
 struct HostView: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var asking: ComputerAsk?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if host.belongsElsewhere(signedIn: app.account.account?.profile.id) {
       HostOtherAccountView(host: host)
     } else {
@@ -18,7 +22,7 @@ struct HostView: View {
       }
       .formPage(Text(verbatim: host.displayName))
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
+        KettuTrailingIcon {
           PopButton {
             host.wholeActions(app: app, ask: { asking = $0 }).map { action in
               .row(action.name, icon: action.icon, danger: action.danger, action: action.run)
@@ -45,6 +49,10 @@ struct ComputerStatusRows: View {
   @Binding var asking: ComputerAsk?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if host.wasRemoved {
       ComputerRemovedCard(host: host)
     } else if host.isAway {
@@ -69,9 +77,13 @@ extension HostModel {
 
 private struct ComputerStatusCard: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { statusCard }
+  }
+
+  @ViewBuilder private var statusCard: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button {
         app.open(.network)
@@ -101,19 +113,34 @@ private struct ComputerStatusCard: View {
   private var line: some View {
     let battery = host.load.shownLive?.load.battery.flatMap(LoadText.charge)
     let system = host.adminIfCreated?.details.map { SystemText.split($0.system).system } ?? host.info.system
-    return ViewThatFits(in: .horizontal) {
-      state(end: [system, battery].compactMap(\.self).joined(separator: " · "))
-      state(end: battery ?? "")
-      state(end: "", wraps: true)
+    let ends = [[system, battery].compactMap(\.self).joined(separator: " · "), battery ?? ""]
+    return Group {
+      if #available(iOS 16.0, *) {
+        ViewThatFits(in: .horizontal) {
+          state(end: ends[0])
+          state(end: ends[1])
+          state(end: "", wraps: true)
+        }
+      } else {
+        LegacyHorizontalChoices(count: ends.count) { index in
+          state(end: ends[index], measuring: true)
+        } content: { index in
+          state(end: index.map { ends[$0] } ?? "", wraps: index == nil)
+        }
+      }
     }
     .font(Typography.scaled(14, relativeTo: .footnote))
     .foregroundStyle(Palette.ink2)
     .contentShape(Rectangle())
   }
 
-  private func state(end: String, wraps: Bool = false) -> some View {
+  private func state(end: String, wraps: Bool = false, measuring: Bool = false) -> some View {
     HStack(spacing: 7) {
-      ConnectionMark(signal: host.signal, size: 7)
+      if measuring {
+        Color.clear.frame(width: 7, height: 7)
+      } else {
+        ConnectionMark(signal: host.signal, size: 7)
+      }
       Text(verbatim: host.reachSentence(app)).lineLimit(wraps ? 2 : 1)
       Image(icon: .chevronRight).font(Typography.icon(12, .semibold)).foregroundStyle(Palette.faint)
       Spacer(minLength: 8)
@@ -171,14 +198,24 @@ extension HostModel {
   }
 }
 
+extension Text {
+  static var computerMemory: Text {
+    if #available(iOS 16.0, *) {
+      return Text(LocalizedStringResource("Computer memory", defaultValue: "Memory"))
+    }
+    return Text(verbatim: String(localized: "Computer memory", defaultValue: "Memory"))
+  }
+}
+
 /// Processor, memory and free disk side by side, each a figure over its bar.
 struct ComputerMeters: View {
   let load: HostLoad?
 
   var body: some View {
     // In a narrow list the names go over the figures, all three of them together.
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       meters(stacked: false)
+    } narrow: {
       meters(stacked: true)
     }
     .contentShape(Rectangle())
@@ -193,7 +230,7 @@ struct ComputerMeters: View {
         Text("CPU"), value: load.map { LoadText.percent($0.cpu.percent) }, share: load.map { $0.cpu.percent / 100 },
         level: .ok, stacked: stacked)
       meter(
-        Text(LocalizedStringResource("Computer memory", defaultValue: "Memory")),
+        Text.computerMemory,
         value: load.map { LoadText.percent($0.memory.percent) },
         share: load.map { $0.memory.percent / 100 }, level: load?.memory.level ?? .ok, stacked: stacked)
       if load == nil || load?.disk != nil {
@@ -235,7 +272,7 @@ struct ComputerMeters: View {
 /// there without it; it opens the setup steps until the computer allows it.
 private struct ComputerQuickButtons: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dynamicTypeSize) private var type
   @State private var settingUpScreen = false
 
@@ -247,6 +284,10 @@ private struct ComputerQuickButtons: View {
   }
 
   var body: some View {
+    observingReads { buttons }
+  }
+
+  @ViewBuilder private var buttons: some View {
     let items = items
     let across = type.isAccessibilitySize ? 2 : items.count > 4 ? 3 : items.count
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: across), spacing: 8) {
@@ -296,6 +337,10 @@ private struct ComputerAwayCard: View {
   let host: HostModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 7) {
         ConnectionMark(signal: host.signal, size: 7)
@@ -334,9 +379,13 @@ extension HostModel {
 /// In place of the status of a computer that turned this device away: pairing again or forgetting it.
 private struct ComputerRemovedCard: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let model = UIDevice.current.model
     VStack(alignment: .leading, spacing: 0) {
       Text("\(host.displayName) removed this \(model)")
@@ -377,7 +426,7 @@ private struct ComputerRemovedCard: View {
 struct ComputerSections: View {
   let host: HostModel
   @Binding var asking: ComputerAsk?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var facts = Facts()
   @State private var failure: String?
 
@@ -394,6 +443,10 @@ struct ComputerSections: View {
   private var model: String { UIDevice.current.model }
 
   var body: some View {
+    observingReads { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     Group {
       if host.wasRemoved {
         EmptyView()
@@ -438,7 +491,7 @@ struct ComputerSections: View {
       Section {
         Banner(tone: .blue, icon: .refresh) {
           Text(
-            "\(Text("\(host.displayName) is restarting to install an update.").fontWeight(.medium).foregroundStyle(Palette.ink)) This \(model) will reconnect automatically once it finishes."
+            "\(Text("\(host.displayName) is restarting to install an update.").fontWeight(.medium).kettuTextColor(Palette.ink)) This \(model) will reconnect automatically once it finishes."
           )
         }
         .formBareRow()
@@ -557,8 +610,8 @@ struct ComputerSections: View {
 
   @ViewBuilder private var away: some View {
     Section {
-      NavigationLink(value: AppRoute.hostSessions(host.id, filter: .all)) {
-        LabeledContent {
+      KettuRouteLink(value: AppRoute.hostSessions(host.id, filter: .all)) {
+        KettuLabeledContent {
           count(host.visibleSessions.count)
         } label: {
           TwoLineLabel(
@@ -571,7 +624,7 @@ struct ComputerSections: View {
     if host.isMine {
       Section {
         Group {
-          LabeledContent {
+          KettuLabeledContent {
             count(host.setUpAgents.count)
           } label: {
             Label("Agents", image: .layers)
@@ -600,8 +653,8 @@ struct ComputerSections: View {
   private func row<Value: View>(
     _ title: LocalizedStringKey, _ icon: ImageResource, to route: AppRoute, @ViewBuilder value: () -> Value
   ) -> some View {
-    NavigationLink(value: route) {
-      LabeledContent {
+    KettuRouteLink(value: route) {
+      KettuLabeledContent {
         value().monospacedDigit()
       } label: {
         Label(title, image: icon).lineLimit(1)
@@ -619,16 +672,20 @@ struct ComputerSections: View {
 private struct ComputerAgentRow: View {
   let host: HostModel
   let agent: AgentStatus
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(PlanLimitDisplayMode.storageKey) private var displayMode = PlanLimitDisplayMode.used
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let signIn = host.requiresOfficialSignIn(agent)
     let route = AppRoute.manage(host.id, .agent(agent.id))
     if signIn {
       RowLink(value: route) { row(signIn: true) }
     } else {
-      NavigationLink(value: route) { row(signIn: false) }
+      KettuRouteLink(value: route) { row(signIn: false) }
     }
   }
 
@@ -643,7 +700,7 @@ private struct ComputerAgentRow: View {
           Text(verbatim: second).font(Typography.facts).foregroundStyle(Palette.ink3).lineLimit(1)
         }
       }
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] - 2 }
+      .kettuSeparatorLeading(offset: -2)
       Spacer(minLength: 8)
       if signIn {
         Button("Sign in") { app.open(.manage(host.id, .agent(agent.id))) }.buttonStyle(.primary(.small))
@@ -667,11 +724,13 @@ private struct ComputerAgentRow: View {
 
   private var usage: some View {
     TimelineView(.periodic(from: .now, by: 60)) { context in
-      if let window = host.planLimits(of: agent).tightest(now: context.date.timeIntervalSince1970 * 1000) {
-        ComputerLimitFigure(window: window, mode: displayMode)
-      } else if let balance = agent.balances?.first ?? agent.balance {
-        Text(balance.amount, format: .currency(code: balance.currency))
-          .font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink2).monospacedDigit()
+      observingReads {
+        if let window = host.planLimits(of: agent).tightest(now: context.date.timeIntervalSince1970 * 1000) {
+          ComputerLimitFigure(window: window, mode: displayMode)
+        } else if let balance = agent.balances?.first ?? agent.balance {
+          Text(balance.amount, format: .currency(code: balance.currency))
+            .font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink2).monospacedDigit()
+        }
       }
     }
   }

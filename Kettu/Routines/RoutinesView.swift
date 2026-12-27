@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import SwiftUI
 
@@ -8,7 +9,7 @@ struct RoutinesView: View {
   var hostId: String?
   /// The tab's root, under the tabs' own top bar.
   var root = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   /// The computer the chips narrow the tab to.
   @State private var only: String?
   @State private var deleting: (host: HostModel, routine: Routine)?
@@ -49,6 +50,10 @@ struct RoutinesView: View {
   }
 
   var body: some View {
+    observingReads { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     let list = entries(on: hosts)
     ScrollView {
       LazyVStack(spacing: 0) {
@@ -56,7 +61,7 @@ struct RoutinesView: View {
           TabTitle(Text("Routines")) {
             if canAdd {
               Button(action: { add(nil) }) {
-                TitlePill(Text(LocalizedStringResource("New routine button", defaultValue: "New")), icon: .plus)
+                TitlePill(Text(KettuTextResource("New routine button", defaultValue: "New")), icon: .plus)
               }
               .buttonStyle(.plain)
               .accessibilityLabel("New routine")
@@ -74,7 +79,7 @@ struct RoutinesView: View {
         } else if list.isEmpty, hosts.contains(where: { store.lists[$0.id]?.routines != nil }) {
           RoutinesEmpty(start: add)
         } else {
-          ForEach(list) { card($0) }
+          ForEach(list) { item in observingReads { card(item) } }
         }
         notes(list)
       }
@@ -114,7 +119,7 @@ struct RoutinesView: View {
       }
       .padding(.top, 4)
       .padding(.bottom, 12)
-      .sensoryFeedback(.selection, trigger: only)
+      .kettuSensoryFeedback(.selection, trigger: only)
     }
   }
 
@@ -182,12 +187,14 @@ struct RoutinesView: View {
         .padding(.top, -6)
     }
     ForEach(hosts.filter { store.lists[$0.id]?.routines == nil }) { host in
-      if !host.state.isConnected {
-        DeskNote(Text("\(host.displayName) is offline. Its routines show once it is back."))
-      } else if let error = store.lists[host.id]?.error {
-        DeskNote(Text("Couldn’t read the routines on \(host.displayName): \(error)"))
-      } else {
-        DeskCard { DeskLoadingRow() }.padding(.top, 8)
+      observingReads {
+        if !host.state.isConnected {
+          DeskNote(Text("\(host.displayName) is offline. Its routines show once it is back."))
+        } else if let error = store.lists[host.id]?.error {
+          DeskNote(Text("Couldn’t read the routines on \(host.displayName): \(error)"))
+        } else {
+          DeskCard { DeskLoadingRow() }.padding(.top, 8)
+        }
       }
     }
   }
@@ -200,17 +207,19 @@ private struct RoutinesBar: ViewModifier {
   let add: (() -> Void)?
 
   func body(content: Content) -> some View {
+    observingProperties([host?.$info]) { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     if root {
       content.tabTopBar(ground: Palette.desk)
     } else {
       content
         .kettuNavigationTitle(Text("Routines"), subtitle: host.map { Text(verbatim: $0.displayName) })
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        .kettuTrailingIcon {
           if let add {
-            ToolbarItem(placement: .topBarTrailing) {
-              Button(action: add) { Image(icon: .plus) }.accessibilityLabel("New routine")
-            }
+            Button(action: add) { Image(icon: .plus) }.accessibilityLabel("New routine")
           }
         }
     }
@@ -328,10 +337,16 @@ extension View {
   }
 }
 
+@available(iOS 17.0, *)
+extension RoutinesStore: Observable {}
+
 /// The routines of each host as last read, kept current by the host's events while the
 /// Routines pages show.
-@Observable
-final class RoutinesStore {
+final class RoutinesStore: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany([$lists, $actionError, $runs].compactMap { $0 })
+  }
+
   struct HostRoutines {
     var routines: [Routine]?
     var problem: RoutineList.Problem?
@@ -339,10 +354,10 @@ final class RoutinesStore {
     var error: String?
   }
 
-  var lists: [String: HostRoutines] = [:]
-  var actionError: String?
+  @KettuTracked var lists: [String: HostRoutines] = [:]
+  @KettuTracked var actionError: String? = nil
   /// Each routine's latest runs as read, newest first, by host and routine.
-  private(set) var runs: [String: RunPage] = [:]
+  @KettuTracked private(set) var runs: [String: RunPage] = [:]
 
   /// A routine's runs, newest first: what its list says until they are read.
   func history(_ hostId: String, _ routine: Routine) -> [RoutineRun] {

@@ -2,37 +2,6 @@ import KettuKit
 import SwiftUI
 import UIKit
 
-/// Caps a badge's width to `maxWidth` without stretching shorter labels up to the cap,
-/// while still shrinking cleanly when the parent proposes less than `maxWidth`.
-private struct BotBadgeMaxWidthLayout: Layout {
-  let maxWidth: CGFloat
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    guard let child = subviews.first else { return .zero }
-    let cap = GeometrySafety.nonNegativeFinite(maxWidth)
-    let cappedWidth = GeometrySafety.cappedDimension(proposal.width, max: cap)
-    let size = child.sizeThatFits(
-      ProposedViewSize(width: cappedWidth, height: GeometrySafety.proposalWidth(proposal.height))
-    )
-    return CGSize(
-      width: GeometrySafety.clamped(size.width, min: 0, max: cap),
-      height: GeometrySafety.nonNegativeFinite(size.height)
-    )
-  }
-
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    guard let child = subviews.first else { return }
-    child.place(
-      at: CGPoint(x: bounds.midX, y: bounds.midY),
-      anchor: .center,
-      proposal: ProposedViewSize(
-        width: GeometrySafety.nonNegativeFinite(bounds.width),
-        height: GeometrySafety.nonNegativeFinite(bounds.height)
-      )
-    )
-  }
-}
-
 /// 外部触发来源的紧凑徽标（如 TG / FS / GH / RT），完全由插件元数据动态驱动。
 struct BotSourceBadge: View {
   let kind: BotRequestSourceKind
@@ -44,7 +13,7 @@ struct BotSourceBadge: View {
   var body: some View {
     let text = resolvedText
     let style = resolvedStyle(for: text)
-    BotBadgeMaxWidthLayout(maxWidth: maxWidth ?? (compact ? 160 : 200)) {
+    KettuWidthCap(maxWidth: maxWidth ?? (compact ? 160 : 200)) {
       Text(verbatim: text)
         .font(Typography.scaled(compact ? 10 : 10.5, .bold, relativeTo: .caption2))
         .foregroundStyle(style.ink)
@@ -120,7 +89,7 @@ struct BotMiniTag: View {
   }
 
   var body: some View {
-    BotBadgeMaxWidthLayout(maxWidth: 180) {
+    KettuWidthCap(maxWidth: 180) {
       text
         .font(Typography.scaled(10, .semibold, relativeTo: .caption2))
         .foregroundStyle(Palette.ink2)
@@ -166,7 +135,7 @@ struct BotOriginBadge: View {
   var compact: Bool = false
 
   var body: some View {
-    BotBadgeMaxWidthLayout(maxWidth: compact ? 110 : 180) {
+    KettuWidthCap(maxWidth: compact ? 110 : 180) {
       HStack(spacing: compact ? 3 : 4) {
         if let bot {
           BotAvatarView(
@@ -182,7 +151,7 @@ struct BotOriginBadge: View {
             .font(Typography.icon(11))
             .foregroundStyle(Palette.ink3)
         }
-        BotBadgeMaxWidthLayout(maxWidth: compact ? 68 : 100) {
+        KettuWidthCap(maxWidth: compact ? 68 : 100) {
           Text(verbatim: displayHandle)
             .font(Typography.scaled(11, .semibold, relativeTo: .caption2))
             .foregroundStyle(Palette.ink2)

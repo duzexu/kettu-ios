@@ -32,8 +32,8 @@ enum OnboardingWay: String {
 /// and its buttons at the bottom. Steps change with the house blur-rise while the stage
 /// cross-fades. Leaving midway comes back to the same step.
 struct WelcomeView: View {
-  @Environment(AppModel.self) private var app
-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @EnvironmentObject private var app: AppModel
+  @Environment(\.kettuWebAuthenticationSession) private var webAuthenticationSession
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("onboardingSteps") private var savedSteps = ""
   @AppStorage("onboardingWay") private var savedWay = ""
@@ -110,15 +110,15 @@ struct WelcomeView: View {
       PairingView(app: app, link: pairing.link, onboarding: way ?? .local, close: pairingClosed)
     }
     .onOpenURL { app.openPairing($0) }
-    .onChange(of: app.openedPairing?.id, initial: true) {
+    .kettuOnChange(of: app.openedPairing?.id, initial: true) {
       // A link opened from another app takes the place of a pairing page already open.
       guard let request = app.openedPairing else { return }
       app.openedPairing = nil
       pairing = request
     }
     .onAppear(perform: restore)
-    .onChange(of: steps) { savedSteps = steps.map(\.rawValue).joined(separator: ",") }
-    .onChange(of: way) { savedWay = way?.rawValue ?? "" }
+    .kettuOnChange(of: steps) { savedSteps = steps.map(\.rawValue).joined(separator: ",") }
+    .kettuOnChange(of: way) { savedWay = way?.rawValue ?? "" }
   }
 
   // MARK: Steps
@@ -304,7 +304,7 @@ struct OnboardingRise: ViewModifier {
 
 /// The interface's language on the welcome step, as in Settings › Language.
 private struct OnboardingLanguageButton: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Menu {

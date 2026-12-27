@@ -11,6 +11,12 @@ struct VersionsSheet: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties(model.versionChanges + [model.$versions, host.$state, host.$agents, host.$summaries]) {
+      versionList
+    }
+  }
+
+  @ViewBuilder private var versionList: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerBar(title: Text("Version history"))
       if let note { DrawerNote(note) }
@@ -178,7 +184,7 @@ struct CommentsSheet: View {
   let page: CommentAnchor.Page?
   var path = ArtifactPaths.entry
   let openSession: (SessionRef) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var draft = ""
   @State private var replyDraft = ""
   @State private var replyingTo: String?
@@ -197,6 +203,12 @@ struct CommentsSheet: View {
   private var pending: [CommentThread] { open.filter(\.isPending) }
 
   var body: some View {
+    observingProperties(
+      model.versionChanges + [model.$threads, model.$sessions, host.$state, host.$agents, host.$summaries]
+    ) { commentList }
+  }
+
+  @ViewBuilder private var commentList: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
       ScrollView {
@@ -223,12 +235,12 @@ struct CommentsSheet: View {
         }
         .padding(.bottom, 10)
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
       if !pending.isEmpty, let session = targetSession { footer(session) }
     }
     .drawerHeight(.half(520, tall: 900), pulledUp: $pulledUp, fill: Palette.card)
     // Writing takes the tall height, so the keyboard does not cover the field.
-    .onChange(of: field) { _, active in
+    .kettuOnChange(of: field) { _, active in
       if active != nil { withAnimation(.spring(duration: 0.36, bounce: 0.1)) { pulledUp = true } }
     }
   }
@@ -357,10 +369,9 @@ struct CommentsSheet: View {
   /// A field with its send arrow, for a reply or a new comment.
   private func input(text: Binding<String>, prompt: Text, focus: Field, send: @escaping () -> Void) -> some View {
     HStack(alignment: .bottom, spacing: 6) {
-      TextField("Comment", text: text, prompt: prompt.foregroundStyle(Palette.faint), axis: .vertical)
+      KettuMultilineField(Text("Comment"), text: text, prompt: prompt.kettuTextColor(Palette.faint), lines: 1...4)
         .font(Typography.scaled(15, relativeTo: .subheadline))
         .foregroundStyle(Palette.ink)
-        .lineLimit(1...4)
         .focused($field, equals: focus)
         .padding(.vertical, 9)
       let ready = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -521,11 +532,11 @@ struct CommentCounts: View {
           withAnimation(.snappy(duration: 0.25)) { showsResolved.toggle() }
         } label: {
           (showsResolved ? Text("Hide resolved") : Text("Show \(resolved) resolved"))
+            .fontWeight(.medium)
             .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .fontWeight(.medium)
         .foregroundStyle(Palette.primaryInk)
       }
     }
@@ -546,9 +557,8 @@ struct CommentPin: View {
   var plain = false
 
   var body: some View {
-    let shape = UnevenRoundedRectangle(
-      topLeadingRadius: size / 2, bottomLeadingRadius: 3, bottomTrailingRadius: size / 2, topTrailingRadius: size / 2,
-      style: .continuous)
+    let shape = KettuUnevenRoundedRectangle(
+      topLeadingRadius: size / 2, bottomLeadingRadius: 3, bottomTrailingRadius: size / 2, topTrailingRadius: size / 2)
     Text(number, format: .number)
       .font(.system(size: size * 0.55, weight: .semibold))
       .foregroundStyle(.white)

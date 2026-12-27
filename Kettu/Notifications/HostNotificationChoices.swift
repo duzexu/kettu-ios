@@ -4,6 +4,7 @@ import SwiftUI
 /// What a host just added notifies this device about, chosen on the spot with the defaults on.
 /// Kettu explains them here before iOS asks for permission, so its prompt makes sense.
 struct HostNotificationChoices: View {
+  @ObservedObject private var notifications = NotificationsModel.shared
   let host: HostModel
 
   /// A host that cannot push has nothing to choose; one still connecting is asked when it can.
@@ -14,7 +15,7 @@ struct HostNotificationChoices: View {
   private static let kinds: [NotificationKind] = [.permission, .turnEnded, .errors, .routines]
 
   var body: some View {
-    let state = NotificationsModel.shared.states[host.id]
+    let state = notifications.states[host.id]
     let choices = state?.choices ?? NotificationChoices()
     VStack(spacing: 0) {
       ForEach(Self.kinds, id: \.self) { kind in
@@ -23,7 +24,7 @@ struct HostNotificationChoices: View {
             .accessibilityHidden(true)
         } trail: {
           Toggle(isOn: binding(kind, choices)) { Text(kind.title) }
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
             .toggleStyle(.soft)
         }
       }

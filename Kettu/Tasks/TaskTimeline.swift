@@ -71,12 +71,11 @@ struct TaskTimeline: View {
           .padding(.bottom, 12)
       }
     }
-    .contentMargins(.top, 2, for: .scrollContent)
-    .defaultScrollAnchor(view.status == .running ? .bottom : .top, for: .initialOffset)
-    .defaultScrollAnchor(.top, for: .alignment)
+    .kettuListMargin(.top, 2)
+    .kettuScrollAnchors(initial: view.status == .running ? .bottom : .top, alignment: .top)
     // 与会话正文保持一致：底部采用自管键盘垫高底栏，需滚动即收起键盘并在拖拽开始时释放焦点。
-    .scrollDismissesKeyboard(.immediately)
-    .onScrollPhaseChange { oldPhase, phase in
+    .kettuScrollKeyboardDismissal(immediately: true)
+    .kettuScrollPhase { oldPhase, phase in
       if oldPhase != .interacting && phase == .interacting {
         keyboard?.dismissKeyboard()
       }
@@ -95,6 +94,10 @@ private struct TaskOrigin: View {
   let openSession: (String) -> Void
 
   var body: some View {
+    observingReads { origin }
+  }
+
+  @ViewBuilder private var origin: some View {
     let from = view.from.flatMap { from in
       host.summaries[from.sessionId].map { (from.sessionId, $0.title ?? String(localized: "New session")) }
     }
@@ -150,7 +153,7 @@ private struct TaskRequirement: View {
         selectsText: false
       )
       .fixedSize(horizontal: false, vertical: true)
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         $0.size.height
       } action: {
         whole = $0
@@ -233,7 +236,7 @@ struct TaskRoundCard: View {
       Button {
         if let id = round.sessionId { actions.openSession(id) }
       } label: {
-        head.contentShape(Rectangle())
+        observingReads { head.contentShape(Rectangle()) }
       }
       .buttonStyle(.plain)
       .disabled(round.sessionId == nil)
@@ -254,8 +257,8 @@ struct TaskRoundCard: View {
             .lineLimit(3)
             .padding(.top, 6)
         }
-        WrapLayout(spacing: 6, lineSpacing: 6) {
-          state
+        KettuFlow(spacing: 6, lineSpacing: 6) {
+          state.kettuFlowItem()
           if let document = round.document {
             Button {
               actions.openDocument(round.id)
@@ -270,6 +273,7 @@ struct TaskRoundCard: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .kettuFlowItem()
           }
         }
         .padding(.top, 8)
@@ -390,8 +394,8 @@ private struct TaskEndedSummary: View {
   /// From its start to its end, "48 min".
   private var total: String? {
     guard let ended = view.summary.endedAt ?? view.rounds.compactMap(\.endedAt).max() else { return nil }
-    return Duration.seconds(max(0, ended - view.createdAt) / 1000).formatted(
-      .units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
+    return KettuTimeText.units(
+      max(0, ended - view.createdAt) / 1000, allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
   }
 
   private func stepRow(_ step: WorkflowStep) -> some View {
@@ -402,8 +406,8 @@ private struct TaskEndedSummary: View {
     }
     let time =
       took < 60
-      ? Duration.seconds(took.rounded(.down)).formatted(.units(width: .narrow))
-      : Duration.seconds(took).formatted(.units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
+      ? KettuTimeText.units(took.rounded(.down), width: .narrow)
+      : KettuTimeText.units(took, allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1)
     let session = rounds.last?.sessionId
     return Button {
       if let session { actions.openSession(session) }
@@ -417,7 +421,7 @@ private struct TaskEndedSummary: View {
             Text("Not started")
           } else if backs > 0 {
             Text(
-              "\(Text("Sent back ^[\(backs) time](inflect: true)").foregroundStyle(Palette.warning)) · ^[\(rounds.count) round](inflect: true) · \(time)"
+              "\(Text("Sent back ^[\(backs) time](inflect: true)").kettuTextColor(Palette.warning)) · ^[\(rounds.count) round](inflect: true) · \(time)"
             )
           } else {
             Text("^[\(rounds.count) round](inflect: true) · \(time)")

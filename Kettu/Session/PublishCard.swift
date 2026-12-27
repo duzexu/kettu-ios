@@ -77,6 +77,10 @@ struct PublishCard: View {
   }
 
   var body: some View {
+    observingProperties([drafts.$items, host.$state]) { publishContent }
+  }
+
+  @ViewBuilder private var publishContent: some View {
     if dock { dockBody } else { card }
   }
 
@@ -124,7 +128,7 @@ struct PublishCard: View {
     AnswerDock {
       DockHead(icon: actionIcon) {
         Text(
-          "\(dockVerb) \(Text(verbatim: subject).fontWeight(.medium).foregroundStyle(Palette.ink))"
+          "\(dockVerb) \(Text(verbatim: subject).fontWeight(.medium).kettuTextColor(Palette.ink))"
         )
         .foregroundStyle(Palette.ink2)
       } trail: {
@@ -253,8 +257,7 @@ struct PublishCard: View {
   private var notesField: some View {
     VStack(alignment: .leading, spacing: 2) {
       Text("Release notes · you can edit them").threadFont(12, relativeTo: .caption).foregroundStyle(.secondary)
-      TextField("What changed in this version", text: notes, axis: .vertical)
-        .lineLimit(1...8)
+      KettuMultilineField(Text("What changed in this version"), text: notes, lines: 1...8)
         .threadFont(14, relativeTo: .subheadline)
         .foregroundStyle(Palette.ink)
     }
@@ -302,7 +305,7 @@ struct PublishCard: View {
         PublishFact(label: Text("Adds")) {
           ForEach(entry.adds, id: \.label) { group in
             Text(
-              "\(Text(verbatim: group.title(workflow: entry.item.kind == "workflow"))) \(Text(verbatim: group.items.joined(separator: group.label == "steps" ? " → " : ", ")).font(Typography.mono(12.5, relativeTo: .footnote)).foregroundStyle(.secondary))"
+              "\(Text(verbatim: group.title(workflow: entry.item.kind == "workflow"))) \(Text(verbatim: group.items.joined(separator: group.label == "steps" ? " → " : ", ")).font(Typography.mono(12.5, relativeTo: .footnote)).kettuSecondaryText())"
             )
           }
         }
@@ -402,11 +405,11 @@ struct PublishCard: View {
 
   // MARK: Answers
 
-  private static let handlePattern = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/
+  private static let handlePattern: StaticString = #"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"#
 
   private func confirm() {
     let name = draft.handle.trimmingCharacters(in: .whitespaces)
-    if entry.suggestedPublisher != nil, (try? Self.handlePattern.wholeMatch(in: name)) == nil {
+    if entry.suggestedPublisher != nil, name.kettuWholeMatch(of: Self.handlePattern) == nil {
       edit {
         $0.problem = String(
           localized:
@@ -443,7 +446,7 @@ struct PublishCard: View {
 
 /// What the user changed on a waiting card, by the request's id, shared by the card in the thread
 /// and the dock that sends it.
-@MainActor @Observable final class PublishDrafts {
+@MainActor final class PublishDrafts {
   struct Draft {
     var visibility: MarketPublishEntry.Visibility
     var notes: String
@@ -452,7 +455,7 @@ struct PublishCard: View {
   }
 
   static let shared = PublishDrafts()
-  var items: [String: Draft] = [:]
+  @KettuTracked var items: [String: Draft] = [:]
 
   func draft(_ entry: MarketPublishEntry) -> Draft {
     items[entry.id]
@@ -557,13 +560,19 @@ private struct PublishFacts<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          row.overlay(alignment: .top) {
-            if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5) }
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(alignment: .leading, spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              row.overlay(alignment: .top) {
+                if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5) }
+              }
+            }
           }
         }
+      } else {
+        LegacyCardRows(alignment: .leading) { content }
       }
     }
   }
@@ -634,6 +643,10 @@ struct PublishLine: View {
   @State private var open = false
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 6) {
       AnsweredRequestLine(mark: mark, answer: title, subject: subject, device: model.otherDevice(entry.device)) {
         if case .failed(_, let problems) = entry.outcome, !problems.isEmpty {

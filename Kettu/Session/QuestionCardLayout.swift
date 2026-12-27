@@ -25,7 +25,7 @@ struct AdaptiveHeaderRow<Leading: View, Trailing: View>: View {
   }
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(alignment: .center, spacing: spacing) {
         leading()
           .fixedSize(horizontal: true, vertical: false)
@@ -34,7 +34,7 @@ struct AdaptiveHeaderRow<Leading: View, Trailing: View>: View {
           .fixedSize(horizontal: true, vertical: false)
       }
       .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
+    } narrow: {
       VStack(alignment: .leading, spacing: stackedSpacing) {
         leading()
           .fixedSize(horizontal: false, vertical: true)
@@ -71,7 +71,7 @@ struct AdaptiveKeyValueRow<Label: View, Value: View>: View {
   }
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(alignment: .firstTextBaseline, spacing: spacing) {
         label()
           .fixedSize(horizontal: true, vertical: false)
@@ -80,7 +80,7 @@ struct AdaptiveKeyValueRow<Label: View, Value: View>: View {
           .fixedSize(horizontal: true, vertical: false)
       }
       .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
+    } narrow: {
       VStack(alignment: .leading, spacing: stackedSpacing) {
         label()
           .fixedSize(horizontal: false, vertical: true)
@@ -122,7 +122,7 @@ struct AdaptiveOptionTitle<Badge: View>: View {
   var body: some View {
     Group {
       if showBadge {
-        ViewThatFits(in: .horizontal) {
+        KettuHorizontalFit {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: title)
               .font(font)
@@ -133,7 +133,7 @@ struct AdaptiveOptionTitle<Badge: View>: View {
             Spacer(minLength: 0)
           }
           .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
+        } narrow: {
           VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: title)
               .font(font)
@@ -161,6 +161,7 @@ struct AdaptiveOptionTitle<Badge: View>: View {
 
 /// 底部双操作按钮栏的自适应布局：调用 `KettuKit.AdaptiveButtonPairMetrics` 计算排布方案，
 /// 宽裕时水平并排，窄屏或大字号下自动折为竖排（主按钮在上，次按钮在下）。
+@available(iOS 16.0, *)
 struct AdaptiveButtonPairLayout: Layout {
   let spacing: CGFloat
 
@@ -269,9 +270,33 @@ struct AdaptiveActionRow<Secondary: View, Primary: View>: View {
   }
 
   var body: some View {
-    AdaptiveButtonPairLayout(spacing: spacing) {
-      secondary()
-      primary()
+    Group {
+      if #available(iOS 16.0, *) {
+        AdaptiveButtonPairLayout(spacing: spacing) {
+          secondary()
+          primary()
+        }
+      } else {
+        let secondary = secondary()
+        let primary = primary()
+        LegacyMeasuredPair(spacing: spacing, first: secondary, second: primary) { width, first, second in
+          switch AdaptiveButtonPairMetrics.arrange(
+            availableWidth: Double(width), spacing: Double(spacing), secondaryIdealWidth: Double(first),
+            primaryIdealWidth: Double(second)
+          ) {
+          case .horizontal(let left, let right):
+            HStack(spacing: spacing) {
+              secondary.frame(width: CGFloat(left))
+              primary.frame(width: CGFloat(right))
+            }
+          case .stacked:
+            VStack(spacing: spacing) {
+              primary.frame(maxWidth: .infinity)
+              secondary.frame(maxWidth: .infinity)
+            }
+          }
+        }
+      }
     }
     .frame(minWidth: 0, maxWidth: .infinity)
   }

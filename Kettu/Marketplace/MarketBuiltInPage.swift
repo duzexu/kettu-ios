@@ -4,7 +4,7 @@ import SwiftUI
 /// Dedicated management page for Kettu's built-in MCP server, built-in `kettu-*` skills,
 /// and per-agent terminal MCP integration.
 struct MarketBuiltInPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @State private var detailedBuiltIns: [BuiltinSkillInfo]?
   @State private var sheet: MarketSheet?
   @State private var kettuError: String?
@@ -14,6 +14,10 @@ struct MarketBuiltInPage: View {
   private var kettuServer: McpStatus.Server? { model.status?.servers.first(where: \.builtIn) }
 
   var body: some View {
+    observingProperties([host.$state, host.$info, admin.$settings]) { observingReads { marketContent } }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     Form {
       kettuMcpSection
       builtInSkillsSection
@@ -147,7 +151,7 @@ struct MarketBuiltInPage: View {
                   }
                 })
             )
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
             .disabled(skill.disabledByGroup)
           }
           .padding(.vertical, 2)
@@ -184,7 +188,7 @@ struct MarketBuiltInPage: View {
       NavigationLink {
         McpTerminalPage(model: model)
       } label: {
-        LabeledContent {
+        KettuLabeledContent {
           Text(
             rows.isEmpty
               ? String(localized: "Manage")
@@ -214,7 +218,7 @@ struct MarketBuiltInPage: View {
 
 /// Standalone page hosting `McpTerminalGroup` for per-agent terminal and app MCP configuration.
 struct McpTerminalPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @State private var sheet: MarketSheet?
 
   var body: some View {

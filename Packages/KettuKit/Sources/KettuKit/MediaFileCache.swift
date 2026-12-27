@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 /// Content/metadata fingerprint derived from a host's `MediaFile` descriptor.
 public struct MediaFileFingerprint: Hashable, Sendable {
@@ -210,7 +209,7 @@ private final class SharedMediaOperation<Value: Sendable>: @unchecked Sendable {
     var task: Task<Void, Never>?
   }
 
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   init(operation: @escaping @Sendable () async throws -> Value) {
     let task = Task { [weak self] in
@@ -308,9 +307,9 @@ public final class MediaResourceCache<Thumbnail: AnyObject & Sendable>: @uncheck
     var fingerprint: MediaFileFingerprint
     var revision: UInt64
     var validatedEpoch: UInt64
-    var validatedAt: ContinuousClock.Instant
+    var validatedAt: KettuClock.Instant
     var storedSequence: UInt64
-    var lastAccessedAt: ContinuousClock.Instant
+    var lastAccessedAt: KettuClock.Instant
   }
 
   private struct InFlightBytes {
@@ -345,9 +344,9 @@ public final class MediaResourceCache<Thumbnail: AnyObject & Sendable>: @uncheck
 
     var epochCounter: UInt64 = 0
     var globalEpoch: UInt64 = 0
-    var lastGlobalInvalidatedAt: ContinuousClock.Instant?
+    var lastGlobalInvalidatedAt: KettuClock.Instant?
     var hostEpochs: [String: UInt64] = [:]
-    var lastHostInvalidatedAt: [String: ContinuousClock.Instant] = [:]
+    var lastHostInvalidatedAt: [String: KettuClock.Instant] = [:]
     var sessionEpochs: [HostSessionKey: UInt64] = [:]
     var projectEpochs: [HostProjectKey: UInt64] = [:]
     var itemEpochs: [MediaCacheKey: UInt64] = [:]
@@ -391,16 +390,16 @@ public final class MediaResourceCache<Thumbnail: AnyObject & Sendable>: @uncheck
   private let byteCache: NSCache<NSString, KeptBytes>
   private let thumbnailCache: NSCache<NSString, KeptThumbnail>
   private let maxMetadataEntries: Int
-  private let revalidationInterval: Duration
-  private let clock: @Sendable () -> ContinuousClock.Instant
-  private let state = Mutex(State())
+  private let revalidationInterval: KettuDuration
+  private let clock: @Sendable () -> KettuClock.Instant
+  private let state = KettuMutex(State())
 
   public init(
     bytesCostLimit: Int = 96 * 1024 * 1024,
     thumbnailsCostLimit: Int = 16 * 1024 * 1024,
     maxMetadataEntries: Int = 2_000,
-    revalidationInterval: Duration = .seconds(5),
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    revalidationInterval: KettuDuration = .seconds(5),
+    now: @escaping @Sendable () -> KettuClock.Instant = { .now }
   ) {
     let bytes = NSCache<NSString, KeptBytes>()
     bytes.totalCostLimit = bytesCostLimit
@@ -466,7 +465,7 @@ public final class MediaResourceCache<Thumbnail: AnyObject & Sendable>: @uncheck
 
   /// Marks all `.file` entries across all hosts stale, optionally throttled by `minInterval`.
   @discardableResult
-  public func invalidateAll(minInterval: Duration = .zero) -> Bool {
+  public func invalidateAll(minInterval: KettuDuration = .zero) -> Bool {
     let now = clock()
     return state.withLock { s in
       if minInterval > .zero,
@@ -483,7 +482,7 @@ public final class MediaResourceCache<Thumbnail: AnyObject & Sendable>: @uncheck
 
   /// Marks all `.file` entries for `hostId` stale (e.g., on reconnect or foreground return).
   @discardableResult
-  public func invalidateHost(_ hostId: String, minInterval: Duration = .zero) -> Bool {
+  public func invalidateHost(_ hostId: String, minInterval: KettuDuration = .zero) -> Bool {
     let now = clock()
     return state.withLock { s in
       if minInterval > .zero,

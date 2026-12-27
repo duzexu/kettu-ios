@@ -158,9 +158,13 @@ struct HomeComputerHeader: View {
   let waiting: Int
   let running: Int
   let toggle: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 0) {
       Button(action: toggle) {
         HStack(spacing: 10) {
@@ -250,6 +254,10 @@ struct HomePartHeader: View {
   var add: (HostModel) -> Void = { _ in }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 8) {
       title.font(Typography.scaled(15, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
         .accessibilityAddTraits(.isHeader)

@@ -91,6 +91,12 @@ struct BrowserLiveView: View {
   }
 
   var body: some View {
+    observingProperties([host.browserTabs.$bySession, host.$info, host.$agents, session.$summary, session.$agentId]) {
+      observingReads { pageContent }
+    }
+  }
+
+  private var pageContent: some View {
     VStack(spacing: 0) {
       if !tabs.isEmpty {
         tabsRow
@@ -104,8 +110,10 @@ struct BrowserLiveView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .background(Palette.app)
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if let tab = currentTab {
-        operatorCard(for: tab)
+      observingReads {
+        if let tab = currentTab {
+          operatorCard(for: tab)
+        }
       }
     }
     .overlay(alignment: .bottom) {
@@ -114,7 +122,7 @@ struct BrowserLiveView: View {
           .padding(.bottom, 84)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: toast.id) {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.kettuSleep(for: .seconds(2.5))
             self.toast = nil
           }
       }
@@ -126,55 +134,57 @@ struct BrowserLiveView: View {
         ?? session.summary.map { host.projectName($0.projectPath) },
       gradient: false
     )
-    .toolbar {
+    .kettuToolbarItem(placement: .topBarTrailing) {
       if let tab = currentTab {
-        ToolbarItem(placement: .topBarTrailing) { moreMenu(tab) }
+        moreMenu(tab)
       }
     }
     .sheet(isPresented: $allTabsOpen) {
-      BrowserAllTabsSheet(
-        sessionTitle: session.session?.title ?? session.summary?.title ?? String(localized: "Browser"),
-        agentName: agentName,
-        tabs: tabs,
-        currentTabId: currentTab?.id,
-        controlFor: effectiveControl(for:),
-        onSelect: { tab in
-          allTabsOpen = false
-          selectTab(tab)
-        },
-        onReference: { tab in
-          allTabsOpen = false
-          reference(tab)
-        },
-        onOpenExternal: { url in
-          _ = LinkConfirmation.shared.ask(url)
-        },
-        onCopyLink: { raw in
-          UIPasteboard.general.string = raw
-          toast = MarketToast(text: String(localized: "Copied the link"), ok: true)
-        },
-        onClose: { tab in
-          Task { await closeTab(tab) }
-        },
-        onNewTab: {
-          allTabsOpen = false
-          Task { await openNewTab() }
-        }
-      )
+      observingReads {
+        BrowserAllTabsSheet(
+          sessionTitle: session.session?.title ?? session.summary?.title ?? String(localized: "Browser"),
+          agentName: agentName,
+          tabs: tabs,
+          currentTabId: currentTab?.id,
+          controlFor: effectiveControl(for:),
+          onSelect: { tab in
+            allTabsOpen = false
+            selectTab(tab)
+          },
+          onReference: { tab in
+            allTabsOpen = false
+            reference(tab)
+          },
+          onOpenExternal: { url in
+            _ = LinkConfirmation.shared.ask(url)
+          },
+          onCopyLink: { raw in
+            UIPasteboard.general.string = raw
+            toast = MarketToast(text: String(localized: "Copied the link"), ok: true)
+          },
+          onClose: { tab in
+            Task { await closeTab(tab) }
+          },
+          onNewTab: {
+            allTabsOpen = false
+            Task { await openNewTab() }
+          }
+        )
+      }
     }
     .task {
       _ = await host.refreshBrowserTabs(for: sessionId)
       syncAddress()
       await loadFavicons()
     }
-    .onChange(of: currentTab?.id) {
+    .kettuOnChange(of: currentTab?.id) {
       tapBubbleLocation = nil
       syncAddress()
     }
-    .onChange(of: currentTab?.url) {
+    .kettuOnChange(of: currentTab?.url) {
       if !addressFocused { syncAddress() }
     }
-    .onChange(of: tabs.compactMap(\.webURL)) {
+    .kettuOnChange(of: tabs.compactMap(\.webURL)) {
       Task { await loadFavicons() }
     }
   }
@@ -184,17 +194,16 @@ struct BrowserLiveView: View {
   private var tabsRow: some View {
     HStack(spacing: 4) {
       ScrollViewReader { proxy in
-        ScrollView(.horizontal) {
+        KettuHorizontalScroll {
           HStack(spacing: 4) {
             ForEach(tabs) { tab in
-              browserTabPill(tab).id(tab.id)
+              observingReads { browserTabPill(tab) }.id(tab.id)
             }
           }
           .padding(.leading, 12)
           .padding(.trailing, 4)
         }
-        .scrollIndicators(.hidden)
-        .onChange(of: currentTab?.id) { _, id in
+        .kettuOnChange(of: currentTab?.id) { _, id in
           if let id { withAnimation { proxy.scrollTo(id) } }
         }
       }
@@ -241,12 +250,14 @@ struct BrowserLiveView: View {
     return Button {
       selectTab(tab)
     } label: {
-      SurfaceTab(
-        icon: .browser,
-        name: tab.displayName,
-        state: state,
-        favicon: tab.webURL.flatMap { SiteIcons.shared.icon(for: $0) }
-      )
+      observingReads {
+        SurfaceTab(
+          icon: .browser,
+          name: tab.displayName,
+          state: state,
+          favicon: tab.webURL.flatMap { SiteIcons.shared.icon(for: $0) }
+        )
+      }
     }
     .buttonStyle(.plain)
     .contextMenu { tabContextMenu(tab) }
@@ -289,7 +300,7 @@ struct BrowserLiveView: View {
         TextField(
           "Enter an address",
           text: $addressText,
-          prompt: Text("Enter an address").foregroundStyle(Palette.faint)
+          prompt: Text("Enter an address").kettuTextColor(Palette.faint)
         )
         .font(Typography.scaled(14, relativeTo: .subheadline))
         .foregroundStyle(disabled ? Palette.ink3 : Palette.ink)
@@ -406,7 +417,7 @@ struct BrowserLiveView: View {
               }
               .shadow(color: isFixed ? .black.opacity(0.08) : .clear, radius: 14, y: 4)
               .contentShape(Rectangle())
-              .onTapGesture { location in
+              .usageTap { location in
                 if isAgentUsingCurrent {
                   withAnimation(.snappy(duration: 0.18)) {
                     tapBubbleLocation = CGPoint(
@@ -463,7 +474,7 @@ struct BrowserLiveView: View {
       Palette.card
       VStack(spacing: 14) {
         HStack(spacing: 10) {
-          Group {
+          observingReads {
             if let url = tab.webURL, let icon = SiteIcons.shared.icon(for: url) {
               Image(uiImage: icon).resizable().scaledToFit()
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -717,9 +728,13 @@ struct BrowserLiveView: View {
         }
       }
     } label: {
-      Label("More", image: .more)
+      if #available(iOS 16.0, *) {
+        Label("More", image: .more)
+      } else {
+        Label("More", image: .more).modifier(LegacyBarIconLabel())
+      }
     }
-    .menuOrder(.fixed)
+    .kettuFixedMenuOrder()
   }
 
   @ViewBuilder private func tabContextMenu(_ tab: SessionBrowserTab) -> some View {
@@ -978,7 +993,7 @@ private struct BrowserAllTabsSheet: View {
         if idx > 0 {
           Rectangle().fill(Palette.lineSubtle).frame(height: 0.5).padding(.leading, 54)
         }
-        row(tab)
+        observingReads { row(tab) }
       }
       if includeNewTab {
         if !items.isEmpty {
@@ -1014,7 +1029,7 @@ private struct BrowserAllTabsSheet: View {
       onSelect(tab)
     } label: {
       HStack(spacing: 12) {
-        Group {
+        observingReads {
           if control == .agent {
             Circle().fill(Palette.attTint)
               .frame(width: 28, height: 28)
@@ -1090,15 +1105,15 @@ private struct BrowserAllTabsSheet: View {
     let address = tab.shortAddress ?? ""
     if control == .agent {
       Text(
-        "\(Text(verbatim: address).foregroundStyle(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").foregroundStyle(Palette.faint))\(Text("\(agentName) is using it").foregroundStyle(Palette.att))"
+        "\(Text(verbatim: address).kettuTextColor(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint))\(Text("\(agentName) is using it").kettuTextColor(Palette.att))"
       )
     } else if tab.released {
       Text(
-        "\(Text(verbatim: address).foregroundStyle(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").foregroundStyle(Palette.faint))\(Text("Released to save memory").foregroundStyle(Palette.ink3))"
+        "\(Text(verbatim: address).kettuTextColor(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint))\(Text("Released to save memory").kettuTextColor(Palette.ink3))"
       )
     } else if tab.by == .user && tab.allowed {
       Text(
-        "\(Text(verbatim: address).foregroundStyle(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").foregroundStyle(Palette.faint))\(Text("\(agentName) can use it").foregroundStyle(Palette.ink3))"
+        "\(Text(verbatim: address).kettuTextColor(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint))\(Text("\(agentName) can use it").kettuTextColor(Palette.ink3))"
       )
     } else {
       Text(verbatim: address).foregroundStyle(Palette.ink3)

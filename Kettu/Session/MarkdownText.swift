@@ -42,6 +42,8 @@ struct MarkdownText: View {
   var mediaBefore: Set<String> = []
   /// The sessions a sent message references, whose places `markdown` holds.
   var sent: SentSessions?
+  /// Full-width runs in a conversation can be measured before the row first appears on iOS 15.
+  var replyWidth: CGFloat = 0
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.openPullRequest) private var openPullRequest
@@ -52,6 +54,10 @@ struct MarkdownText: View {
   @Environment(\.threadRefs) private var threadRefs
 
   var body: some View {
+    observingReads { markdownContent }
+  }
+
+  @ViewBuilder private var markdownContent: some View {
     let context = ReferenceContext(
       table: references, repository: projectPath.flatMap { references?.repositories[$0] }, session: pr,
       enabled: references != nil)
@@ -89,26 +95,32 @@ struct MarkdownText: View {
           if piece.run {
             let first = parsed[piece.range.lowerBound]
             let last = parsed[piece.range.upperBound - 1]
-            SelectableReplyText(text: runText(piece.range, drawn), onReply: onReply)
-              .padding(
-                .top,
-                Self.gap(
-                  first.kind, after: piece.range.lowerBound > 0 ? parsed[piece.range.lowerBound - 1].kind : follows,
-                  em: replyFont.pointSize, leading: spacing))
+            observingReads {
+              SelectableReplyText(text: runText(piece.range, drawn), onReply: onReply, preferredWidth: replyWidth)
+            }
+            .padding(
+              .top,
+              Self.gap(
+                first.kind, after: piece.range.lowerBound > 0 ? parsed[piece.range.lowerBound - 1].kind : follows,
+                em: replyFont.pointSize, leading: spacing))
             if let paths = media[last.id], let mediaUnder {
               mediaUnder(paths)
             }
           } else {
-            blockView(
-              piece.range.lowerBound, parsed, media: media, formulas: formulas, context: context,
-              replyFont: replyFont, font: font, spacing: spacing, selectable: selectable)
+            observingReads {
+              blockView(
+                piece.range.lowerBound, parsed, media: media, formulas: formulas, context: context,
+                replyFont: replyFont, font: font, spacing: spacing, selectable: selectable)
+            }
           }
         }
       } else {
         ForEach(Array(parsed.indices), id: \.self) { index in
-          blockView(
-            index, parsed, media: media, formulas: formulas, context: context,
-            replyFont: replyFont, font: font, spacing: spacing, selectable: selectable)
+          observingReads {
+            blockView(
+              index, parsed, media: media, formulas: formulas, context: context,
+              replyFont: replyFont, font: font, spacing: spacing, selectable: selectable)
+          }
         }
       }
     }
@@ -127,7 +139,7 @@ struct MarkdownText: View {
       guard let references, !named.isEmpty else { return }
       references.show(named)
       defer { references.hide(named) }
-      while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+      while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     }
   }
 
@@ -161,7 +173,7 @@ struct MarkdownText: View {
             inline(block.text, context)
               .font(
                 serifTitle && level == 1
-                  ? .system(.title3, design: .serif, weight: .semibold)
+                  ? .system(.title3, design: .serif).weight(.semibold)
                   : level <= 2 ? .headline : .subheadline.weight(.semibold))
           }
         }
@@ -178,9 +190,8 @@ struct MarkdownText: View {
                   block.text, replyFont, context, color: task ? Palette.ink3 : Palette.prose, strike: task),
                 onReply: onReply)
             } else {
-              inline(block.text, context).font(font).lineSpacing(spacing)
+              inline(block.text, context).strikethrough(task).font(font).lineSpacing(spacing)
                 .foregroundStyle(task ? Palette.ink3 : Palette.prose)
-                .strikethrough(task)
             }
           } else {
             // A later paragraph keeps the marker's room, so it lines up under the first.
@@ -737,7 +748,7 @@ struct MarkdownText: View {
         if let reference = context.reference(url, text: String(piece.characters)) {
           parts.append(
             Text(Image(icon: reference.look.icon)).font(Typography.icon(15))
-              .foregroundStyle(reference.look.color))
+              .kettuTextColor(reference.look.color))
           parts.append(Text(verbatim: "\u{2009}"))
           // A bare address reads as the short form and the title; the agent's own words stay.
           if let short = reference.short {
@@ -758,7 +769,7 @@ struct MarkdownText: View {
         if let pr, url.absoluteString == pr.url {
           parts.append(
             Text(Image(icon: PullRequestLook.icon(pr.state))).font(Typography.icon(15))
-              .foregroundStyle(PullRequestLook.color(pr.state)))
+              .kettuTextColor(PullRequestLook.color(pr.state)))
         } else if web, let icon = SiteIcons.shared.icon(for: url), let image = icon.cgImage {
           parts.append(Text(Image(decorative: image, scale: icon.scale)).baselineOffset(-3))
         } else {
@@ -766,7 +777,7 @@ struct MarkdownText: View {
           let isImage = !web && FilePath.mediaKind(LocalFileLink.splitLineSuffix(target).path) == .image
           parts.append(
             Text(Image(icon: web ? .globe : (isImage ? .image : .doc))).font(Typography.icon(15))
-              .foregroundStyle(web ? Palette.ink3 : FileReference.color))
+              .kettuTextColor(web ? Palette.ink3 : FileReference.color))
         }
         parts.append(Text(verbatim: "\u{2009}"))
         if web {
@@ -786,14 +797,14 @@ struct MarkdownText: View {
       } else if let imageURL = run.imageURL, imageURL.scheme == "http" || imageURL.scheme == "https" {
         let label = String(piece.characters).trimmingCharacters(in: .whitespaces)
         var linked = AttributedString(
-          label.isEmpty ? (imageURL.host(percentEncoded: false) ?? imageURL.absoluteString) : label)
+          label.isEmpty ? (imageURL.kettuHost(percentEncoded: false) ?? imageURL.absoluteString) : label)
         linked.link = imageURL
         linked.foregroundColor = Palette.ink
         linked.underlineStyle = Text.LineStyle(pattern: .solid, color: Palette.lineStrong)
         if let icon = SiteIcons.shared.icon(for: imageURL), let image = icon.cgImage {
           parts.append(Text(Image(decorative: image, scale: icon.scale)).baselineOffset(-3))
         } else {
-          parts.append(Text(Image(icon: .globe)).font(Typography.icon(15)).foregroundStyle(Palette.ink3))
+          parts.append(Text(Image(icon: .globe)).font(Typography.icon(15)).kettuTextColor(Palette.ink3))
         }
         parts.append(Text(verbatim: "\u{2009}"))
         parts.append(Text(linked))
@@ -817,7 +828,11 @@ struct MarkdownText: View {
     if let chip { parts.append(SentChips.session(chip.parts)) }
     // Balanced binary reduction keeps `Text.Storage` depth O(log N) instead of O(N), preventing
     // main-thread `SIGSEGV` stack overflows on messages with thousands of inline runs or chips.
-    return BalancedReduce.reduce(parts) { Text("\($0)\($1)") } ?? Text(verbatim: "")
+    return BalancedReduce.reduce(parts) { left, right in
+      if #available(iOS 16.0, *) { return Text("\(left)\(right)") }
+      // Nested localized Text interpolation loses attributed runs on iOS 15.
+      return left + right
+    } ?? Text(verbatim: "")
   }
 
   /// The space above a block. The reply's own text, `em` its size, keeps the desktop's rhythm: a
@@ -851,8 +866,8 @@ struct MarkdownText: View {
     if !before.isEmpty { parts.append(Text(before)) }
     parts.append(
       Text(Image(icon: PullRequestLook.icon(pr.state))).font(Typography.icon(15))
-        .foregroundStyle(color))
-    parts.append(Text(verbatim: token).foregroundStyle(Palette.ink).fontWeight(.medium))
+        .kettuTextColor(color))
+    parts.append(Text(verbatim: token).kettuTextColor(Palette.ink).fontWeight(.medium))
     if !after.isEmpty { parts.append(Text(after)) }
     return parts
   }
@@ -987,7 +1002,7 @@ struct CodeBlockView: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(copied ? "Copied" : "Copy the code")
-    .sensoryFeedback(.selection, trigger: copied)
+    .kettuSensoryFeedback(.selection, trigger: copied)
   }
 
   var body: some View {
@@ -1081,7 +1096,7 @@ struct CodeBlockView: View {
       }
       // Code still streaming in waits a moment, so Tree-sitter is not started for every batch.
       if colored != nil {
-        try? await Task.sleep(for: .milliseconds(160))
+        try? await Task.kettuSleep(for: .milliseconds(160))
         guard !Task.isCancelled else { return }
       }
       let colors = $colored
@@ -1136,7 +1151,7 @@ struct CodeBlockView: View {
             next.done(lit)
           }
           // A large block still streaming in is not parsed back to back.
-          if wanted != nil { try? await Task.sleep(for: .milliseconds(160)) }
+          if wanted != nil { try? await Task.kettuSleep(for: .milliseconds(160)) }
         }
         running = false
       }
@@ -1653,7 +1668,7 @@ private struct ChipsDrawn: ViewModifier {
   let on: Bool
 
   func body(content: Content) -> some View {
-    if on { content.textRenderer(ChipRenderer()) } else { content }
+    if #available(iOS 18.0, *), on { content.textRenderer(ChipRenderer()) } else { content }
   }
 }
 

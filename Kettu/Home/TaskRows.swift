@@ -10,7 +10,7 @@ struct HomeTaskRow<Label: View>: View {
   /// The row holds buttons of its own, so it is tapped as a whole instead of being one button.
   var holdsButtons = false
   @ViewBuilder let label: () -> Label
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var deleting = false
 
   private var ended: Bool { task.status != .running }

@@ -1,11 +1,10 @@
+import Combine
 import KettuKit
-import Observation
 import SwiftUI
 import WebKit
 
 /// An artifact as the viewer shows it: the version on screen, the latest unless one was picked,
 /// read and laid out; its record from the lists; and the sessions using it now.
-@Observable
 final class ArtifactViewerModel {
   enum Failure: Equatable {
     case notFound, failed(String)
@@ -37,30 +36,30 @@ final class ArtifactViewerModel {
   let host: HostModel
   let id: String
   let handler: ArtifactSchemeHandler
-  private(set) var configuration: WKWebViewConfiguration?
-  private(set) var summary: ArtifactSummary?
-  private(set) var listsRead = false
-  private(set) var shown: Shown?
-  private(set) var versions: [VersionSummary] = []
+  @KettuTracked private(set) var configuration: WKWebViewConfiguration? = nil
+  @KettuTracked private(set) var summary: ArtifactSummary? = nil
+  @KettuTracked private(set) var listsRead = false
+  @KettuTracked private(set) var shown: Shown? = nil
+  @KettuTracked private(set) var versions: [VersionSummary] = []
   /// An earlier version to show instead of the latest.
-  private(set) var picked: Int?
+  @KettuTracked private(set) var picked: Int? = nil
   /// The sessions using it, from the host's activity; nil until the host says.
-  private(set) var sessions: [ArtifactSession]?
+  @KettuTracked private(set) var sessions: [ArtifactSession]? = nil
   /// Its comment threads, oldest first; nil until read.
-  private(set) var threads: [CommentThread]?
+  @KettuTracked private(set) var threads: [CommentThread]? = nil
   /// Whether the host publishes artifacts, and what it published.
-  private(set) var publishes = false
-  private(set) var sharing: SharingStatus?
-  private(set) var failure: Failure?
+  @KettuTracked private(set) var publishes = false
+  @KettuTracked private(set) var sharing: SharingStatus? = nil
+  @KettuTracked private(set) var failure: Failure? = nil
   /// Whether it was in Recently deleted when it first showed here.
-  private(set) var openedDeleted: Bool?
-  var stopped = false
-  var blocked: URL?
-  var actionError: String?
+  @KettuTracked private(set) var openedDeleted: Bool? = nil
+  @KettuTracked var stopped = false
+  @KettuTracked var blocked: URL? = nil
+  @KettuTracked var actionError: String? = nil
   /// Counts reloads, for the web views to load their page again.
-  private(set) var reloads = 0
+  @KettuTracked private(set) var reloads = 0
   /// Whether a page is laid out at a desktop's width, as last chosen for it on this device.
-  var desktopView: Bool {
+  @KettuTracked var desktopView: Bool {
     didSet {
       ArtifactDesktopView.set(desktopView, host.id, id)
       applyDesktopView()
@@ -68,18 +67,18 @@ final class ArtifactViewerModel {
     }
   }
   /// What the page asks to use, which the computer asks here, one at a time.
-  private(set) var asks: [ArtifactConsentAsk] = []
+  @KettuTracked private(set) var asks: [ArtifactConsentAsk] = []
   /// The ask whose answer is on its way to the computer, which keeps the next one waiting.
-  private(set) var answering: String?
+  @KettuTracked private(set) var answering: String? = nil
   /// Why the last answer to an ask did not reach the computer, said with it until it is answered.
-  private(set) var answerFailure: (requestId: String, words: String)?
+  @KettuTracked private(set) var answerFailure: (requestId: String, words: String)? = nil
   /// The page asked the computer while it was out of reach; it loads again once it is back.
-  private(set) var waitingForHost = false
+  @KettuTracked private(set) var waitingForHost = false
   /// The canvas of a canvas document on screen, by its id.
-  private(set) var sheet: String?
+  @KettuTracked private(set) var sheet: String? = nil
   /// The canvas on screen, laid out: an older canvas's pages, or the shown canvas of a document.
-  private(set) var canvas: CanvasLayout?
-  private var announced = 0
+  @KettuTracked private(set) var canvas: CanvasLayout? = nil
+  @KettuTracked private var announced = 0
 
   init(host: HostModel, id: String) {
     self.host = host
@@ -134,6 +133,11 @@ final class ArtifactViewerModel {
   /// Desktop view is a page's alone: a canvas gives each of its pages its own size.
   private func applyDesktopView() {
     handler.desktopWidth = desktopView && shown?.kind == .page ? ArtifactWeb.desktopWidth : nil
+  }
+
+  // The version may be announced before its summary arrives.
+  var versionChanges: [ObservableObjectPublisher?] {
+    [$summary, $announced, $shown, $picked, $openedDeleted]
   }
 
   var head: Int? { max(summary?.version ?? 0, announced) > 0 ? max(summary?.version ?? 0, announced) : nil }
@@ -389,7 +393,7 @@ enum ViewerSheet: String, Identifiable {
 /// its pages that pans and zooms. The glass bar floats over it: the title opens the version
 /// history, then comments and More; under the bar the published pill opens the share sheet.
 struct ArtifactViewer: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @State private var model: ArtifactViewerModel
@@ -444,17 +448,29 @@ struct ArtifactViewer: View {
   }
 
   var body: some View {
+    observingProperties(
+      model.versionChanges + [
+        model.$configuration, model.$sessions, model.$threads, model.$publishes, model.$sharing,
+        model.$failure, model.$stopped, model.$blocked, model.$actionError, model.$reloads, model.$desktopView,
+        model.$asks, model.$answering, model.$answerFailure, model.$waitingForHost, model.$sheet, model.$canvas,
+        host.$state, host.$info, host.$projects, host.$summaries, host.$agents,
+        controls.$chromeHidden, controls.$focused, controls.$selected, controls.$drawingRect,
+      ]
+    ) { viewer }
+  }
+
+  @ViewBuilder private var viewer: some View {
     GeometryReader { geometry in
       surface(safe: geometry.safeAreaInsets)
     }
-    .onGeometryChange(for: Bool.self) {
+    .kettuGeometry(for: Bool.self) {
       $0.size.width > $0.size.height
     } action: {
       isLandscape = $0
     }
     .background(ground)
     .overlay(alignment: .top) {
-      topBars.onGeometryChange(for: CGFloat.self) {
+      topBars.kettuGeometry(for: CGFloat.self) {
         $0.size.height
       } action: {
         topRoom = $0
@@ -477,7 +493,10 @@ struct ArtifactViewer: View {
     }
     .overlay(alignment: .bottom) {
       if let canvas = model.canvas, !canvas.pages.isEmpty || !canvas.notes.isEmpty, showsPage {
-        canvasBar.onGeometryChange(for: CGFloat.self) {
+        observingProperties([controls.$zoom, controls.$focusZoom, controls.$canFillHeight, controls.$count]) {
+          canvasBar
+        }
+        .kettuGeometry(for: CGFloat.self) {
           $0.size.height
         } action: {
           bottomRoom = $0
@@ -498,7 +517,7 @@ struct ArtifactViewer: View {
     }
     .overlay(alignment: .bottomTrailing) {
       if chromeHidden, model.canvas != nil, showsPage {
-        immersivePill
+        observingProperties([controls.$zoom, controls.$focusZoom]) { immersivePill }
           .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity))
       }
     }
@@ -540,13 +559,13 @@ struct ArtifactViewer: View {
         .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
       }
     }
-    .onChange(of: host.state.isConnected) { _, connected in
+    .kettuOnChange(of: host.state.isConnected) { _, connected in
       if connected { model.reconnected() }
     }
-    .onChange(of: sheet) { _, next in
+    .kettuOnChange(of: sheet) { _, next in
       if next != nil { controls.setChromeHidden(false, manual: true) }
     }
-    .onChange(of: menuOpen) { _, open in
+    .kettuOnChange(of: menuOpen) { _, open in
       if open { controls.setChromeHidden(false, manual: true) }
     }
     .alert(
@@ -563,16 +582,46 @@ struct ArtifactViewer: View {
         consentMessage(ask)
       }
     }
-    .toolbarVisibility(.hidden, for: .tabBar)
-    .toolbarVisibility(chromeHidden ? .hidden : .visible, for: .navigationBar)
+    .kettuHiddenTabBar()
+    .kettuNavigationBarHidden(chromeHidden)
     .statusBarHidden(chromeHidden)
     .navigationTitle(model.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { toolbar }
-    .navigationDestination(item: $openSession) { ref in
-      if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
+    .kettuTrailingItems(spaced: true, hideBackground: true) {
+      if let summary = model.summary, summary.deletedAt == nil {
+        // The kit's glass buttons, since the bar's own glass would clip the count on its corner.
+        let open = model.threads?.count { !$0.isResolved } ?? 0
+        GlassButton {
+          sheet = .comments
+        } label: {
+          Image(icon: .comment).font(Typography.icon(21))
+        }
+        .overlay(alignment: .topTrailing) {
+          if open > 0 { CountBadge(count: open, blue: true).offset(x: 3, y: -3).allowsHitTesting(false) }
+        }
+        .accessibilityLabel("Comments")
+        .accessibilityValue(Text("\(open) open"))
+      }
+    } last: {
+      if model.summary != nil {
+        GlassButton {
+          withAnimation(.snappy(duration: 0.25)) {
+            menuOpen = !menuOpen || menuHidden
+            menuHidden = false
+          }
+        } label: {
+          Image(icon: .more).font(Typography.icon(22))
+        }
+        .accessibilityLabel("More")
+      }
     }
-    .onChange(of: openSession) { _, next in if next != nil { menuOpen = false } }
+    .kettuNavigationDestination(item: $openSession) { ref in
+      observingReads {
+        if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
+      }
+    }
+    .kettuOnChange(of: openSession) { _, next in if next != nil { menuOpen = false } }
     .onDisappear { menuOpen = false }
     .drawer(item: $sheet) { sheet in
       switch sheet {
@@ -676,7 +725,7 @@ struct ArtifactViewer: View {
 
   @ViewBuilder private func surface(safe: EdgeInsets) -> some View {
     if let failure = model.failure {
-      ContentUnavailableView {
+      KettuUnavailableView {
         Label("Could not open this artifact", image: .alert)
       } description: {
         switch failure {
@@ -688,7 +737,7 @@ struct ArtifactViewer: View {
           .buttonStyle(.secondary)
       }
     } else if model.gone {
-      ContentUnavailableView {
+      KettuUnavailableView {
         Label("This artifact was deleted", image: .trash)
       } description: {
         Text("It stays in Recently deleted for 30 days.")
@@ -697,7 +746,7 @@ struct ArtifactViewer: View {
           .buttonStyle(.secondary)
       }
     } else if model.stopped {
-      ContentUnavailableView {
+      KettuUnavailableView {
         Text("The page stopped")
       } description: {
         Text("Its process ended. Reload to show it again.")
@@ -718,11 +767,13 @@ struct ArtifactViewer: View {
           }
           // Each canvas of a document opens fitted, as a canvas of its own.
           .id("\(model.reloads)/\(model.sheet ?? "")")
-          .overlay(alignment: .topLeading) { drawingMarks }
+          .overlay(alignment: .topLeading) {
+            observingProperties([controls.$drawingName]) { drawingMarks }
+          }
           .ignoresSafeArea()
-          .onChange(of: drawingIndex(canvas), initial: true) { controls.drawing = drawingIndex(canvas) }
+          .kettuOnChange(of: drawingIndex(canvas), initial: true) { controls.drawing = drawingIndex(canvas) }
         } else {
-          ContentUnavailableView {
+          KettuUnavailableView {
             Label("This page has no frames yet", image: .dashed)
           } description: {
             Text("Ask an agent in a session to draw one.")
@@ -745,19 +796,19 @@ struct ArtifactViewer: View {
           markdown: markdown, version: shown.version, files: model.handler, byline: byline(shown),
           showSource: showDocumentSource, onScroll: scrolled
         )
-        .contentMargins(.top, topRoom, for: .scrollContent)
+        .kettuListMargin(.top, topRoom)
       case .slides(let deck):
         SlidesViewer(deck: deck, version: shown.version, files: model.handler, top: topRoom)
       case .sheet(let workbook):
         SheetArtifactView(workbook: workbook, top: topRoom)
       case .unknownType:
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("This Kettu can't show it yet", image: .alert)
         } description: {
           Text("It was made with a newer Kettu. Update this app to see it.")
         }
       case .unreadable:
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Could not open this artifact", image: .alert)
         } description: {
           Text("This content could not be read.")
@@ -816,38 +867,6 @@ struct ArtifactViewer: View {
       .buttonStyle(.plain)
       .disabled(model.summary == nil)
       .accessibilityHint("Shows the version history")
-    }
-    if let summary = model.summary {
-      if summary.deletedAt == nil {
-        // The kit's glass buttons, since the bar's own glass would clip the count on its corner.
-        ToolbarItem(placement: .topBarTrailing) {
-          let open = model.threads?.count { !$0.isResolved } ?? 0
-          GlassButton {
-            sheet = .comments
-          } label: {
-            Image(icon: .comment).font(Typography.icon(21))
-          }
-          .overlay(alignment: .topTrailing) {
-            if open > 0 { CountBadge(count: open, blue: true).offset(x: 3, y: -3).allowsHitTesting(false) }
-          }
-          .accessibilityLabel("Comments")
-          .accessibilityValue(Text("\(open) open"))
-        }
-        .kettuSharedBackgroundHidden()
-        KettuToolbarSpacer(placement: .topBarTrailing)
-      }
-      ToolbarItem(placement: .topBarTrailing) {
-        GlassButton {
-          withAnimation(.snappy(duration: 0.25)) {
-            menuOpen = !menuOpen || menuHidden
-            menuHidden = false
-          }
-        } label: {
-          Image(icon: .more).font(Typography.icon(22))
-        }
-        .accessibilityLabel("More")
-      }
-      .kettuSharedBackgroundHidden()
     }
   }
 
@@ -1033,10 +1052,10 @@ struct ArtifactViewer: View {
     }
   }
 
-  private func exportRow<Item: Transferable>(
+  private func exportRow<Item: KettuFileExport>(
     _ item: Item, _ summary: ArtifactSummary, _ title: Text, _ icon: ImageResource
   ) -> some View {
-    ShareLink(item: item, preview: SharePreview(summary.title)) {
+    KettuFileShareLink(item: item, preview: summary.title) {
       MenuRow(title: title) { MenuIcon(icon) }
     }
     .buttonStyle(MenuCardRowStyle())
@@ -1077,7 +1096,7 @@ struct ArtifactViewer: View {
       if let active = model.activeSession, showsPage, controls.drawingRect == nil || controls.focused != nil {
         writingTag(active)
       }
-      if let blocked = model.blocked, let name = blocked.host() {
+      if let blocked = model.blocked, let name = blocked.kettuDisplayHost {
         HStack(spacing: 10) {
           Text("This page tried to open \(name)")
             .font(.footnote)
@@ -1174,7 +1193,7 @@ struct ArtifactViewer: View {
         if let page = model.published {
           Image(icon: Self.symbol(page.access)).font(Typography.icon(15))
           Text(
-            "\(Text("Published").foregroundStyle(Palette.ink)) \(Text(verbatim: "· " + Self.level(page.access)).fontWeight(.regular).foregroundStyle(Palette.ink3))"
+            "\(Text("Published").kettuTextColor(Palette.ink)) \(Text(verbatim: "· " + Self.level(page.access)).fontWeight(.regular).kettuTextColor(Palette.ink3))"
           )
         } else {
           Image(icon: .share).font(Typography.icon(15))
@@ -1272,14 +1291,9 @@ struct ArtifactViewer: View {
       // do not fit.
       let room = max(0, rect.width - (controls.drawingName > 0 ? controls.drawingName + 8 : 0))
       ZStack(alignment: .topLeading) {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 5) {
-            DotMatrix(phase: .write, size: 10)
-            Text(active.doing == "draw" ? "\(name) is drawing this frame" : "\(name) is writing this frame")
-          }
-          .fixedSize()
-          DotMatrix(phase: .write, size: 10)
-        }
+        DrawingStatus(
+          title: Text(active.doing == "draw" ? "\(name) is drawing this frame" : "\(name) is writing this frame")
+        )
         .lineLimit(1)
         .font(Typography.scaled(12, relativeTo: .caption))
         .foregroundStyle(Palette.att)
@@ -1439,13 +1453,45 @@ struct ArtifactViewer: View {
   }
 }
 
+/// Keep the animated dots out of the iOS 15 sizing copy.
+private struct DrawingStatus: View {
+  let title: Text
+  private let side: CGFloat = 10
+  private let spacing: CGFloat = 5
+
+  private var dots: some View { DotMatrix(phase: .write, size: side) }
+
+  private var full: some View {
+    HStack(spacing: spacing) {
+      dots
+      title
+    }
+    .fixedSize()
+  }
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .horizontal) {
+        full
+        dots
+      }
+    } else {
+      LegacyHorizontalChoices(count: 1) { _ in
+        title.padding(.leading, side + spacing)
+      } content: { index in
+        if index != nil { full } else { dots }
+      }
+    }
+  }
+}
+
 /// An agent's pointer on the page it draws (`.cur`): the arrow in ink and its name on an ink tag.
 private struct AgentPointer: View {
   let agentId: String?
   let name: String
 
   var body: some View {
-    let tag = UnevenRoundedRectangle(
+    let tag = KettuUnevenRoundedRectangle(
       topLeadingRadius: 4, bottomLeadingRadius: 10, bottomTrailingRadius: 10, topTrailingRadius: 10)
     HStack(alignment: .top, spacing: -2) {
       Image(icon: .cursor).font(Typography.icon(20, .semibold)).foregroundStyle(Palette.inkFill)
@@ -1487,7 +1533,7 @@ private struct PageOfflineCapsule: View {
     HStack(spacing: 8) {
       Image(icon: .wifiOff).font(Typography.icon(14)).foregroundStyle(.secondary)
         .accessibilityHidden(true)
-      Text("\(Text("\(name) is offline").foregroundStyle(Palette.ink)) · the page can\u{2019}t read files")
+      Text("\(Text("\(name) is offline").kettuTextColor(Palette.ink)) · the page can\u{2019}t read files")
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }

@@ -536,13 +536,17 @@ enum DiscoverCatalog {
 
 /// Discover: groups by use while browsing, or what matches with a way to add by hand while searching.
 struct MarketDiscoverBody: View {
-  let model: MarketplaceModel
-  let library: WorkflowLibrary
+  @ObservedObject var model: MarketplaceModel
+  @ObservedObject var library: WorkflowLibrary
   @Binding var open: MarketOpen?
 
   private var query: String { model.query.trimmingCharacters(in: .whitespaces) }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if model.discoverFilter == .plugins, !model.kettuPlugins.supported {
       Section { MarketNote(text: Text(verbatim: PluginsUnavailable.message)).padding(.top, 4) }
     } else if !query.isEmpty {
@@ -562,7 +566,7 @@ struct MarketDiscoverBody: View {
         if loading || model.communityPages[model.communityScope()]?.read != true {
           FormLoadingRow().padding(.vertical, 40).formBareRow()
         } else {
-          ContentUnavailableView("Nothing here yet", image: .search, description: Text(nothing)).formBareRow()
+          KettuUnavailableView("Nothing here yet", image: .search, description: Text(nothing)).formBareRow()
         }
       }
     } else {
@@ -581,7 +585,7 @@ struct MarketDiscoverBody: View {
         if model.searching {
           FormLoadingRow().padding(.vertical, 28).formBareRow()
         } else {
-          ContentUnavailableView(
+          KettuUnavailableView(
             "Nothing found", image: .search, description: Text("Nothing matches “\(query)”.")
           )
           .formBareRow()
@@ -648,7 +652,7 @@ struct MarketDiscoverBody: View {
 
 /// A group's first few, with the way to the rest.
 private struct DiscoverGroupSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let group: DiscoverGroup
   let hideKind: Bool
   @Binding var open: MarketOpen?
@@ -681,7 +685,7 @@ private struct DiscoverGroupSection: View {
 
 /// The directory's next page, read as the end of what was read comes into view.
 private struct DiscoverMore: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
 
   var body: some View {
     let scope = model.communityScope()
@@ -708,12 +712,16 @@ private struct DiscoverMore: View {
 
 /// A whole Discover group.
 struct MarketDiscoverGroupPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let group: DiscoverGroup
   let hideKind: Bool
   @State private var open: MarketOpen?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     // Its entries grow as more of the directory is read.
     let now = DiscoverCatalog.groups(
       model: model, library: WorkflowLibrary.of(model.host), filter: model.discoverFilter
@@ -735,12 +743,16 @@ struct MarketDiscoverGroupPage: View {
 
 /// One Discover row, with its page behind it.
 struct DiscoverEntryLink: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let entry: DiscoverEntry
   let hideKind: Bool
   @Binding var open: MarketOpen?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if case .community(let item) = entry, item.kind == "theme" {
       ThemeDiscoverRow(model: model, item: item, hideKind: hideKind)
     } else {
@@ -785,13 +797,17 @@ struct DiscoverEntryLink: View {
 
 /// What ends a Discover row: Install, Update, or that some computer has it.
 private struct DiscoverEntryAction: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let entry: DiscoverEntry
   @Binding var open: MarketOpen?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var reading = false
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     switch entry {
     case .server(let server): MarketThingAction(lead: model, thing: .server(server), open: $open)
     case .skill(let skill): MarketThingAction(lead: model, thing: .skill(skill), open: $open)

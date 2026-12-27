@@ -63,10 +63,10 @@ struct PressedGroundStyle: ButtonStyle {
     configuration.label
       .background {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-          .fill(configuration.isPressed ? Palette.hover : .clear)
+          .fill(configuration.kettuRowPressed ? Palette.hover : .clear)
           .padding(.horizontal, -6)
       }
-      .animation(.easeOut(duration: 0.06), value: configuration.isPressed)
+      .animation(.easeOut(duration: 0.06), value: configuration.kettuRowPressed)
   }
 }
 
@@ -98,8 +98,8 @@ struct SectionButtonStyle: ButtonStyle {
 /// "52s", "1m 12s", "1h 4m": a turn's or a wait's length.
 enum Elapsed {
   static func text(_ seconds: Double) -> String {
-    Duration.seconds(max(0, seconds.rounded(.down))).formatted(
-      .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2))
+    KettuTimeText.units(
+      max(0, seconds.rounded(.down)), allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2)
   }
 }
 

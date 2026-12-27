@@ -7,12 +7,13 @@ import SwiftUI
 
 /// A full-width text button in the tint, under a start page's other buttons.
 struct StartTextButtonStyle: ButtonStyle {
+  @Environment(\.kettuPalette) private var surfaceColors
   @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(size: 17, weight: .medium))
-      .foregroundStyle(Palette.primaryInk)
+      .foregroundStyle(surfaceColors.primaryInk)
       .lineLimit(1)
       .frame(maxWidth: .infinity, minHeight: 40)
       .contentShape(Rectangle())
@@ -27,6 +28,7 @@ extension ButtonStyle where Self == StartTextButtonStyle {
 /// A start page: its content, scrolling when it must, and its buttons on the bottom edge over a
 /// fade into the page.
 struct StartPage<Content: View, Actions: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   /// Floats the content a third of the way down the height left above the buttons, as the pages
   /// with one message do.
   var floating = false
@@ -35,7 +37,7 @@ struct StartPage<Content: View, Actions: View>: View {
 
   var body: some View {
     GeometryReader { proxy in
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 0) {
           if floating { Spacer(minLength: 0) }
           content()
@@ -48,7 +50,6 @@ struct StartPage<Content: View, Actions: View>: View {
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity, minHeight: floating ? proxy.size.height : nil)
       }
-      .scrollBounceBehavior(.basedOnSize)
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       VStack(spacing: 10) { actions() }
@@ -58,7 +59,7 @@ struct StartPage<Content: View, Actions: View>: View {
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
         .background {
-          let ground = Palette.app
+          let ground = surfaceColors.app
           LinearGradient(
             stops: [.init(color: ground.opacity(0), location: 0), .init(color: ground, location: 0.3)],
             startPoint: .top, endPoint: .bottom
@@ -123,13 +124,14 @@ struct StartCenterHead<Mark: View>: View {
 
 /// A point led by an icon on a round mark: what it is, and a line on it.
 struct StartPoint: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let icon: ImageResource
   let title: Text
   let detail: Text
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
-      Bubble { Image(icon: icon).font(.system(size: 16)).foregroundStyle(Palette.ink) }
+      Bubble { Image(icon: icon).font(.system(size: 16)).foregroundStyle(surfaceColors.ink) }
         .padding(.top, 1)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
@@ -164,6 +166,7 @@ struct StartFact: View {
 
 /// A computer's system on a row's disc, with the green dot while it is online.
 struct ComputerMark: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let info: HostInfo
   var online = true
   var size: CGFloat = 28
@@ -180,11 +183,11 @@ struct ComputerMark: View {
       if let signal {
         ConnectionMark(signal: signal, size: dot - 1)
           .padding(1.5)
-          .background(Palette.app, in: Circle())
+          .background(surfaceColors.app, in: Circle())
           .offset(x: 2, y: 2)
       } else if online {
-        Circle().fill(Palette.online).frame(width: dot, height: dot)
-          .overlay(Circle().stroke(Palette.app, lineWidth: size > 40 ? 2 : 1.5))
+        Circle().fill(surfaceColors.online).frame(width: dot, height: dot)
+          .overlay(Circle().stroke(surfaceColors.app, lineWidth: size > 40 ? 2 : 1.5))
       }
     }
     .accessibilityHidden(true)

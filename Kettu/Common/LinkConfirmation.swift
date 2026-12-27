@@ -2,15 +2,17 @@ import KettuKit
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension LinkConfirmation: Observable {}
+
 /// A web link tapped in a reply, asked about before it opens: the site large, the whole address
 /// under it with the site in bold. Only http and https ask; the page names where it really goes when
 /// text before an @ makes it look like another site.
 @MainActor
-@Observable
 final class LinkConfirmation {
   static let shared = LinkConfirmation()
 
-  var pending: PendingLink?
+  @KettuTracked var pending: PendingLink? = nil
 
   struct PendingLink: Identifiable {
     let id = UUID()
@@ -19,7 +21,7 @@ final class LinkConfirmation {
 
   /// Asks about a web link; anything else is not for this page.
   func ask(_ url: URL) -> Bool {
-    guard url.scheme == "http" || url.scheme == "https", url.host() != nil else { return false }
+    guard url.scheme == "http" || url.scheme == "https", url.kettuHost() != nil else { return false }
     pending = PendingLink(url: url)
     return true
   }
@@ -36,8 +38,10 @@ private struct LinkConfirmationHost: ViewModifier {
   @State private var confirmation = LinkConfirmation.shared
 
   func body(content: Content) -> some View {
-    content.sheet(item: $confirmation.pending) { link in
-      LinkConfirmationSheet(url: link.url)
+    observingProperties([confirmation.$pending]) {
+      content.sheet(item: $confirmation.pending) { link in
+        LinkConfirmationSheet(url: link.url)
+      }
     }
   }
 }
@@ -51,21 +55,23 @@ private struct LinkConfirmationSheet: View {
 
   /// The site, without a leading www.
   private var site: String {
-    let host = url.host(percentEncoded: false) ?? ""
+    let host = url.kettuHost(percentEncoded: false) ?? ""
     return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
   }
 
   /// What a reader takes for the site when the address has a user part, as in
   /// `https://github.com@example.net`.
   private var lookalike: String? {
-    guard let user = url.user(percentEncoded: false), !user.isEmpty else { return nil }
+    let name: String?
+    if #available(iOS 16.0, *) { name = url.user(percentEncoded: false) } else { name = url.user }
+    guard let user = name, !user.isEmpty else { return nil }
     return user
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 12) {
-        Group {
+        observingReads {
           if let icon = SiteIcons.shared.icon(for: url) {
             Image(uiImage: icon).resizable().frame(width: 20, height: 20)
           } else {
@@ -121,21 +127,20 @@ private struct LinkConfirmationSheet: View {
     .padding(.horizontal, 18)
     .padding(.top, 24)
     .padding(.bottom, 12)
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       GeometrySafety.nonNegativeFinite($0.size.height)
     } action: { measured in
       guard measured > 0, GeometrySafety.valueChangedMeaningfully(from: height, to: measured) else { return }
       height = measured
     }
-    .presentationDetents([.height(GeometrySafety.detentHeight(height, fallback: 260))])
-    .presentationDragIndicator(.visible)
-    .presentationBackground(Palette.card)
+    .kettuSheetHeight(GeometrySafety.detentHeight(height, fallback: 260))
+    .kettuSheetSurface(Palette.card)
   }
 
   /// The whole address, the site in bold.
   private var address: AttributedString {
     var text = AttributedString(url.absoluteString)
-    if let host = url.host(percentEncoded: true), let range = text.range(of: host) {
+    if let host = url.kettuHost(percentEncoded: true), let range = text.range(of: host) {
       text[range].font = Typography.mono(12.5, relativeTo: .footnote).weight(.semibold)
       text[range].foregroundColor = Palette.ink
     }

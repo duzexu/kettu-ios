@@ -493,8 +493,8 @@ extension PlanLimit {
     if let own = Self.wholePlanLengthMs(id) { return own }
     if id.hasPrefix("seven_day_") { return 7 * 86_400_000.0 }
     if id.hasPrefix("five_hour_") { return 5 * 3_600_000.0 }
-    if let ending = id.firstMatch(of: #/_(five_hour|seven_day|monthly|annual|\d+_(?:minute|hour|day))$/#) {
-      return Self.wholePlanLengthMs(String(ending.1))
+    if let ending = id.kettuFirstMatch(of: #"_(five_hour|seven_day|monthly|annual|\d+_(?:minute|hour|day))$"#) {
+      return Self.wholePlanLengthMs(String(ending[1]))
     }
     return nil
   }
@@ -530,10 +530,10 @@ extension PlanLimit {
       return suffix.isEmpty ? nil : suffix
     }
     if label.contains(" · "),
-      let ending = id.firstMatch(
-        of: #/^(.+)_(five_hour|seven_day|monthly|annual|usage|budget|unlimited|\d+_(?:minute|hour|day))$/#)
+      let ending = id.kettuFirstMatch(
+        of: #"^(.+)_(five_hour|seven_day|monthly|annual|usage|budget|unlimited|\d+_(?:minute|hour|day))$"#)
     {
-      let prefix = String(ending.1)
+      let prefix = String(ending[1])
       return prefix.isEmpty ? nil : prefix
     }
     return nil
@@ -547,9 +547,9 @@ extension PlanLimit {
     let raw = matchingScope ?? model.replacingOccurrences(of: "_", with: " ")
     let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     guard !collapsed.isEmpty else { return nil }
-    var name = collapsed.replacing(#/(?i)\s+models?$/#, with: "")
+    var name = collapsed.kettuReplacing(#"(?i)\s+models?$"#, with: "")
     // A model's limit counts every version of it, as its vendor names it: "Fable", not "Fable 5.2".
-    name.replace(#/\s+\d+(?:\.\d+)*$/#, with: "")
+    name = name.kettuReplacing(#"\s+\d+(?:\.\d+)*$"#, with: "")
     name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     if name.isEmpty { name = collapsed }
     return name.prefix(1).uppercased() + name.dropFirst()
@@ -560,7 +560,7 @@ extension PlanLimit {
   ]
 
   private static func isWholePlanLength(_ id: String) -> Bool {
-    wholePlanLengths.contains(id) || id.wholeMatch(of: #/^\d+_(?:minute|hour|day)$/#) != nil
+    wholePlanLengths.contains(id) || id.kettuWholeMatch(of: #"^\d+_(?:minute|hour|day)$"#) != nil
   }
 
   /// The model, model group, or pool scope parsed from `window` and `label` in parity with
@@ -585,10 +585,10 @@ extension PlanLimit {
 
     if Self.isWholePlanLength(id) { return nil }
 
-    if let led = id.prefixMatch(of: #/^(?:five_hour|seven_day)_/#) {
+    if let led = id.kettuPrefixMatch(of: #"^(?:five_hour|seven_day)_"#) {
       if let named { return named }
-      if let match = currentLabel.wholeMatch(of: #/^(?:Weekly|5-hour) (.+)$/#) {
-        return String(match.1)
+      if let match = currentLabel.kettuWholeMatch(of: #"^(?:Weekly|5-hour) (.+)$"#) {
+        return String(match[1])
       }
       let suffix = id[led.range.upperBound...]
       return
@@ -602,9 +602,9 @@ extension PlanLimit {
     }
 
     if let named,
-      let ending = id.firstMatch(
-        of: #/_(five_hour|seven_day|monthly|annual|budget|usage|unlimited|\d+_(?:minute|hour|day))$/#),
-      Self.isWholePlanLength(String(ending.1)) || ["budget", "usage", "unlimited"].contains(String(ending.1))
+      let ending = id.kettuFirstMatch(
+        of: #"_(five_hour|seven_day|monthly|annual|budget|usage|unlimited|\d+_(?:minute|hour|day))$"#),
+      Self.isWholePlanLength(String(ending[1])) || ["budget", "usage", "unlimited"].contains(String(ending[1]))
     {
       return named
     }
@@ -780,8 +780,8 @@ extension [PlanLimit] {
       .lowercased()
     return
       collapsed
-      .replacing(#/\s+models?$/#, with: "")
-      .replacing(#/\s*(?:&|\band\b)\s*/#, with: " and ")
+      .kettuReplacing(#"\s+models?$"#, with: "")
+      .kettuReplacing(#"\s*(?:&|\band\b)\s*"#, with: " and ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
@@ -899,8 +899,8 @@ extension [PlanLimit] {
   private static func normalizeVersion(_ text: String) -> String {
     // Most names have no such version, and the pattern costs far more than a look for one.
     guard text.contains(".0") else { return text }
-    return text.replacing(#/(\d+)\.0(?=$|[^0-9])/#) { match in
-      String(match.1)
+    return text.kettuReplacing(#"(\d+)\.0(?=$|[^0-9])"#) { match in
+      String(match[1])
     }
   }
 
@@ -1013,12 +1013,12 @@ extension [PlanLimit] {
   }
 
   private static func scopeBranches(_ scope: String) -> [[String]] {
-    let stripped = scope.replacing(#/(?i)\s+models?$/#, with: "")
+    let stripped = scope.kettuReplacing(#"(?i)\s+models?$"#, with: "")
     return
       stripped
-      .split(separator: #/(?i)\s*(?:,|\/|&|\band\b|\bor\b)\s*/#)
+      .kettuSplit(separator: #"(?i)\s*(?:,|\/|&|\band\b|\bor\b)\s*"#)
       .map { part in
-        let cleaned = String(part).replacing(#/(?i)\s+models?$/#, with: "")
+        let cleaned = String(part).kettuReplacing(#"(?i)\s+models?$"#, with: "")
         return wordList([cleaned])
       }
       .filter { !$0.isEmpty }
@@ -1120,13 +1120,13 @@ extension AgentAccount {
   static func joining(_ plan: String, _ tier: String?) -> String {
     let extra = tier?.trimmingCharacters(in: .whitespaces)
     let names = ["5x": "Max", "10x": "Ultra", "20x": "Ultra"]
-    if let match = plan.wholeMatch(of: #/(?i)(.*\b)max(?:\s+(\d+x))?/#),
-      let named = names[(match.2.map(String.init) ?? extra ?? "").lowercased()]
+    if let match = plan.kettuWholeMatch(of: #"(?i)(.*\b)max(?:\s+(\d+x))?"#),
+      let named = names[(match[optional: 2].map(String.init) ?? extra ?? "").lowercased()]
     {
-      return "\(match.1)\(named)"
+      return "\(match[1])\(named)"
     }
     guard let extra, !extra.isEmpty, !plan.lowercased().contains(extra.lowercased()),
-      plan.wholeMatch(of: #/(?i).*\bultra/#) == nil
+      plan.kettuWholeMatch(of: #"(?i).*\bultra"#) == nil
     else { return plan }
     return "\(plan) \(extra)"
   }

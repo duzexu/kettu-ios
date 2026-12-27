@@ -5,9 +5,9 @@ import SwiftUI
 /// it can do, and where it comes from.
 struct MarketItemPage: View {
   /// The computer whose catalog it was found in.
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let item: MarketItem
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var open: MarketOpen?
   @State private var page: MarketPagePick?
   @State private var removing: HostModel?
@@ -86,6 +86,10 @@ struct MarketItemPage: View {
   // MARK: The page
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       hero
       MarketPlacesSection { model in
@@ -100,18 +104,18 @@ struct MarketItemPage: View {
       neighbours
     }
     .deskForm()
-    .contentMargins(.top, -6, for: .scrollContent)
+    .kettuListMargin(.top, -6)
     .navigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if let link = shareLink {
-        ToolbarItem(placement: .topBarTrailing) {
-          ShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
-        }
+        KettuShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
       }
     }
-    .navigationDestination(item: $page) { pick in
-      if let host = app.host(pick.hostId) { McpServerPage(model: .of(host), serverId: pick.id) }
+    .kettuNavigationDestination(item: $page) { pick in
+      observingReads {
+        if let host = app.host(pick.hostId) { McpServerPage(model: .of(host), serverId: pick.id) }
+      }
     }
     .modifier(MarketSheetPresenter(open: $open))
     .marketToasts(quiet: open != nil)
@@ -232,12 +236,14 @@ struct MarketItemPage: View {
     let named = catalogServer?.publisher ?? catalogSkill?.publisher
     if version != nil || source != nil || site != nil || named?.isEmpty == false || !holders.isEmpty {
       Section {
-        if let version { LabeledContent("Version") { Text(verbatim: String(version.prefix(12))).monospacedDigit() } }
+        if let version {
+          KettuLabeledContent("Version") { Text(verbatim: String(version.prefix(12))).monospacedDigit() }
+        }
         if let named, !named.isEmpty {
           NavigationLink {
             MarketPublisherPage(model: model, publisher: named)
           } label: {
-            LabeledContent("Publisher") { Text(verbatim: named) }
+            KettuLabeledContent("Publisher") { Text(verbatim: named) }
           }
         }
         if let site { MarketOutRow(title: Text("Website"), url: site) }
@@ -245,8 +251,8 @@ struct MarketItemPage: View {
         if !holders.isEmpty {
           MarketActionRow(title: Text("Check for updates"), busy: checking) { Task { await check() } }
         }
-        if let source, source.host() == "github.com" {
-          MarketOutRow(title: Text("Report…"), url: source.appending(path: "issues"), bare: true)
+        if let source, source.kettuHost() == "github.com" {
+          MarketOutRow(title: Text("Report…"), url: source.kettuAppendingRequest(path: "issues"), bare: true)
         }
       } header: {
         Text("About")
@@ -286,7 +292,9 @@ struct MarketItemPage: View {
     if fromPlugin == nil, !holders.isEmpty {
       Section {
         ForEach(holders, id: \.host.id) { model in
-          MarketRemoveRow(title: Text("Remove from \(model.host.displayName)…")) { removing = model.host }
+          observingReads {
+            MarketRemoveRow(title: Text("Remove from \(model.host.displayName)…")) { removing = model.host }
+          }
         }
       }
     }
@@ -421,9 +429,9 @@ struct MarketOutRow: View {
   }
 
   private var address: String {
-    let host = (url.host() ?? "").replacing(/^www\./, with: "")
+    let host = (url.kettuHost() ?? "").kettuReplacing(#"^www\."#, with: "")
     guard host == "github.com" else { return host.isEmpty ? url.absoluteString : host }
-    return host + url.path().split(separator: "/").prefix(2).map { "/\($0)" }.joined()
+    return host + url.kettuPath().split(separator: "/").prefix(2).map { "/\($0)" }.joined()
   }
 }
 
@@ -449,7 +457,7 @@ struct MarketActionRow: View {
 
 /// What one publisher lists in the catalogs: delegates to the unified public publisher page.
 struct MarketPublisherPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let publisher: String
 
   var body: some View {
@@ -505,7 +513,7 @@ struct MarketChips: View {
   let names: [String]
 
   var body: some View {
-    MarketFlow(spacing: 5) {
+    KettuFlow(.market, spacing: 5) {
       ForEach(names, id: \.self) { name in
         Text(verbatim: name)
           .font(Typography.mono(12, relativeTo: .caption))
@@ -513,12 +521,14 @@ struct MarketChips: View {
           .padding(.horizontal, 8)
           .padding(.vertical, 4)
           .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+          .kettuFlowItem()
       }
     }
   }
 }
 
 /// Lays its children out in rows, wrapping when one is full.
+@available(iOS 16.0, *)
 struct MarketFlow: Layout {
   var spacing: CGFloat = 6
 

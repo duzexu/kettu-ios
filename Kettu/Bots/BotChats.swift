@@ -96,18 +96,22 @@ struct BotArchivedChatsDrawer: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let chats = chats
     VStack(spacing: 0) {
       DrawerBar(title: Text("Archived chats"))
       if chats.isEmpty && query.isEmpty {
-        ContentUnavailableView("No archived chats", image: .archiveBox)
+        KettuUnavailableView("No archived chats", image: .archiveBox)
       } else {
         Form {
           if !query.isEmpty || chats.count > 6 {
             SearchField(prompt: Text("Search chats"), text: $query, raised: true).formBareRow()
           }
           Section {
-            ForEach(chats) { chat in row(chat) }
+            ForEach(chats) { chat in observingReads { row(chat) } }
           } footer: {
             FormFootnoteMark {
               Text("What was learned in them stays in the shared memory.")
@@ -137,7 +141,7 @@ struct BotArchivedChatsDrawer: View {
         open(chat.id)
       } label: {
         TwoLineLabel(
-          title: Text(verbatim: title(chat)).foregroundStyle(Palette.ink),
+          title: Text(verbatim: title(chat)).kettuTextColor(Palette.ink),
           note: chat.updatedAt > 0 ? Text(verbatim: BotV2Labels.relativeTime(chat.updatedAt)) : nil, icon: .chat
         )
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,7 +208,7 @@ struct BotPausedCallsDrawer: View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Turned away while paused"))
       if calls.isEmpty {
-        ContentUnavailableView("Nothing was turned away", image: .pause)
+        KettuUnavailableView("Nothing was turned away", image: .pause)
       } else {
         Form {
           Section {

@@ -31,6 +31,10 @@ private struct AccessRequestCard: View {
   @Environment(\.answersInDock) private var answersInDock
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 7) {
         RequestHeading(agentId: model.agentId ?? "", text: heading)
@@ -68,7 +72,7 @@ private struct AccessRequestCard: View {
     }
     .requestCard()
     .waitingCard(answersInDock)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(label)
   }
@@ -111,6 +115,10 @@ private struct ComputerSetupCard: View {
   @Environment(\.answersInDock) private var answersInDock
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 12) {
         AskHeading(
@@ -168,9 +176,9 @@ private struct ComputerSetupCard: View {
       .frame(width: Typography.iconSpace(16), height: Typography.iconSpace(16))
       .accessibilityHidden(true)
       Text(step.title)
+        .strikethrough(done, color: .secondary)
         .threadFont(14, now ? .medium : .regular, relativeTo: .subheadline)
         .foregroundStyle(done || now ? AnyShapeStyle(Palette.ink) : AnyShapeStyle(.secondary))
-        .strikethrough(done, color: .secondary)
       Spacer(minLength: 4)
       if now {
         Text("Step \(index + 1) of \(entry.steps.count)").threadFont(12, relativeTo: .caption).foregroundStyle(
@@ -187,6 +195,10 @@ struct HostRequestLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(mark, title, subject: subject, device: model.otherDevice(entry.device))
   }
 
@@ -212,7 +224,7 @@ struct HostRequestLine: View {
 
   private var subject: String? {
     switch entry.subject {
-    case .site(let origin): URL(string: origin)?.host() ?? origin
+    case .site(let origin): URL(string: origin)?.kettuHost() ?? origin
     case .app(let name): name
     case .computerSetup: entry.answer == .declined ? String(localized: "Not now") : nil
     }

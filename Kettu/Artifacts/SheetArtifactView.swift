@@ -30,7 +30,7 @@ struct SheetArtifactView: View {
         SheetGridView(grid: grid, selectedCell: $selectedCell)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Empty workbook", image: .table)
         } description: {
           Text("This spreadsheet has no sheets yet.")
@@ -44,7 +44,7 @@ struct SheetArtifactView: View {
     }
     .padding(.top, GeometrySafety.nonNegativeFinite(top))
     .background(Palette.desk)
-    .onChange(of: activeSheetIndex) { _, _ in
+    .kettuOnChange(of: activeSheetIndex) { _, _ in
       selectedCell = nil
     }
   }
@@ -364,9 +364,9 @@ private struct SheetGridView: View {
       ZStack(alignment: alignment) {
         (fillColor ?? Palette.card)
         if !displayText.isEmpty {
-          let base = Text(verbatim: displayText)
+          let text = Text(verbatim: displayText)
+          let base = (style.italic == true ? text.italic() : text)
             .font(.system(size: fontSize, weight: style.bold == true ? .semibold : .regular))
-            .italic(style.italic == true)
             .underline(style.underline == true)
             .strikethrough(style.strike == true)
             .foregroundStyle(textColor)

@@ -301,7 +301,7 @@ private struct KeyboardAway: ViewModifier {
   @State private var refocus = false
 
   func body(content: Content) -> some View {
-    content.onChange(of: open) { _, open in
+    content.kettuOnChange(of: open) { _, open in
       if open {
         refocus = focused
         focused = false
@@ -346,7 +346,7 @@ struct ModelFacts {
   /// is Opus 5.5 over "1M context", and "Default (recommended)" fits as Default.
   static func split(_ choice: ConfigOption.Choice) -> (name: String, line: String?) {
     let name = choice.name
-    guard let at = name.firstMatch(of: /\s+(?:·|\()/) else {
+    guard let at = name.kettuFirstMatch(of: #"\s+(?:·|\()"#) else {
       return (name, choice.description)
     }
     var rest = name[at.range.lowerBound...].trimmingCharacters(in: .whitespaces)
@@ -362,27 +362,27 @@ struct ModelFacts {
 /// session's own when it is one of the vendor's agents, else the vendor's main one, else the
 /// session's agent. OpenAI's models take Codex's mark and Google's Antigravity's.
 enum ModelVendor {
-  private static let vendors: [(Regex<Substring>, [String])] = [
-    (/(?i)claude|\bfable\b|\bopus\b|\bsonnet\b|\bhaiku\b/, ["claude-code"]),
-    (/(?i)deepseek/, ["deepseek"]),
-    (/(?i)gemini|gemma/, ["antigravity", "gemini"]),
-    (/(?i)kimi|moonshot/, ["kimi"]),
-    (/(?i)\bglm|zhipu/, ["glm"]),
-    (/(?i)grok/, ["grok"]),
-    (/(?i)minimax/, ["minimax"]),
-    (/(?i)qwen/, ["qwen"]),
-    (/(?i)mistral|devstral|codestral|magistral/, ["mistral-vibe"]),
-    (/(?i)\bmuse\b/, ["muse"]),
-    (/(?i)gpt|openai|codex|\bo[1-9]\b|\bastra\b|\bsol\b|\bterra\b|\bluna\b/, ["codex"]),
+  private static let vendors: [(KettuPattern, [String])] = [
+    (KettuPattern(#"(?i)claude|\bfable\b|\bopus\b|\bsonnet\b|\bhaiku\b"#), ["claude-code"]),
+    (KettuPattern(#"(?i)deepseek"#), ["deepseek"]),
+    (KettuPattern(#"(?i)gemini|gemma"#), ["antigravity", "gemini"]),
+    (KettuPattern(#"(?i)kimi|moonshot"#), ["kimi"]),
+    (KettuPattern(#"(?i)\bglm|zhipu"#), ["glm"]),
+    (KettuPattern(#"(?i)grok"#), ["grok"]),
+    (KettuPattern(#"(?i)minimax"#), ["minimax"]),
+    (KettuPattern(#"(?i)qwen"#), ["qwen"]),
+    (KettuPattern(#"(?i)mistral|devstral|codestral|magistral"#), ["mistral-vibe"]),
+    (KettuPattern(#"(?i)\bmuse\b"#), ["muse"]),
+    (KettuPattern(#"(?i)gpt|openai|codex|\bo[1-9]\b|\bastra\b|\bsol\b|\bterra\b|\bluna\b"#), ["codex"]),
   ]
 
-  private static let nameSeparator = /\s+[·(]/
+  private static let nameSeparator: StaticString = #"\s+[·(]"#
 
   static func mark(of choice: ConfigOption.Choice, agentId: String) -> String {
     let own = AgentMark.harness(agentId)
-    let name = String(choice.name.split(separator: nameSeparator).first ?? Substring(choice.name))
+    let name = String(choice.name.kettuSplit(separator: nameSeparator).first ?? Substring(choice.name))
     for text in [name, choice.value] {
-      if let agents = vendors.first(where: { text.contains($0.0) })?.1 {
+      if let agents = vendors.first(where: { $0.0.containsMatch(in: text) })?.1 {
         return agents.contains(own) ? agentId : agents[0]
       }
     }
@@ -397,31 +397,31 @@ struct ModelRating: Equatable {
   var quality: Int
   var cost: Int
 
-  private static let families: [(Regex<Substring>, ModelRating)] = [
-    (/(?i)fable/, .init(speed: 1, quality: 5, cost: 5)),
-    (/(?i)opus/, .init(speed: 2, quality: 5, cost: 4)),
-    (/(?i)sonnet/, .init(speed: 4, quality: 4, cost: 3)),
-    (/(?i)haiku/, .init(speed: 5, quality: 3, cost: 1)),
-    (/(?i)\bsol\b|-sol\b/, .init(speed: 2, quality: 5, cost: 4)),
-    (/(?i)astra/, .init(speed: 1, quality: 5, cost: 5)),
-    (/(?i)terra/, .init(speed: 3, quality: 4, cost: 3)),
-    (/(?i)luna/, .init(speed: 5, quality: 3, cost: 2)),
+  private static let families: [(KettuPattern, ModelRating)] = [
+    (KettuPattern(#"(?i)fable"#), .init(speed: 1, quality: 5, cost: 5)),
+    (KettuPattern(#"(?i)opus"#), .init(speed: 2, quality: 5, cost: 4)),
+    (KettuPattern(#"(?i)sonnet"#), .init(speed: 4, quality: 4, cost: 3)),
+    (KettuPattern(#"(?i)haiku"#), .init(speed: 5, quality: 3, cost: 1)),
+    (KettuPattern(#"(?i)\bsol\b|-sol\b"#), .init(speed: 2, quality: 5, cost: 4)),
+    (KettuPattern(#"(?i)astra"#), .init(speed: 1, quality: 5, cost: 5)),
+    (KettuPattern(#"(?i)terra"#), .init(speed: 3, quality: 4, cost: 3)),
+    (KettuPattern(#"(?i)luna"#), .init(speed: 5, quality: 3, cost: 2)),
     // A vendor's fast tier, such as Gemini Flash, before the vendor's own row.
-    (/(?i)flash|lite|turbo/, .init(speed: 5, quality: 3, cost: 1)),
+    (KettuPattern(#"(?i)flash|lite|turbo"#), .init(speed: 5, quality: 3, cost: 1)),
     // Before the mini row, which their names contain.
-    (/(?i)gemini/, .init(speed: 3, quality: 5, cost: 3)),
-    (/(?i)minimax/, .init(speed: 3, quality: 4, cost: 1)),
-    (/(?i)nano/, .init(speed: 5, quality: 2, cost: 1)),
-    (/(?i)mini/, .init(speed: 5, quality: 3, cost: 1)),
-    (/(?i)deepseek/, .init(speed: 3, quality: 4, cost: 1)),
-    (/(?i)kimi|\bk2\b/, .init(speed: 3, quality: 4, cost: 2)),
-    (/(?i)qwen/, .init(speed: 3, quality: 4, cost: 2)),
-    (/(?i)glm/, .init(speed: 3, quality: 4, cost: 2)),
-    (/(?i)grok/, .init(speed: 3, quality: 4, cost: 3)),
-    (/(?i)gpt-?oss/, .init(speed: 4, quality: 3, cost: 1)),
-    (/(?i)codex/, .init(speed: 3, quality: 4, cost: 3)),
-    (/(?i)gpt-?\d/, .init(speed: 3, quality: 4, cost: 3)),
-    (/(?i)\bo[134]\b/, .init(speed: 2, quality: 5, cost: 4)),
+    (KettuPattern(#"(?i)gemini"#), .init(speed: 3, quality: 5, cost: 3)),
+    (KettuPattern(#"(?i)minimax"#), .init(speed: 3, quality: 4, cost: 1)),
+    (KettuPattern(#"(?i)nano"#), .init(speed: 5, quality: 2, cost: 1)),
+    (KettuPattern(#"(?i)mini"#), .init(speed: 5, quality: 3, cost: 1)),
+    (KettuPattern(#"(?i)deepseek"#), .init(speed: 3, quality: 4, cost: 1)),
+    (KettuPattern(#"(?i)kimi|\bk2\b"#), .init(speed: 3, quality: 4, cost: 2)),
+    (KettuPattern(#"(?i)qwen"#), .init(speed: 3, quality: 4, cost: 2)),
+    (KettuPattern(#"(?i)glm"#), .init(speed: 3, quality: 4, cost: 2)),
+    (KettuPattern(#"(?i)grok"#), .init(speed: 3, quality: 4, cost: 3)),
+    (KettuPattern(#"(?i)gpt-?oss"#), .init(speed: 4, quality: 3, cost: 1)),
+    (KettuPattern(#"(?i)codex"#), .init(speed: 3, quality: 4, cost: 3)),
+    (KettuPattern(#"(?i)gpt-?\d"#), .init(speed: 3, quality: 4, cost: 3)),
+    (KettuPattern(#"(?i)\bo[134]\b"#), .init(speed: 2, quality: 5, cost: 4)),
   ]
 
   /// A row's rating: the agent's Default takes the bars of the model its description names.
@@ -435,9 +435,9 @@ struct ModelRating: Equatable {
   /// The family's rating; an older version rates a step lower, a long context costs a step more.
   static func of(_ choice: ConfigOption.Choice) -> ModelRating? {
     let text = "\(choice.value) \(choice.name)"
-    guard let found = families.first(where: { text.contains($0.0) })?.1 else { return nil }
+    guard let found = families.first(where: { $0.0.containsMatch(in: text) })?.1 else { return nil }
     let older = choice.group?.localizedCaseInsensitiveContains("older") == true
-    let long = text.contains(/(?i)\b1m\b|1m context|\[1m\]/)
+    let long = text.kettuFirstMatch(of: #"(?i)\b1m\b|1m context|\[1m\]"#) != nil
     return ModelRating(
       speed: found.speed, quality: min(5, max(1, found.quality - (older ? 1 : 0))),
       cost: min(5, max(1, found.cost + (long ? 1 : 0))))

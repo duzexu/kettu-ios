@@ -178,6 +178,12 @@ struct DecisionThreadCard: View {
   }
 
   var body: some View {
+    observingProperties(
+      [model.$agentId, model.$summary, model.host.$agents, model.requestDrafts.$decisionSelection]
+    ) { decisionCard }
+  }
+
+  @ViewBuilder private var decisionCard: some View {
     VStack(alignment: .leading, spacing: 11) {
       HStack(spacing: 8) {
         AgentMark(model.agentId ?? model.summary?.agentId ?? "", size: 18)
@@ -285,6 +291,10 @@ private struct DecisionInlineActions: View {
   let model: SessionModel
 
   var body: some View {
+    observingReads { inlineActions }
+  }
+
+  @ViewBuilder private var inlineActions: some View {
     let ordered = entry.orderedOptions
     let selectedId = model.requestDrafts.decisionOption(for: entry)
     let selectedOption = ordered.first { $0.id == selectedId } ?? ordered.first
@@ -338,6 +348,12 @@ struct DecisionDock: View {
   }
 
   var body: some View {
+    observingProperties(
+      [model.requestDrafts.$decisionSelection, model.requestDrafts.$decisionNotes, model.host.$state]
+    ) { decisionDock }
+  }
+
+  @ViewBuilder private var decisionDock: some View {
     AnswerDock(waiting: true) {
       DockHead(icon: .shapes) {
         Text("Pick an option")
@@ -388,19 +404,20 @@ struct DecisionDock: View {
             }
           }
 
-          TextField("Anything else? (optional) It goes with your choice…", text: noteBinding, axis: .vertical)
-            .lineLimit(1...3)
-            .font(Typography.scaled(14, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink)
-            .focused($noteFocused)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(noteFocused ? Palette.control : Palette.lineSubtle, lineWidth: noteFocused ? 1.2 : 0.5)
-            )
-            .padding(.top, 4)
+          KettuMultilineField(
+            Text("Anything else? (optional) It goes with your choice…"), text: noteBinding, lines: 1...3
+          )
+          .font(Typography.scaled(14, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink)
+          .focused($noteFocused)
+          .padding(.horizontal, 11)
+          .padding(.vertical, 9)
+          .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+              .strokeBorder(noteFocused ? Palette.control : Palette.lineSubtle, lineWidth: noteFocused ? 1.2 : 0.5)
+          )
+          .padding(.top, 4)
         }
       }
     } actions: {
@@ -450,7 +467,7 @@ struct DecisionDock: View {
       }
     }
     .disabled(!model.host.state.isConnected)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .sheet(isPresented: $comparing) {
       DecisionCompareSheet(entry: entry, model: model)
     }
@@ -551,7 +568,7 @@ struct DecisionCompareSheet: View {
   let entry: DecisionEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
 
   @State private var mode: DecisionCompareMode
@@ -609,6 +626,10 @@ struct DecisionCompareSheet: View {
   }
 
   var body: some View {
+    observingProperties([model.requestDrafts.$decisionSelection, model.host.$state]) { comparison }
+  }
+
+  @ViewBuilder private var comparison: some View {
     VStack(alignment: .leading, spacing: 0) {
       // Sheet header
       HStack(spacing: 10) {
@@ -669,7 +690,7 @@ struct DecisionCompareSheet: View {
             .frame(height: 30)
             .background(Palette.subtle, in: Capsule())
           }
-          .menuOrder(.fixed)
+          .kettuFixedMenuOrder()
           .fixedSize()
         }
       }
@@ -744,8 +765,8 @@ struct DecisionCompareSheet: View {
       .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
     .background(Palette.app)
-    .presentationDetents([.large])
-    .presentationDragIndicator(.visible)
+    .kettuSheetSizes()
+    .kettuSheetGrabber()
   }
 
   private struct Pair: Identifiable {
@@ -975,6 +996,10 @@ struct DecisionDoneLine: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$deviceName, model.host.$state]) { doneLine }
+  }
+
+  @ViewBuilder private var doneLine: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       let nowMs = context.date.timeIntervalSince1970 * 1000
       let canUndo = entry.canUndo(nowMs: nowMs)

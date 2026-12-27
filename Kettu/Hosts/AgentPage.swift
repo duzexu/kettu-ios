@@ -7,7 +7,7 @@ import SwiftUI
 struct AgentPage: View {
   let host: HostModel
   let agentId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   /// The account whose settings show; nil until another than the page's own is picked.
   @State private var picked: String?
@@ -45,11 +45,15 @@ struct AgentPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$agents, host.$state, admin.$settings]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let agent {
         page(agent)
       } else {
-        ContentUnavailableView("This agent is gone", image: .help)
+        KettuUnavailableView("This agent is gone", image: .help)
       }
     }
     .heroPage(Text(verbatim: agent.map(shownName) ?? "")) {
@@ -58,9 +62,9 @@ struct AgentPage: View {
           .opacity(isOn ? 1 : 0.45)
       }
     }
-    .toolbar {
+    .kettuTrailingIcon {
       if let agent, agent.registered != false {
-        ToolbarItem(placement: .topBarTrailing) { SetMore { more(agent) } }
+        SetMore { more(agent) }
       }
     }
     .confirmation($confirm)
@@ -119,7 +123,7 @@ struct AgentPage: View {
             .opacity(isOn ? 1 : 0.45)
         } end: {
           Toggle(isOn: Binding(get: { isOn }, set: { turn($0) })) { Text("On") }
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
             .disabled(admin.settings == nil || busy || !host.state.isConnected)
         }
       }
@@ -156,8 +160,8 @@ struct AgentPage: View {
         .padding(.bottom, 24)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .task(id: toastTick) {
-          AccessibilityNotification.Announcement(toast).post()
-          try? await Task.sleep(for: .seconds(1.8))
+          kettuAnnounce(toast)
+          try? await Task.kettuSleep(for: .seconds(1.8))
           guard !Task.isCancelled else { return }
           withAnimation(.snappy) { self.toast = nil }
         }
@@ -193,7 +197,7 @@ struct AgentPage: View {
         String(localized: "Color"), icon: .paint,
         AgentStatus.colors.map { name in
           .row(
-            String(localized: AgentDot.name(name)),
+            AgentDot.name(name).string,
             art: Circle().fill(AgentDot.color(name)).frame(width: 16, height: 16),
             on: name == color
           ) {
@@ -238,9 +242,11 @@ struct AgentPage: View {
     let several = accounts.count > 1
     return Section {
       ForEach(accounts) { account in
-        accountRow(account, inUse: account.id == inUse?.id, several: several)
-          .contextMenu { accountMenu(account) }
-        if account.id == agent.id { AgentLimits(host: host, agent: account) }
+        observingReads {
+          accountRow(account, inUse: account.id == inUse?.id, several: several)
+            .contextMenu { accountMenu(account) }
+          if account.id == agent.id { AgentLimits(host: host, agent: account) }
+        }
       }
     } header: {
       SetHead(title: several ? Text("Accounts") : Text("Account"), count: several ? accounts.count : nil) {
@@ -279,7 +285,7 @@ struct AgentPage: View {
       } label: {
         row
       }
-      .sensoryFeedback(.selection, trigger: inUse)
+      .kettuSensoryFeedback(.selection, trigger: inUse)
       .accessibilityAddTraits(inUse ? .isSelected : [])
       .disabled(busy)
     } else {
@@ -668,6 +674,10 @@ private struct AgentLimits: View {
   @AppStorage(PlanLimitDisplayMode.storageKey) private var mode = PlanLimitDisplayMode.used
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let now = Date.now.timeIntervalSince1970 * 1000
     if !agent.isOff {
       ForEach(host.planLimits(of: agent).cardWindows(now: now), id: \.limit.window) { window in
@@ -743,8 +753,8 @@ extension CardWindow {
     else { return nil }
     let left = Double(100 - percent) / Double(percent) * gone * length
     guard left < resetsAt - now, left > 0 else { return nil }
-    return Duration.milliseconds(left).formatted(
-      .units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2))
+    return KettuTimeText.units(
+      milliseconds: left, allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2)
   }
 }
 
@@ -831,6 +841,10 @@ struct AutoCompactPage: View {
   private var name: String { agent.harnessName ?? agent.name }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let settings {
         let models = settings.models ?? []
@@ -940,7 +954,9 @@ private struct CompactValueDrawer: View {
     }
     .drawerHeight(.fit)
     .onAppear {
-      if let value = target.value { text = CompactText.value(value, unit: settings.unit).replacing("%", with: "") }
+      if let value = target.value {
+        text = CompactText.value(value, unit: settings.unit).kettuReplacingLiteral("%", with: "")
+      }
     }
   }
 }
@@ -956,6 +972,10 @@ struct OwnModelsPage: View {
   private var own: [String] { all[agent.id] ?? [] }
 
   var body: some View {
+    observingProperties([host.$state, host.admin.$settings]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         ForEach(own, id: \.self) { id in

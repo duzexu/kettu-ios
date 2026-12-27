@@ -11,6 +11,12 @@ struct GeneralSettingsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties(
+      [admin.$settings, host.$agentOptions, host.$agents, host.$info, host.$state]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let settings = admin.settings {
         Section {
@@ -68,7 +74,7 @@ struct GeneralSettingsPage: View {
     Section {
       RadioRow(
         title: Text(
-          "Pick a small model \(Text(verbatim: " "))\(Text("Default").font(Typography.tag).foregroundStyle(Palette.ink3))"
+          "Pick a small model \(Text(verbatim: " "))\(Text("Default").font(Typography.tag).kettuTextColor(Palette.ink3))"
         ),
         note: Text("A small model of the task’s agent, such as Haiku for Claude Code."), on: model == .small
       ) { set(.small) }

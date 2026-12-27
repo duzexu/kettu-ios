@@ -4,13 +4,15 @@ import SwiftUI
 import UIKit
 import WebKit
 
+@available(iOS 17.0, *)
+extension ArtifactThumbnails: Observable {}
+
 /// A card's thumbnail: a version rendered offscreen in the same locked-down web view as the
 /// viewer, a page at the desktop's width and as tall as a library card's sheet, a few at a time in
 /// the order cards ask, and kept in memory; a type's content is drawn natively, as its viewer draws
 /// it. The host's list carries no thumbnails, so the device makes its own. A page is pictured only
 /// once it has loaded, never blank while its styles or fonts are still on their way; one that could
 /// not load is tried again the next time its card shows.
-@Observable
 final class ArtifactThumbnails {
   static let shared = ArtifactThumbnails()
 
@@ -29,20 +31,20 @@ final class ArtifactThumbnails {
     var height: Double
   }
 
-  private(set) var made: [String: Thumbnail] = [:]
-  private(set) var pages: [String: [PageBox]] = [:]
-  @ObservationIgnored private var order: [String] = []
-  @ObservationIgnored private var waiting: [(key: String, client: HostClient, summary: ArtifactSummary, dark: Bool)] =
+  @KettuTracked private(set) var made: [String: Thumbnail] = [:]
+  @KettuTracked private(set) var pages: [String: [PageBox]] = [:]
+  private var order: [String] = []
+  private var waiting: [(key: String, client: HostClient, summary: ArtifactSummary, dark: Bool)] =
     []
-  @ObservationIgnored private var running = 0
+  private var running = 0
   /// In-flight thumbnail render tasks, cancelled once no on-screen card needs that key.
-  @ObservationIgnored private var inFlight: [String: Task<Void, Never>] = [:]
+  private var inFlight: [String: Task<Void, Never>] = [:]
   /// Active on-screen card references per thumbnail key, preventing one disappearing card from
   /// cancelling a render still needed by another card for the same artifact version.
-  @ObservationIgnored private var activeCounts: [String: Int] = [:]
+  private var activeCounts: [String: Int] = [:]
   /// Coalesced staggered pump task so opening an Artifacts list never allocates multiple
   /// `WKWebView` instances back-to-back in the same main-thread frame.
-  @ObservationIgnored private var pumpTask: Task<Void, Never>?
+  private var pumpTask: Task<Void, Never>?
 
   /// About two screens of cards; older ones render again when asked for.
   private static let kept = 48
@@ -51,9 +53,9 @@ final class ArtifactThumbnails {
   /// A slow page holds one of these, not every card behind it.
   private static let parallel = 3
   /// WebKit gives up on a resource after 60 s, and the page then finishes loading without it.
-  private static let loadWait: Duration = .seconds(65)
-  private static let settle: Duration = .milliseconds(400)
-  private static let paintWait: Duration = .seconds(2)
+  private static let loadWait: KettuDuration = .seconds(65)
+  private static let settle: KettuDuration = .milliseconds(400)
+  private static let paintWait: KettuDuration = .seconds(2)
 
   /// A page follows the color mode, so its picture in one mode is not the other's.
   static func key(hostId: String, _ summary: ArtifactSummary, dark: Bool) -> String {
@@ -106,7 +108,7 @@ final class ArtifactThumbnails {
       while let self, !Task.isCancelled, self.running < Self.parallel, !self.waiting.isEmpty {
         let shouldStagger = self.running > 0
         if shouldStagger {
-          try? await Task.sleep(for: .milliseconds(25))
+          try? await Task.kettuSleep(for: .milliseconds(25))
           guard !Task.isCancelled, self.running < Self.parallel, !self.waiting.isEmpty else { break }
         }
         let next = self.waiting.removeFirst()
@@ -207,7 +209,7 @@ final class ArtifactThumbnails {
         return false
       }
       group.addTask {
-        try? await Task.sleep(for: Self.loadWait)
+        try? await Task.kettuSleep(for: Self.loadWait)
         return false
       }
       let first = await group.next() ?? false
@@ -216,7 +218,7 @@ final class ArtifactThumbnails {
     }
     guard finished else { return (.failed, nil) }
     await painted(view)
-    try? await Task.sleep(for: Self.settle)
+    try? await Task.kettuSleep(for: Self.settle)
     let snapshot = WKSnapshotConfiguration()
     snapshot.rect = CGRect(origin: .zero, size: size)
     snapshot.snapshotWidth = NSNumber(value: Double(Self.outputWidth))
@@ -247,7 +249,7 @@ final class ArtifactThumbnails {
         in: nil, in: .defaultClient
       ) { _ in once.resume() }
       Task {
-        try? await Task.sleep(for: Self.paintWait)
+        try? await Task.kettuSleep(for: Self.paintWait)
         once.resume()
       }
     }

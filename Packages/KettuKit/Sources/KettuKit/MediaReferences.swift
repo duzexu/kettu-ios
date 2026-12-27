@@ -340,7 +340,7 @@ public enum MediaReferences {
     guard !text.isEmpty, !text.hasPrefix("#"), !text.hasPrefix("//") else { return nil }
     if isFileURI(text) {
       guard let parsed = URL(string: text) ?? encodeFileURI(text).flatMap(URL.init(string:)) else { return nil }
-      let host = parsed.host(percentEncoded: false) ?? ""
+      let host = parsed.kettuHost(percentEncoded: false) ?? ""
       guard host.isEmpty || host.lowercased() == "localhost" else { return nil }
       // Strip URL fragment (such as `#L12`) from media `file:` URIs while preserving encoding.
       var cleaned = text
@@ -408,9 +408,9 @@ public enum MediaReferences {
 
   static func fileURLPath(_ url: URL) -> String? {
     guard url.scheme?.lowercased() == "file" else { return nil }
-    let host = url.host(percentEncoded: false) ?? ""
+    let host = url.kettuHost(percentEncoded: false) ?? ""
     guard host.isEmpty || host.lowercased() == "localhost" else { return nil }
-    var path = url.path(percentEncoded: false)
+    var path = url.kettuPath(percentEncoded: false)
     guard !path.isEmpty else { return nil }
     // `/C:/path` -> `C:/path` for Windows host paths.
     if path.count >= 4, path.first == "/", hasDrive(String(path.dropFirst())) {
@@ -432,7 +432,7 @@ public enum MediaReferences {
     if isFileURI(value) {
       let parsed = URL(string: value) ?? encodeFileURI(value).flatMap(URL.init(string:))
       guard let parsed else { return false }
-      let host = parsed.host(percentEncoded: false) ?? ""
+      let host = parsed.kettuHost(percentEncoded: false) ?? ""
       guard host.isEmpty || host.lowercased() == "localhost" else { return false }
     }
     if value.contains(where: \.isWhitespace) && !hasPathStart(value) { return false }
@@ -662,7 +662,7 @@ public enum MediaReferences {
     if hasPathStart(destination) {
       if isFileURI(destination) {
         let encoded = encodeFileURI(destination).flatMap(URL.init(string:))
-        let host = encoded?.host(percentEncoded: false) ?? ""
+        let host = encoded?.kettuHost(percentEncoded: false) ?? ""
         return encoded != nil && (host.isEmpty || host.lowercased() == "localhost")
       }
       return true

@@ -66,6 +66,10 @@ struct ProjectIconPickerSheet: View {
   private static let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 6)
 
   var body: some View {
+    observingProperties([host.$state, host.$projects]) { pickerContent }
+  }
+
+  @ViewBuilder private var pickerContent: some View {
     VStack(spacing: 0) {
       header
       Segmented(selection: $tab, options: PickerTab.allCases, large: true) { tab in
@@ -73,7 +77,7 @@ struct ProjectIconPickerSheet: View {
       }
       .padding(.horizontal, 16)
       .padding(.bottom, 12)
-      .onChange(of: tab) { emojiError = nil }
+      .kettuOnChange(of: tab) { emojiError = nil }
 
       Group {
         switch tab {
@@ -121,9 +125,9 @@ struct ProjectIconPickerSheet: View {
       }
     }
     .kettuSheet()
-    .presentationDetents([.large])
+    .kettuSheetSizes()
     .interactiveDismissDisabled(saving)
-    .sensoryFeedback(.selection, trigger: selectionTick)
+    .kettuSensoryFeedback(.selection, trigger: selectionTick)
   }
 
   // MARK: Header
@@ -196,7 +200,7 @@ struct ProjectIconPickerSheet: View {
           .padding(8)
         }
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
       .background(Palette.desk, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -270,7 +274,7 @@ struct ProjectIconPickerSheet: View {
         HStack(spacing: 8) {
           TextField(
             text: $customEmoji,
-            prompt: Text("Type or paste an emoji…").foregroundStyle(Palette.faint)
+            prompt: Text("Type or paste an emoji…").kettuTextColor(Palette.faint)
           ) {
             Text("Type or paste an emoji…")
           }
@@ -281,7 +285,7 @@ struct ProjectIconPickerSheet: View {
           .submitLabel(.done)
           .disabled(saving)
           .onSubmit(applyCustomEmoji)
-          .onChange(of: customEmoji) { emojiError = nil }
+          .kettuOnChange(of: customEmoji) { emojiError = nil }
           .padding(.horizontal, 12)
           .frame(minHeight: 38)
           .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -310,7 +314,7 @@ struct ProjectIconPickerSheet: View {
         }
         .padding(8)
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
       .background(Palette.desk, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 12, style: .continuous)

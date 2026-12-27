@@ -28,6 +28,10 @@ struct ElicitationFormCard: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if dock { dockBody } else { card }
   }
 
@@ -60,7 +64,7 @@ struct ElicitationFormCard: View {
     }
     .requestCard()
     .waitingCard(inDock)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("MCP server request")
     .onAppear(perform: start)
@@ -70,13 +74,12 @@ struct ElicitationFormCard: View {
   private var dockBody: some View {
     AnswerDock {
       DockHead(icon: .mcp) {
-        Text("\(Text(verbatim: server).fontWeight(.semibold).foregroundStyle(Palette.ink)) asks for input")
+        Text("\(Text(verbatim: server).fontWeight(.semibold).kettuTextColor(Palette.ink)) asks for input")
       } trail: {
         Text("\(fields.count) fields").foregroundStyle(Palette.ink3)
       }
     } content: {
-      ScrollView { list }
-        .scrollBounceBehavior(.basedOnSize)
+      FittingScrollView { list }
         .frame(maxHeight: 260)
         .fixedSize(horizontal: false, vertical: true)
     } actions: {
@@ -91,7 +94,7 @@ struct ElicitationFormCard: View {
       }
     }
     .disabled(!model.host.state.isConnected)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("MCP server request")
     .onAppear(perform: start)
@@ -133,15 +136,12 @@ struct ElicitationFormCard: View {
       case .text(let format, _, _, _):
         label(field)
         // The field's own hint, or its title, so an empty field still shows where to type.
-        TextField(
-          text: text(field.key), prompt: Text(verbatim: field.description ?? field.title),
-          axis: format == nil ? .vertical : .horizontal
-        ) {
-          Text(verbatim: field.title)
-        }
+        KettuMultilineField(
+          Text(verbatim: field.title), text: text(field.key), prompt: Text(verbatim: field.description ?? field.title),
+          lines: 1...4, vertical: format == nil
+        )
         .threadFont(14.5, relativeTo: .subheadline)
         .foregroundStyle(Palette.ink)
-        .lineLimit(1...4)
         .keyboardType(format == "email" ? .emailAddress : format == "uri" ? .URL : .default)
         .textInputAutocapitalization(format == nil ? .sentences : .never)
         .autocorrectionDisabled(format != nil)
@@ -191,21 +191,30 @@ struct ElicitationFormCard: View {
         HStack {
           label(field)
           Spacer(minLength: 8)
-          Menu {
-            ForEach(choices, id: \.value) { choice in
-              let on = lists[field.key, default: []].contains(choice.value)
-              Button {
-                var picked = lists[field.key, default: []]
-                if on { picked.removeAll { $0 == choice.value } } else { picked.append(choice.value) }
-                lists[field.key] = picked
-              } label: {
-                if on { Label(choice.label, image: .check) } else { Text(verbatim: choice.label) }
+          if #available(iOS 16.4, *) {
+            Menu {
+              ForEach(choices, id: \.value) { choice in
+                let on = lists[field.key, default: []].contains(choice.value)
+                Button {
+                  toggle(choice, for: field.key, on: on)
+                } label: {
+                  if on { Label(choice.label, image: .check) } else { Text(verbatim: choice.label) }
+                }
               }
+            } label: {
+              menuLabel(picked(field.key, choices))
             }
-          } label: {
-            menuLabel(picked(field.key, choices))
+            .menuActionDismissBehavior(.disabled)
+          } else {
+            PopButton {
+              choices.map { choice in
+                let on = lists[field.key, default: []].contains(choice.value)
+                return .row(choice.label, on: on, stays: true) { toggle(choice, for: field.key, on: on) }
+              }
+            } label: {
+              menuLabel(picked(field.key, choices))
+            }
           }
-          .menuActionDismissBehavior(.disabled)
         }
       case .unsupported:
         EmptyView()
@@ -261,6 +270,12 @@ struct ElicitationFormCard: View {
 
   private func text(_ key: String) -> Binding<String> {
     Binding(get: { texts[key] ?? "" }, set: { texts[key] = $0 })
+  }
+
+  private func toggle(_ choice: FormChoice, for key: String, on: Bool) {
+    var picked = lists[key, default: []]
+    if on { picked.removeAll { $0 == choice.value } } else { picked.append(choice.value) }
+    lists[key] = picked
   }
 
   private func picked(_ key: String, _ choices: [FormChoice]) -> String {
@@ -411,6 +426,10 @@ struct ElicitationLinkCard: View {
   @Environment(\.openURL) private var openURL
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if dock { dockBody } else { card }
   }
 
@@ -418,7 +437,7 @@ struct ElicitationLinkCard: View {
     AnswerDock {
       DockHead(icon: .mcp) {
         Text(
-          "\(Text(verbatim: server).fontWeight(.semibold).foregroundStyle(Palette.ink)) asks you to open \(Text(verbatim: ElicitationSite.of(url)).fontWeight(.semibold).foregroundStyle(Palette.ink))"
+          "\(Text(verbatim: server).fontWeight(.semibold).kettuTextColor(Palette.ink)) asks you to open \(Text(verbatim: ElicitationSite.of(url)).fontWeight(.semibold).kettuTextColor(Palette.ink))"
         )
       } trail: {
         EmptyView()
@@ -518,6 +537,10 @@ struct ElicitationLine: View {
   @Environment(\.openURL) private var openURL
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 6) {
       AnsweredRequestLine(mark: mark, answer: state, subject: asked.server, device: model.otherDevice(details?.device))
       {
@@ -584,7 +607,7 @@ enum ElicitationSite {
   }
 
   static func of(_ url: String) -> String {
-    guard let host = web(url)?.host() else { return url }
+    guard let host = web(url)?.kettuHost() else { return url }
     return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
   }
 }

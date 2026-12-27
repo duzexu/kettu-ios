@@ -486,20 +486,20 @@ private enum ProjectMenuImageCache {
   }
 
   static func folder(repo: Bool, size: CGFloat) -> UIImage? {
-    render(key: "folder:\(repo):\(size)") {
+    render(key: "folder:\(repo):\(size)", size: size) {
       ProjectFolderMark(size: size, repo: repo)
     }
   }
 
   static func dashed(size: CGFloat, colorScheme: ColorScheme) -> UIImage? {
     let dark = colorScheme == .dark
-    return render(key: "dashed:\(dark):\(size)") {
+    return render(key: "dashed:\(dark):\(size)", size: size) {
       DashedFolder(size: size).environment(\.colorScheme, colorScheme)
     }
   }
 
   static func emoji(_ emoji: String, size: CGFloat) -> UIImage? {
-    render(key: "emoji:\(emoji):\(size)") {
+    render(key: "emoji:\(emoji):\(size)", size: size) {
       Text(verbatim: emoji)
         .font(.system(size: max(10, size * 0.84)))
         .lineLimit(1)
@@ -536,11 +536,14 @@ private enum ProjectMenuImageCache {
     return original
   }
 
-  private static func render<Content: View>(key: String, @ViewBuilder content: () -> Content) -> UIImage? {
+  private static func render<Content: View>(
+    key: String, size: CGFloat, @ViewBuilder content: () -> Content
+  ) -> UIImage? {
     if let existing = cache[key] { return existing }
-    let renderer = ImageRenderer(content: content())
-    renderer.scale = max(UITraitCollection.current.displayScale, 2)
-    guard let image = renderer.uiImage, image.size.width > 0, image.size.height > 0 else { return nil }
+    let scale = max(UITraitCollection.current.displayScale, 2)
+    guard let image = kettuMarkImage(content(), side: size, scale: scale),
+      image.size.width > 0, image.size.height > 0
+    else { return nil }
     let original = image.withRenderingMode(.alwaysOriginal)
     store(key: key, image: original)
     return original

@@ -10,7 +10,7 @@ public enum Relay {
   /// The project's main relay, which lists the other regions.
   public static let main = "https://relay.kettu.sh"
   /// How long a relay has to join before the next one is asked too.
-  public static let stagger: Duration = .seconds(2)
+  public static let stagger: KettuDuration = .seconds(2)
   /// The longest message the relay passes.
   public static let maxMessage = 64 * 1024
   /// The most relays kept from one list.
@@ -20,7 +20,7 @@ public enum Relay {
   /// Maximum concurrently enabled self-hosted own relays per host.
   public static let maxEnabledOwnRelays = 5
   /// Stagger before trying the next priority tier on silence in priority mode.
-  public static let priorityTierStagger: Duration = .milliseconds(1800)
+  public static let priorityTierStagger: KettuDuration = .milliseconds(1800)
   /// Prefix and payload size limit for signed `kr1.` relay tokens.
   static let relayTokenPrefix = "kr1."
   static let maxRelayTokenPayload = 1024
@@ -179,7 +179,7 @@ public enum Relay {
 
   /// Whether `text` is a valid self-hosted relay identifier (`^[a-z0-9][a-z0-9_-]{0,31}$`).
   public static func isOwnRelayId(_ text: String) -> Bool {
-    text.wholeMatch(of: /[a-z0-9][a-z0-9_-]{0,31}/) != nil
+    text.kettuWholeMatch(of: #"[a-z0-9][a-z0-9_-]{0,31}"#) != nil
   }
 
   /// Trims and validates an optional self-hosted relay display name (1...64 characters, no control chars).

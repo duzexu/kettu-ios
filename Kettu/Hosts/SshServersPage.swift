@@ -17,6 +17,16 @@ struct SshServersPage: View {
   }
 
   var body: some View {
+    observingProperties(
+      [
+        model.$snapshot, model.$leases, model.$forwards, model.$records, model.$probes, model.$loaded,
+        model.$unsupported, model.$failure,
+      ]
+        + [host.$info, host.$state]
+    ) { serversContent }
+  }
+
+  @ViewBuilder private var serversContent: some View {
     Form {
       if model.unsupported {
         Section { NeedsNewerKettu(host: host, icon: .server) }
@@ -41,12 +51,10 @@ struct SshServersPage: View {
     }
     .disabled(model.loaded && !host.state.isConnected)
     .formPage(Text("SSH servers"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if !model.unsupported {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Add server", image: .plus) { adding = true }
-            .disabled(!host.state.isConnected || !model.loaded)
-        }
+        Button("Add server", image: .plus) { adding = true }
+          .disabled(!host.state.isConnected || !model.loaded)
       }
     }
     .refreshable {
@@ -185,6 +193,10 @@ private struct SshServerRow: View {
   let settle: (SshProbeResult) -> Void
 
   var body: some View {
+    observingProperties([model.$snapshot, model.$probes, model.$checking]) { serverRow }
+  }
+
+  @ViewBuilder private var serverRow: some View {
     let health = model.health(server)
     VStack(spacing: 8) {
       SetPush {
@@ -282,6 +294,10 @@ struct SshLeaseRow: View {
   let lease: SshAccessLease
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let session = model.host.summaries[lease.sessionId]
     SetRow(
       Text(verbatim: session?.title ?? lease.serverAliases.joined(separator: ", ")), note: line(named: session != nil),
@@ -319,6 +335,10 @@ struct SshKeyDrawer: View {
   private var changed: Bool { probe.status == .mismatch }
 
   var body: some View {
+    observingProperties([model.$snapshot]) { keyContent }
+  }
+
+  @ViewBuilder private var keyContent: some View {
     let server = model.server(probe.serverId)
     VStack(spacing: 0) {
       SetDrawerBar(
@@ -364,6 +384,10 @@ struct SshKeyBody: View {
   private var changed: Bool { probe.status == .mismatch }
 
   var body: some View {
+    observingProperties([model.$snapshot]) { keyDetails }
+  }
+
+  @ViewBuilder private var keyDetails: some View {
     VStack(spacing: 0) {
       card.padding(.horizontal, 16)
       if !changed {
@@ -596,7 +620,7 @@ private struct SshConfigPicks: View {
       }
     }
     .deskForm()
-    .contentMargins(.bottom, 80, for: .scrollContent)
+    .kettuListMargin(.bottom, 80)
     .overlay(alignment: .bottom) {
       if !free.isEmpty {
         SetPickBar(

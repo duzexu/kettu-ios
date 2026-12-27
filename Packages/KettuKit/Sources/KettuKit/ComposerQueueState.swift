@@ -567,11 +567,10 @@ public struct ComposerControlsState: Equatable, Sendable {
 /// 协调单会话内队列消息的“立即发送（`sessions.sendNow`）”请求：
 /// - 保证同一会话同一时刻仅允许一个 `sessions.sendNow` 请求在途，拦截双击或并发点击；
 /// - 失败时不删除或篡改队列内容，将错误交给调用方展示并释放锁定以便重试。
-@Observable
 @MainActor
 public final class QueueSendNowCoordinator {
   /// 当前在途发送的队列条目 ID；无在途请求时为 nil。
-  public private(set) var inFlightItemId: String?
+  @KettuTracked public private(set) var inFlightItemId: String? = nil
 
   public init() {}
 
@@ -635,3 +634,6 @@ public final class QueueSendNowCoordinator {
     return first.id
   }
 }
+
+@available(iOS 17.0, *)
+extension QueueSendNowCoordinator: Observable {}

@@ -142,11 +142,17 @@ struct ConnectionCapsule: View {
   var back = false
 
   var body: some View {
+    observingReads { capsule }
+  }
+
+  @ViewBuilder private var capsule: some View {
     let signal: HostSignal = back ? .online : host.signal
     Group {
       if !back && host.nextTry != nil {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-          row(signal: signal, at: context.date)
+          observingReads {
+            row(signal: signal, at: context.date)
+          }
         }
       } else {
         row(signal: signal, at: .now)
@@ -165,10 +171,13 @@ struct ConnectionCapsule: View {
       ConnectionMark(signal: signal)
       Text(verbatim: text(signal, at: date)).fontWeight(.medium)
       if signal == .failed {
-        Button("Retry") { host.retry() }
-          .fontWeight(.semibold)
-          .buttonStyle(.plain)
-          .foregroundStyle(Palette.primaryInk)
+        Button {
+          host.retry()
+        } label: {
+          Text("Retry").fontWeight(.semibold)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Palette.primaryInk)
       }
     }
   }

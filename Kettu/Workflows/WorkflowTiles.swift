@@ -16,7 +16,7 @@ struct WorkflowTiles: View {
   var lines = true
 
   var body: some View {
-    ScrollView(.horizontal) {
+    KettuHorizontalScroll {
       HStack(spacing: 0) {
         ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
           tile(step, index: index)
@@ -30,7 +30,6 @@ struct WorkflowTiles: View {
       .padding(.vertical, 4)
       .padding(.horizontal, 2)
     }
-    .scrollIndicators(.hidden)
     .mask {
       LinearGradient(
         stops: [.init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .leading,

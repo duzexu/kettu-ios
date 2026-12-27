@@ -29,6 +29,12 @@ struct SideChatSheet: View {
   private var agentName: String { model.host.agentName(agentId) }
 
   var body: some View {
+    observingProperties([model.$session, model.$sideQuote, model.host.$agents, model.host.$state, model.host.$info]) {
+      sideChatContent
+    }
+  }
+
+  @ViewBuilder private var sideChatContent: some View {
     VStack(spacing: 0) {
       head
       if other && !chose && entries.isEmpty && chat?.answerAgent == nil {
@@ -44,20 +50,20 @@ struct SideChatSheet: View {
             .padding(.top, 4)
           }
           // 侧边问答消息流与主会话保持一致：滚动即收起键盘，并在用户开始拖拽时同步清除焦点。
-          .scrollDismissesKeyboard(.immediately)
-          .onScrollPhaseChange { oldPhase, phase in
+          .kettuScrollKeyboardDismissal(immediately: true)
+          .kettuScrollPhase { oldPhase, phase in
             if oldPhase != .interacting && phase == .interacting && focused {
               focused = false
             }
           }
-          .onChange(of: entries.last?.answer) { proxy.scrollTo("end", anchor: .bottom) }
+          .kettuOnChange(of: entries.last?.answer) { proxy.scrollTo("end", anchor: .bottom) }
           .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
         input
       }
     }
     // 输入框聚焦时自动展开到大屏，避免半屏状态下键盘挡住对话与输入区。
-    .onChange(of: focused) { _, isFocused in
+    .kettuOnChange(of: focused) { _, isFocused in
       if isFocused { withAnimation(.spring(duration: 0.36, bounce: 0.1)) { pulledUp = true } }
     }
     .drawerHeight(.half(480, tall: 900), pulledUp: $pulledUp, fill: Palette.card)
@@ -297,7 +303,7 @@ struct SideChatSheet: View {
     call { try await $0.sideClear(model.id) }
     cleared = true
     Task {
-      try? await Task.sleep(for: .seconds(5))
+      try? await Task.kettuSleep(for: .seconds(5))
       cleared = false
     }
   }

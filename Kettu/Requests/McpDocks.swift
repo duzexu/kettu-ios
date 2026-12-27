@@ -10,13 +10,19 @@ struct DockFacts<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          row.overlay(alignment: .top) {
-            if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5) }
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(alignment: .leading, spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              row.overlay(alignment: .top) {
+                if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5) }
+              }
+            }
           }
         }
+      } else {
+        LegacyCardRows(alignment: .leading) { content }
       }
     }
     .padding(.horizontal, 12)
@@ -110,7 +116,7 @@ struct ProjectSettingsDock: View {
       return Text("Declared in the project’s .mcp.json. Once used, they run on this computer as you.")
     }
     let named = files.map {
-      Text(verbatim: $0).font(Typography.mono(12, relativeTo: .footnote)).foregroundStyle(Palette.ink)
+      Text(verbatim: $0).font(Typography.mono(12, relativeTo: .footnote)).kettuTextColor(Palette.ink)
     }
     let list = named.isEmpty ? Text(verbatim: "") : Self.joined(named)
     var text = Text(
@@ -186,12 +192,16 @@ struct McpChangeDock: View {
   let host: HostModel
 
   var body: some View {
+    observingProperties([host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 7) {
       if let server = entry.server {
         DockFacts {
           DockFact(label: Text("Name")) { mono(server.name, size: 13.5) }
           DockFact(label: server.remote ? Text("Address") : Text("Command")) { mono(server.target, size: 13.5) }
-          DockFact(label: Text(LocalizedStringResource("What it runs", defaultValue: "Runs"))) {
+          DockFact(label: Text(KettuTextResource("What it runs", defaultValue: "Runs"))) {
             runs(server).lineLimit(2)
           }
           if server.remote {
@@ -280,7 +290,11 @@ struct McpTargetWords: View {
   let target: McpChangeEntry.Target
   let host: HostModel
 
-  var body: some View { Self.text(target, host: host) }
+  var body: some View {
+    observingProperties([host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View { Self.text(target, host: host) }
 
   static func text(_ target: McpChangeEntry.Target, host: HostModel) -> Text {
     switch target {
@@ -299,10 +313,9 @@ struct DockScroll<Content: View>: View {
   @State private var height: CGFloat = 0
 
   var body: some View {
-    ScrollView {
-      content.onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+    FittingScrollView {
+      content.kettuGeometry(for: CGFloat.self, of: \.size.height) { height = $0 }
     }
-    .scrollBounceBehavior(.basedOnSize)
     .frame(height: height > 0 ? min(height, 300) : nil)
   }
 }

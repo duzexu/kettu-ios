@@ -18,22 +18,48 @@ struct UsageTiles: View {
   var body: some View {
     // Side by side as long as their words fit: without the icons in a narrow window, and one
     // under the other where the text is large for the width.
-    ViewThatFits(in: .horizontal) {
-      if !typeSize.isAccessibilitySize {
-        HStack(alignment: .top, spacing: 8) { cards(icons: true, wraps: false) }.usageRoom(300)
-        HStack(alignment: .top, spacing: 8) { cards(icons: false, wraps: true) }.usageRoom(240)
+    Group {
+      if #available(iOS 16.0, *) {
+        ViewThatFits(in: .horizontal) {
+          if !typeSize.isAccessibilitySize {
+            wide.usageRoom(300)
+            compact.usageRoom(240)
+          }
+          stacked
+        }
+      } else {
+        LegacyUsageWidth { width in
+          if typeSize.isAccessibilitySize || width < usageRoomWidth(240) {
+            stacked
+          } else if width < usageRoomWidth(300) {
+            compact
+          } else {
+            wide
+          }
+        }
       }
-      VStack(spacing: 8) { cards(icons: true, wraps: true) }
     }
     .fixedSize(horizontal: false, vertical: true)
     .padding(.top, 8)
     .padding(.bottom, 14)
-    .sensoryFeedback(.selection, trigger: part)
+    .kettuSensoryFeedback(.selection, trigger: part)
+  }
+
+  private var wide: some View {
+    HStack(alignment: .top, spacing: 8) { cards(icons: true, wraps: false) }
+  }
+
+  private var compact: some View {
+    HStack(alignment: .top, spacing: 8) { cards(icons: false, wraps: true) }
+  }
+
+  private var stacked: some View {
+    VStack(spacing: 8) { cards(icons: true, wraps: true) }
   }
 
   @ViewBuilder private func cards(icons: Bool, wraps: Bool) -> some View {
     card(.stats, icon: icons ? .chartLine : nil, name: "Usage statistics") { stats }
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         $0.size.width
       } action: {
         width = $0
@@ -41,7 +67,7 @@ struct UsageTiles: View {
       .usageReading($day, count: tile.map { $0.month > 0 ? $0.spark.count : 0 } ?? 0, width: width)
       .environment(\.tileWraps, wraps)
     card(.quota, icon: icons ? .speed : nil, name: "Plan quota") { plans }
-      .coordinateSpace(.named(RingPlaces.space))
+      .coordinateSpace(name: RingPlaces.space)
       .modifier(UsageReader(read: $account) { ringPlaces.nearest($0.x) })
       .environment(\.tileWraps, wraps)
   }
@@ -88,27 +114,28 @@ struct UsageTiles: View {
       }
       .frame(minHeight: 34)
       .padding(.top, 8)
-      (bar.value > 0 ? Text(verbatim: bar.cost.map(UsageFormat.usd) ?? " ") : Text("No usage")).modifier(TileFoot())
+      (bar.value > 0 ? Text(verbatim: bar.cost.map(UsageFormat.usd) ?? " ") : Text("No usage"))
+        .tracking(-0.12).modifier(TileFoot())
       Spacer(minLength: 8)
       UsageSpark(values: tile.spark.map(\.value), read: day)
     } else if let tile, tile.month > 0 || tile.today > 0 {
-      ViewThatFits(in: .horizontal) {
+      KettuHorizontalFit {
         HStack(spacing: 8) { today(tile, words: String(localized: "today’s\ntokens")) }
+      } narrow: {
         VStack(alignment: .leading, spacing: 0) {
-          today(tile, words: String(localized: "today’s\ntokens").replacing("\n", with: " "))
+          today(tile, words: String(localized: "today’s\ntokens").replacingOccurrences(of: "\n", with: " "))
         }
       }
       .frame(minHeight: 34)
       .padding(.top, 8)
-      Group {
+      let foot: Text =
         if let cost = tile.cost {
           Text(
             "30d \(Text.figure(UsageFormat.figure(Double(tile.month)))) · \(Text.figure(UsageFormat.usd(cost)))")
         } else {
           Text("30d \(Text.figure(UsageFormat.figure(Double(tile.month))))")
         }
-      }
-      .modifier(TileFoot())
+      foot.tracking(-0.12).modifier(TileFoot())
       Spacer(minLength: 8)
       UsageSpark(values: tile.spark.map(\.value))
     } else {
@@ -116,7 +143,7 @@ struct UsageTiles: View {
         .font(Typography.scaled(15.5, relativeTo: .callout)).foregroundStyle(Palette.ink2)
         .frame(minHeight: 34)
         .padding(.top, 8)
-      Text("Last 30 days").modifier(TileFoot())
+      Text("Last 30 days").tracking(-0.12).modifier(TileFoot())
       Spacer(minLength: 8)
       UsageSpark(values: Array(repeating: 0, count: 30), current: false)
     }
@@ -164,7 +191,7 @@ struct UsageTiles: View {
     .fixedSize(horizontal: false, vertical: true)
     .frame(minHeight: 34)
     .padding(.top, 8)
-    Text(verbatim: window.map { QuotaWindowRow.status($0, now: quota.now) } ?? " ").modifier(TileFoot())
+    Text(verbatim: window.map { QuotaWindowRow.status($0, now: quota.now) } ?? " ").tracking(-0.12).modifier(TileFoot())
   }
 
   @ViewBuilder private var summary: some View {
@@ -192,7 +219,7 @@ struct UsageTiles: View {
     .fixedSize(horizontal: false, vertical: true)
     .frame(minHeight: 34)
     .padding(.top, 8)
-    Group {
+    let foot: Text =
       switch quota.summary {
       case .none: Text("Sign in with a plan")
       case .reading: Text(verbatim: " ")
@@ -205,23 +232,34 @@ struct UsageTiles: View {
         Text("Tightest window \(Text.figure(UsageFormat.wholePercent(Double(tightest))))")
       case .fine: Text("No window has started")
       }
-    }
-    .modifier(TileFoot())
+    foot.tracking(-0.12).modifier(TileFoot())
   }
 
-  private var rings: some View {
-    ViewThatFits(in: .horizontal) {
-      ForEach([8, 6, 4, 3, 2], id: \.self) { count in
-        if quota.rings.count > count {
-          ringRow(Array(quota.rings.prefix(count - 1)), more: quota.rings.count - count + 1)
-        } else {
-          ringRow(quota.rings, more: 0)
-        }
+  @ViewBuilder private var rings: some View {
+    let counts = [8, 6, 4, 3, 2]
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .horizontal) {
+        ForEach(counts, id: \.self) { count in ringCandidate(count, measuring: false) }
+      }
+    } else {
+      LegacyHorizontalChoices(count: counts.count) { index in
+        ringCandidate(counts[index], measuring: true)
+      } content: { index in
+        ringCandidate(counts[index ?? counts.count - 1], measuring: false)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }
 
-  private func ringRow(_ rings: [QuotaBoard.Ring], more: Int) -> some View {
+  @ViewBuilder private func ringCandidate(_ count: Int, measuring: Bool) -> some View {
+    if quota.rings.count > count {
+      ringRow(Array(quota.rings.prefix(count - 1)), more: quota.rings.count - count + 1, measuring: measuring)
+    } else {
+      ringRow(quota.rings, more: 0, measuring: measuring)
+    }
+  }
+
+  private func ringRow(_ rings: [QuotaBoard.Ring], more: Int, measuring: Bool) -> some View {
     HStack(alignment: .top, spacing: 5.6) {
       if rings.isEmpty {
         UsageRings(rings: [], mark: nil)
@@ -233,12 +271,7 @@ struct UsageTiles: View {
             .foregroundStyle(Palette.ink3).lineLimit(1).fixedSize()
         }
         .opacity(account != nil && account != ring.id ? 0.32 : ring.state == .failed ? 0.45 : 1)
-        .onGeometryChange(for: CGFloat.self) {
-          $0.frame(in: .named(RingPlaces.space)).midX
-        } action: {
-          ringPlaces.all[ring.id] = $0
-        }
-        .onDisappear { ringPlaces.all[ring.id] = nil }
+        .modifier(RingPosition(id: ring.id, places: ringPlaces, measuring: measuring))
       }
       if more > 0 {
         RingsMore(count: more)
@@ -254,9 +287,30 @@ struct UsageTiles: View {
   }
 }
 
+/// Only the visible row registers centers for the finger and pointer.
+private struct RingPosition: ViewModifier {
+  let id: String
+  let places: RingPlaces
+  let measuring: Bool
+
+  func body(content: Content) -> some View {
+    if measuring {
+      content
+    } else {
+      content
+        .kettuGeometry(for: CGFloat.self) {
+          $0.frame(in: .named(RingPlaces.space)).midX
+        } action: {
+          places.all[id] = $0
+        }
+        .onDisappear { places.all[id] = nil }
+    }
+  }
+}
+
 /// Where the shown rings are in their tile, for the finger that reads them.
 private final class RingPlaces {
-  static let space = "quota tile"
+  nonisolated static let space = "quota tile"
   var all: [String: CGFloat] = [:]
   nonisolated init() {}
 
@@ -302,7 +356,7 @@ private struct TileWords: ViewModifier {
 
 private struct TileFoot: ViewModifier {
   func body(content: Content) -> some View {
-    content.font(Typography.scaled(12.5, relativeTo: .caption)).tracking(-0.12).monospacedDigit()
+    content.font(Typography.scaled(12.5, relativeTo: .caption)).monospacedDigit()
       .foregroundStyle(Palette.ink3).modifier(TileFit(least: 0.75)).padding(.top, 4)
   }
 }

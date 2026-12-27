@@ -405,9 +405,9 @@ public actor RelayRegionService {
     let (check, first) = (timing.check, timing.firstReport)
     ticker = Task { [weak self] in
       await self?.tick(reporting: false)
-      guard (try? await Task.sleep(for: .seconds(first))) != nil else { return }
+      guard (try? await Task.kettuSleep(for: .seconds(first))) != nil else { return }
       await self?.report()
-      while (try? await Task.sleep(for: .seconds(check))) != nil {
+      while (try? await Task.kettuSleep(for: .seconds(check))) != nil {
         await self?.tick(reporting: true)
       }
     }
@@ -600,7 +600,7 @@ public actor RelayRegionService {
     if let pin = endpoint.pin {
       let path = request.url?.path.isEmpty == false ? request.url!.path : Relay.regionsPath
       let headers = request.allHTTPHeaderFields ?? [:]
-      let timeout = request.timeoutInterval > 0 ? Duration.seconds(request.timeoutInterval) : .seconds(15)
+      let timeout = request.timeoutInterval > 0 ? KettuDuration.seconds(request.timeoutInterval) : .seconds(15)
       let response = try await RelayPin.get(
         origin: endpoint.origin, path: path, pin: pin, headers: headers, timeout: timeout)
       guard let url = request.url,
@@ -1872,7 +1872,7 @@ public actor RelayRegionService {
       return (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0)
     }
     guard await once() else { return nil }
-    let clock = ContinuousClock()
+    let clock = KettuClock()
     let start = clock.now
     guard await once() else { return nil }
     return Int(((clock.now - start) / .milliseconds(1)).rounded())

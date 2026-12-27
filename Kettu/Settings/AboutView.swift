@@ -4,7 +4,7 @@ import SwiftUI
 /// About: the fox, Kettu for iPhone with its version and build, the website, the source on GitHub
 /// with Star, privacy, acknowledgements, and a copyable non-sensitive diagnostics block.
 struct AboutView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage("appearance") private var appearance = Appearance.system
   @State private var copiedDiagnostics = false
 
@@ -17,6 +17,10 @@ struct AboutView: View {
   static var versionAndBuild: String { build.isEmpty ? version : "\(version) (\(build))" }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         YouHead(
@@ -68,7 +72,7 @@ struct AboutView: View {
               UIPasteboard.general.string = diagnosticsText
               copiedDiagnostics = true
               Task {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.kettuSleep(for: .seconds(2))
                 copiedDiagnostics = false
               }
             } label: {
@@ -124,9 +128,13 @@ struct AboutView: View {
 /// What the app is built with and under which licenses, the Kettu the computers run, and the
 /// agents' trademarks.
 struct AcknowledgementsView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         license("SwiftTerm", "MIT", "https://github.com/migueldeicaza/SwiftTerm")

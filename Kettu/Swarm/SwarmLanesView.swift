@@ -434,13 +434,13 @@ struct SwarmLanesView: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(blockAccessibilityLabel(task, agent: agent, endTs: endTs))
-    .popover(isPresented: isOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+    .kettuPopover(
+      isPresented: isOpen, arrowEdge: .top, background: task.status == .waiting ? nil : SwarmPalette.tooltipBg
+    ) {
       if task.status == .waiting {
         approvalPopover(task)
-          .presentationCompactAdaptation(.popover)
       } else {
         detailsTooltip(task, agent: agent, endTs: endTs)
-          .presentationCompactAdaptation(.popover)
       }
     }
     .padding(.leading, visibleStartX)
@@ -537,9 +537,9 @@ struct SwarmLanesView: View {
         onShowMessages(task)
       } label: {
         Text("Show messages")
+          .underline(true, color: SwarmPalette.tooltipUnderline)
           .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
           .foregroundStyle(SwarmPalette.tooltipTitle)
-          .underline(true, color: SwarmPalette.tooltipUnderline)
           .padding(.top, 2)
       }
       .buttonStyle(.plain)
@@ -548,7 +548,6 @@ struct SwarmLanesView: View {
     .padding(.vertical, 10)
     .frame(minWidth: 180, maxWidth: 248, alignment: .leading)
     .background(SwarmPalette.tooltipBg)
-    .presentationBackground(SwarmPalette.tooltipBg)
   }
 
   // MARK: - Formatting & Colors

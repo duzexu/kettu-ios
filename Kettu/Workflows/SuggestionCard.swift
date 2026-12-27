@@ -73,8 +73,7 @@ enum SuggestionText {
     let minutes = ms / 60_000
     let step = minutes < 60 ? 5.0 : 15.0
     let rounded = max(step, (minutes / step).rounded() * step)
-    let time = Duration.seconds(rounded * 60).formatted(
-      .units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
+    let time = KettuTimeText.units(rounded * 60, allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
     return String(localized: "About \(time)")
   }
 
@@ -107,7 +106,7 @@ struct SuggestionCard: View {
   let model: SessionModel
   let cards: SuggestionCards
   @Environment(\.answersInDock) private var inDock
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var details = false
 
   private var host: HostModel { model.host }
@@ -115,6 +114,10 @@ struct SuggestionCard: View {
   private var save: Bool { card.purpose == .save }
 
   var body: some View {
+    observingProperties([host.$agents, host.$state]) { cardContent }
+  }
+
+  @ViewBuilder private var cardContent: some View {
     Group {
       switch card.answer {
       case .started(let taskId, _): started(taskId)
@@ -211,7 +214,7 @@ struct SuggestionCard: View {
     let steps = card.workflow.steps
     let agents = steps.count { $0.by == .agent }
     let branches = steps.contains { $0.outcomes.contains { $0.to.count > 1 } }
-    return WrapLayout(spacing: 12, lineSpacing: 4) {
+    return KettuFlow(spacing: 12, lineSpacing: 4) {
       fact(
         .clock,
         card.facts.pastMs.map(SuggestionText.about) ?? String(localized: "First run, no time estimate yet"))
@@ -233,7 +236,7 @@ struct SuggestionCard: View {
     let steps = card.workflow.steps
     let waits = steps.count { $0.by == .you || $0.youReview }
     let agents = steps.count { $0.by == .agent }
-    return WrapLayout(spacing: 12, lineSpacing: 4) {
+    return KettuFlow(spacing: 12, lineSpacing: 4) {
       fact(.sparkles, Inflected.text("^[\(agents) step](inflect: true) by agents"))
       if waits > 0 { fact(.user, Inflected.text("Waits for you ^[\(waits) time](inflect: true)")) }
       if !card.tools.isEmpty { fact(.plug, String(localized: "Uses \(TaskWords.list(card.tools.map(\.title)))")) }
@@ -248,13 +251,16 @@ struct SuggestionCard: View {
     }
     .threadFont(13, relativeTo: .footnote)
     .foregroundStyle(Palette.threadMuted)
+    .kettuFlowItem()
   }
 
   /// The tools it needs that are not yet kept and on, with what each still needs.
   @ViewBuilder private var tools: some View {
     ForEach(card.tools, id: \.ref) { tool in
-      let state = cards.state(of: tool)
-      if state != .ready { toolRow(tool, state: state) }
+      observingProperties([cards.$kept, cards.$connections]) {
+        let state = cards.state(of: tool)
+        if state != .ready { toolRow(tool, state: state) }
+      }
     }
   }
 
@@ -412,7 +418,7 @@ private struct SuggestionProgress: View {
               Group {
                 if case .add(_, let version) = progress.item {
                   let note = Text("· version \(version)")
-                    .font(Typography.scaled(13, relativeTo: .footnote)).foregroundStyle(Palette.threadMuted)
+                    .font(Typography.scaled(13, relativeTo: .footnote)).kettuTextColor(Palette.threadMuted)
                   Text("\(Text(verbatim: text)) \(note)")
                 } else {
                   Text(verbatim: text)
@@ -479,6 +485,10 @@ struct SuggestionAnswers: View {
   }
 
   var body: some View {
+    observingProperties([cards.$kept, cards.$connections, model.host.$state]) { answerContent }
+  }
+
+  @ViewBuilder private var answerContent: some View {
     VStack(spacing: 0) {
       if let error {
         Text(verbatim: error).font(Typography.scaled(13, relativeTo: .footnote)).foregroundStyle(Palette.dangerStrong)
@@ -619,6 +629,10 @@ private struct SuggestionDetails: View {
   private var agent: String { model.host.harnessName(card.agentId) }
 
   var body: some View {
+    observingProperties([model.host.$state, model.host.$agents, model.$session]) { suggestionDetails }
+  }
+
+  @ViewBuilder private var suggestionDetails: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Details"))
       VStack(alignment: .leading, spacing: 0) {
@@ -789,12 +803,12 @@ private struct SuggestionFileSheet: View {
   @State private var failure: String?
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       Group {
         if let text {
           CodeView(code: CodeLines(text, language: CodeLanguage(path: "workflow.yaml")))
         } else if let failure {
-          ContentUnavailableView("Couldn't read the file", image: .alert, description: Text(verbatim: failure))
+          KettuUnavailableView("Couldn't read the file", image: .alert, description: Text(verbatim: failure))
         } else {
           ProgressView()
         }

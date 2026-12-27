@@ -1,7 +1,6 @@
 #if DEBUG
   import Foundation
   import KettuKit
-  import Synchronization
 
   /// One computer on fixtures for Artifacts, for what a test host cannot make: pages published
   /// with an access code and visitors, a canvas an agent is drawing on, a page asking to read files,
@@ -181,8 +180,8 @@
       private let base: [String: JSONValue]
       private let items: [Item]
       private let now: Double
-      private let shares: Mutex<[String: (access: ShareAccess, code: String?)]>
-      private let asked = Mutex(false)
+      private let shares: KettuMutex<[String: (access: ShareAccess, code: String?)]>
+      private let asked = KettuMutex(false)
       private let stream: AsyncStream<ChannelMessage>
       private let events: AsyncStream<ChannelMessage>.Continuation
 
@@ -192,7 +191,7 @@
         self.now = now
         var shares: [String: (access: ShareAccess, code: String?)] = [:]
         for item in items { if let share = item.share { shares[item.id] = share } }
-        self.shares = Mutex(shares)
+        self.shares = KettuMutex(shares)
         (stream, events) = AsyncStream.makeStream(of: ChannelMessage.self)
         events.yield(.state(.connected))
       }
@@ -219,7 +218,7 @@
           let path = params["path"]?.stringValue ?? ""
           guard let text = item.files[path] else { throw HostRequestError(code: "not_found", message: path) }
           // The palette's stylesheet comes late, as over a slow relay, so a thumbnail has to wait for it.
-          if path == "style.css" { try await Task.sleep(for: .seconds(8)) }
+          if path == "style.css" { try await Task.kettuSleep(for: .seconds(8)) }
           return ["bytes": .string(Data(text.utf8).base64EncodedString())]
         case "artifacts.versions":
           let item = try item(params)
@@ -247,7 +246,7 @@
                 ],
               ]))
           }
-          try await Task.sleep(for: .seconds(3600))
+          try await Task.kettuSleep(for: .seconds(3600))
           return .null
         case "sharing.status": return status()
         case "sharing.visitors": return 3
@@ -284,7 +283,7 @@
         guard item.id == "art_grid" else { return }
         let events = events
         Task {
-          try? await Task.sleep(for: .milliseconds(400))
+          try? await Task.kettuSleep(for: .milliseconds(400))
           events.yield(
             .event([
               "type": "artifacts.activity", "id": "art_grid", "viewers": 1,

@@ -14,6 +14,9 @@ struct TerminalScreen: UIViewRepresentable {
 
   func updateUIView(_ holder: TerminalHolder, context: Context) {
     holder.show(session.view, focus: focus)
+    if #unavailable(iOS 17.0) {
+      holder.updatePalette(context.environment.kettuPalette, protected: context.environment.kettuProtectedSurface)
+    }
   }
 
   static func dismantleUIView(_ holder: TerminalHolder, coordinator: ()) {
@@ -29,6 +32,24 @@ final class TerminalHolder: UIView {
   private var wantsKeyboard = false
   private var height: NSLayoutConstraint?
 
+  private var colors: SurfacePalette?
+  private var protectedSurface = false
+
+  func updatePalette(_ colors: SurfacePalette, protected: Bool) {
+    guard self.colors !== colors || protectedSurface != protected else { return }
+    self.colors = colors
+    protectedSurface = protected
+    if let shown { TerminalPalette.apply(to: shown, legacyProtected: protected) }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if let shown, previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      TerminalPalette.apply(to: shown, legacyProtected: protectedSurface)
+    }
+  }
+
   func show(_ view: TerminalView?, focus: Bool) {
     let gained = focus && !wantsKeyboard
     wantsKeyboard = focus
@@ -42,6 +63,7 @@ final class TerminalHolder: UIView {
       _ = shown.resignFirstResponder()
       shown.removeFromSuperview()
     }
+    colors = nil
     shown = view
     height = nil
     guard let view else { return }

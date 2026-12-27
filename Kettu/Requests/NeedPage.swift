@@ -6,7 +6,7 @@ import SwiftUI
 /// answers them, one row that opens it. Under them is what agents posted to look at, what runs
 /// now, and what was answered.
 struct NeedPage: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.inSplitLayout) private var inSplitLayout
   @Environment(\.tabletInboxSelect) private var tabletInboxSelect
   @State private var asking: Batch?
@@ -20,6 +20,10 @@ struct NeedPage: View {
   }
 
   var body: some View {
+    observingReads { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     let items = app.requests.items(in: app)
     let messages = app.agentInbox.openMessages()
     let running = RunningNowItem.items(in: app).filter { $0.group == .running }
@@ -69,7 +73,7 @@ struct NeedPage: View {
     .background(Palette.desk.ignoresSafeArea())
     .overlay {
       if nothing {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("All caught up", image: .checkCircle)
         } description: {
           Text("When an agent needs a decision, approval, or hands something back, it lands here.")
@@ -78,18 +82,20 @@ struct NeedPage: View {
       }
     }
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        let menu = more(items, messages)
-        if !menu.isEmpty {
-          PopButton {
-            menu
-          } label: {
-            Image(icon: .more).frame(minWidth: 32, minHeight: 32)
+      KettuTrailingIcon {
+        observingReads {
+          let menu = more(items, messages)
+          if !menu.isEmpty {
+            PopButton {
+              menu
+            } label: {
+              Image(icon: .more).frame(minWidth: 32, minHeight: 32)
+            }
+            .disabled(busy)
+            .accessibilityLabel("More")
           }
-          .disabled(busy)
-          .accessibilityLabel("More")
         }
       }
     }
@@ -209,9 +215,13 @@ extension View {
 /// One waiting request on the page: its head opens where it comes from, its answers are here.
 private struct NeedCard: View {
   let item: NeedItem
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { requestCard }
+  }
+
+  @ViewBuilder private var requestCard: some View {
     let store = app.requests
     let view = store.view(item)
     VStack(alignment: .leading, spacing: 8) {
@@ -265,21 +275,27 @@ private struct OverviewRowBody<Mark: View, End: View>: View {
 private struct OverviewMessageRow: View {
   let scoped: ScopedAgentInboxItem
   let action: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { messageRow }
+  }
+
+  @ViewBuilder private var messageRow: some View {
     let item = scoped.item
     let host = app.host(scoped.hostId)
     let kind = Text(verbatim: InboxCopy.messageTagString(item.kind))
-      .foregroundStyle(item.kind == .failed ? Palette.danger : Palette.ink2)
+      .kettuTextColor(item.kind == .failed ? Palette.danger : Palette.ink2)
     Button(action: action) {
       OverviewRowBody(
         title: item.title, facts: item.taskTitle.isEmpty ? kind : Text("\(kind) · \(Text(verbatim: item.taskTitle))"),
         strong: item.unread
       ) {
-        PostedMark(
-          agentId: item.agentId ?? item.harness, bot: item.botId.flatMap { host?.bot($0) }, name: item.agentName,
-          host: host)
+        observingReads {
+          PostedMark(
+            agentId: item.agentId ?? item.harness, bot: item.botId.flatMap { host?.bot($0) }, name: item.agentName,
+            host: host)
+        }
       } end: {
         HStack(spacing: 7) {
           TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -299,9 +315,13 @@ private struct OverviewMessageRow: View {
 /// A task, session, Bot or routine at work on any computer.
 private struct RunningRow: View {
   let item: RunningNowItem
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([item.host.$info, item.host.$state]) { runningRow }
+  }
+
+  @ViewBuilder private var runningRow: some View {
     Button {
       item.open(in: app, regular: app.usesSplitSelection)
     } label: {
@@ -332,18 +352,24 @@ private struct RunningRow: View {
 private struct DoneRow: View {
   let entry: InboxDoneEntry
   let action: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let host = app.host(entry.hostId)
     let (title, under, outcome, tone, agentId, botId, name) = facts
     let word = Text(verbatim: outcome)
-      .foregroundStyle(tone == .danger ? Palette.danger : tone == .ok ? Palette.success : Palette.ink2)
+      .kettuTextColor(tone == .danger ? Palette.danger : tone == .ok ? Palette.success : Palette.ink2)
     Button(action: action) {
       OverviewRowBody(
         title: title, facts: under.isEmpty ? word : Text("\(word) · \(Text(verbatim: under))"), quiet: true
       ) {
-        PostedMark(agentId: agentId, bot: botId.flatMap { host?.bot($0) }, name: name, host: host).opacity(0.8)
+        observingReads {
+          PostedMark(agentId: agentId, bot: botId.flatMap { host?.bot($0) }, name: name, host: host).opacity(0.8)
+        }
       } end: {
         Text(verbatim: InboxCopy.doneClock(entry.doneAt))
       }

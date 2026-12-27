@@ -25,7 +25,7 @@ struct PairingView: View {
   }
 
   var body: some View {
-    Group {
+    observingProperties([model.$step]) {
       switch model.step {
       case .scanning:
         ScannerView(model: model) {

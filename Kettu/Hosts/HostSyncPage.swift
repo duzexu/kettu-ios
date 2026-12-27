@@ -24,12 +24,16 @@ struct HostSyncPage: View {
 
   private var admin: HostAdminModel { host.admin }
 
-  private static let optional: [(key: String, title: LocalizedStringResource, icon: ImageResource)] = [
+  private static let optional: [(key: String, title: KettuTextResource, icon: ImageResource)] = [
     ("botPersonas", "Bots", .bot), ("routines", "Routines", .routines),
     ("modelProviders", "Model providers", .plug), ("sshBookmarks", "SSH servers", .server),
   ]
 
   var body: some View {
+    observingProperties([admin.$syncState, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let state = admin.syncState {
         if state.keyInitialized {
@@ -46,21 +50,19 @@ struct HostSyncPage: View {
       }
     }
     .formPage(Text("Cloud sync"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if let state = admin.syncState, state.keyInitialized, state.enabled {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            run { try await admin.syncNow() }
-          } label: {
-            if busy || state.status == "syncing" {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(icon: .refresh)
-            }
+        Button {
+          run { try await admin.syncNow() }
+        } label: {
+          if busy || state.status == "syncing" {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(icon: .refresh)
           }
-          .disabled(busy || state.status == "syncing" || !host.state.isConnected)
-          .accessibilityLabel("Sync now")
         }
+        .disabled(busy || state.status == "syncing" || !host.state.isConnected)
+        .accessibilityLabel("Sync now")
       }
     }
     .refreshable { await admin.refreshSync() }
@@ -122,7 +124,7 @@ struct HostSyncPage: View {
           .buttonStyle(.plain)
         }
         if let handoff = state.activeHandoff {
-          LabeledContent {
+          KettuLabeledContent {
             Text(verbatim: handoff.sasCode).font(Typography.mono(17, relativeTo: .body, weight: .medium))
               .foregroundStyle(Palette.ink)
           } label: {
@@ -138,7 +140,7 @@ struct HostSyncPage: View {
   }
 
   private func waitingHeader(_ title: Text, _ count: Int) -> some View {
-    CountedHeader(title: title.foregroundStyle(Palette.att), count: count)
+    CountedHeader(title: title.kettuTextColor(Palette.att), count: count)
   }
 
   // MARK: What goes
@@ -189,7 +191,7 @@ struct HostSyncPage: View {
       NavigationLink {
         SyncKeyPage(host: host)
       } label: {
-        LabeledContent {
+        KettuLabeledContent {
           Text("Saved")
         } label: {
           TwoLineLabel(title: Text("Sync key"), note: Text("Only your computers hold it"), icon: .key)
@@ -199,7 +201,7 @@ struct HostSyncPage: View {
         NavigationLink {
           SyncSnapshotsPage(host: host)
         } label: {
-          LabeledContent {
+          KettuLabeledContent {
             Text(versions.count, format: .number)
           } label: {
             Label("Earlier versions", image: .clock)
@@ -216,7 +218,7 @@ struct HostSyncPage: View {
   /// A computer that holds no key yet: one of the others can hand it over, else it starts there.
   private func noKey(_ state: HostConfigSyncState) -> some View {
     Section {
-      LabeledContent {
+      KettuLabeledContent {
         EmptyView()
       } label: {
         TwoLineLabel(
@@ -261,7 +263,7 @@ struct HostSyncPage: View {
 
 /// The kinds of things that go between computers, by the host's names for them.
 private enum SyncDomain {
-  static let core: [(key: String, title: LocalizedStringResource)] = [
+  static let core: [(key: String, title: KettuTextResource)] = [
     ("settings", "Settings"), ("themes", "Themes"), ("memory", "Memory"), ("workflows", "Workflows"),
     ("plugins", "Extensions"), ("skills", "Skills"), ("mcp", "MCP servers"), ("commands-roles", "Commands and roles"),
     ("tasks-board", "Projects and their scripts"), ("hosts-network", "Computers and relays"),
@@ -295,11 +297,15 @@ private struct SyncedKindsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$syncState, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let state = admin.syncState {
         Section {
           ForEach(SyncDomain.core, id: \.key) { item in
-            LabeledContent {
+            KettuLabeledContent {
               if state.coreDomains[item.key] == false { Text("Off") }
             } label: {
               Label {
@@ -343,7 +349,7 @@ private struct SyncedKindsPage: View {
           }
         }
       }) {
-        LabeledContent("Kept in") {
+        KettuLabeledContent("Kept in") {
           MenuValue(text: Text(verbatim: state.availableBackends.first { $0.id == state.backendId }?.name ?? ""))
         }
       }
@@ -366,11 +372,15 @@ private struct SyncKeyPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$syncState, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let state = admin.syncState {
         Section {
           if let print = state.keyFingerprint {
-            LabeledContent("Key ID") {
+            KettuLabeledContent("Key ID") {
               Text(verbatim: String(print.prefix(12))).font(Typography.mono(14, relativeTo: .callout))
                 .textSelection(.enabled)
             }
@@ -404,10 +414,14 @@ private struct SyncSnapshotsPage: View {
   let host: HostModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         ForEach(host.admin.syncState?.snapshots ?? []) { copy in
-          LabeledContent {
+          KettuLabeledContent {
             Text(verbatim: FilePreview.bytes(copy.sizeBytes))
           } label: {
             VStack(alignment: .leading, spacing: 1) {
@@ -431,6 +445,10 @@ private struct SyncVersionsDrawer: View {
   let conflict: HostSyncConflict
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 12) {
       DrawerBar(title: Text(verbatim: conflict.title))
       version(conflict.localDeviceName, conflict.localUpdatedAt, conflict.localPreview)
@@ -469,6 +487,10 @@ private struct SyncCommandsDrawer: View {
   let items: [HostSyncPendingApproval]
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 12) {
       DrawerBar(title: Text("New commands"))
       ScrollView {

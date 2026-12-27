@@ -1,3 +1,4 @@
+import Combine
 import ImageIO
 import KettuKit
 import Observation
@@ -16,7 +17,7 @@ nonisolated enum SharedItem: Sendable {
 
   var title: String {
     switch self {
-    case .link(let url, let title): title ?? url.host() ?? url.absoluteString
+    case .link(let url, let title): title ?? url.kettuHost() ?? url.absoluteString
     case .text(let text): text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
     case .image: String(localized: "Picture")
     case .file(let url): url.lastPathComponent
@@ -24,18 +25,27 @@ nonisolated enum SharedItem: Sendable {
   }
 }
 
-@Observable
-final class ShareModel {
+@available(iOS 17.0, *)
+extension ShareModel: Observable {}
+
+final class ShareModel: @preconcurrency ObservableObject {
+  // Each subscription reads the existing wrappers. Native observation handles
+  // iOS 17+, where these properties have no Combine publishers.
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [$items, $loading, $tooLarge, $thumbnail, $note, $target, $agents, $saving, $failure].compactMap { $0 })
+  }
+
   /// The computers a share can go to, and their recent sessions.
   let choices: ShareChoices
   /// The computers left out, offline when the app last heard.
   let offline: [ShareChoices.Host]
-  private(set) var items: [SharedItem] = []
-  private(set) var loading = true
+  @KettuTracked private(set) var items: [SharedItem] = []
+  @KettuTracked private(set) var loading = true
   /// Files left out because the hosts take none that large.
-  private(set) var tooLarge: [String] = []
-  private(set) var thumbnail: UIImage?
-  var note = ""
+  @KettuTracked private(set) var tooLarge: [String] = []
+  @KettuTracked private(set) var thumbnail: UIImage? = nil
+  @KettuTracked var note = ""
   /// Where it goes.
   enum Target: Hashable {
     case bot(ShareChoices.Bot)
@@ -51,13 +61,13 @@ final class ShareModel {
     var target: Target { .project(hostId: host.id, path: project.path) }
   }
 
-  var target: Target?
+  @KettuTracked var target: Target? = nil
   /// The agent picked for a new session, by its computer; else the computer's first.
-  var agents: [String: String] = [:]
-  private(set) var saving = false
-  var failure: String?
+  @KettuTracked var agents: [String: String] = [:]
+  @KettuTracked private(set) var saving = false
+  @KettuTracked var failure: String? = nil
   /// The copies of what was shared, until the store has its own.
-  @ObservationIgnored private let folder = FileManager.default.temporaryDirectory.appending(
+  private let folder = FileManager.default.temporaryDirectory.kettuAppendingLocal(
     path: "Shared-\(UUID().uuidString)")
 
   init(choices: ShareChoices) {
@@ -164,7 +174,7 @@ nonisolated enum ItemLoader {
       return .image(try await file(provider, type: .image, into: folder))
     }
     if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-      let type = provider.registeredContentTypes.first { !$0.conforms(to: .url) } ?? .data
+      let type = contentTypes(provider).first { !$0.conforms(to: .url) } ?? .data
       return .file(try await file(provider, type: type, into: folder))
     }
     if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -173,26 +183,36 @@ nonisolated enum ItemLoader {
     if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
       return try await object(provider, String.self).map { .text($0) }
     }
-    if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .data) }) {
+    if let type = contentTypes(provider).first(where: { $0.conforms(to: .data) }) {
       return .file(try await file(provider, type: type, into: folder))
     }
     return nil
   }
 
+  private static func contentTypes(_ provider: NSItemProvider) -> [UTType] {
+    if #available(iOS 16.0, *) { return provider.registeredContentTypes }
+    return provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+  }
+
   private static func file(_ provider: NSItemProvider, type: UTType, into folder: URL) async throws -> URL {
     try await withCheckedThrowingContinuation { continuation in
-      _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in
+      let receive: @Sendable (URL?, (any Error)?) -> Void = { url, error in
         guard let url else { return continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
         do {
           // A folder each, so two files of one name keep it.
-          let place = folder.appending(path: UUID().uuidString)
+          let place = folder.kettuAppendingLocal(path: UUID().uuidString)
           try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
-          let copy = place.appending(path: url.lastPathComponent)
+          let copy = place.kettuAppendingLocal(path: url.lastPathComponent)
           try FileManager.default.copyItem(at: url, to: copy)
           continuation.resume(returning: copy)
         } catch {
           continuation.resume(throwing: error)
         }
+      }
+      if #available(iOS 16.0, *) {
+        _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in receive(url, error) }
+      } else {
+        _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier, completionHandler: receive)
       }
     }
   }

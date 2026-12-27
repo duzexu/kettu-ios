@@ -5,6 +5,9 @@
   import UIKit
   import os
 
+  @available(iOS 17.0, *)
+  extension SessionBench: Observable {}
+
   /// The session benches, which a Debug build runs when launched with `-KettuBench`: the panel
   /// gallery's main session opens on `BenchThread`, is scrolled 40,000 pt up from its end and back
   /// at a fixed step a frame, then follows a turn streamed into it at an agent's pace, while two
@@ -22,7 +25,6 @@
   /// while a computer reads its agents' logs; `hand` times the open thread for 20 s while a finger,
   /// or a UI test, scrolls it, and `live` does while the turn is written; `busy` scrolls it while the
   /// home bench's sessions work.
-  @Observable
   final class SessionBench {
     static let shared = SessionBench()
 
@@ -58,11 +60,12 @@
     static let cache: DeviceCache? =
       isOn && !isMemory && !isIdle && !isCode && !isUsage
       ? DeviceCache(
-        folder: URL.temporaryDirectory.appending(path: "bench-cache-\(UUID().uuidString)", directoryHint: .isDirectory))
+        folder: URL.kettuTemporaryDirectory.kettuAppendingLocal(
+          path: "bench-cache-\(UUID().uuidString)", directoryHint: .isDirectory))
       : nil
 
     /// The bench moves the thread's list, which the session's screen takes for a finger's drag.
-    private(set) var driving = false
+    @KettuTracked private(set) var driving = false
 
     private static let distance: CGFloat = 40_000
     private static let step: CGFloat = 30
@@ -106,14 +109,14 @@
             found = list
             break
           }
-          try? await Task.sleep(for: .milliseconds(500))
+          try? await Task.kettuSleep(for: .milliseconds(500))
         }
         guard let list = found else {
           Logger.bench.error("No thread list on screen")
           return
         }
         // The first rows and the maths in them settle before anything is timed.
-        try? await Task.sleep(for: .seconds(3))
+        try? await Task.kettuSleep(for: .seconds(3))
         var result = BenchResult(
           device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
           maximumFramesPerSecond: list.window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
@@ -132,11 +135,11 @@
         if Self.isHand {
           let writing = which == "live" ? Task { _ = await stream(host) } : nil
           defer { writing?.cancel() }
-          let until = ContinuousClock.now + .seconds(20)
+          let until = KettuClock.now + .seconds(20)
           let hand = HandWatch(list)
           result.hand = await Self.measure {
             hand.look()
-            return ContinuousClock.now < until
+            return KettuClock.now < until
           }
           result.handMoves = hand.moves
           others.cancel()
@@ -145,13 +148,13 @@
         }
         if which != "stream" { result.scroll = await scroll(list, wide: &result.wideViews) }
         if which != "scroll" {
-          try? await Task.sleep(for: .seconds(1))
+          try? await Task.kettuSleep(for: .seconds(1))
           let written = Self.cache?.bytesWritten ?? 0
           let parses = Self.parsesStarted
           result.stream = await stream(host)
           result.streamCodeParses = Self.parsesStarted - parses
           // The write that follows the turn's last save too.
-          try? await Task.sleep(for: .seconds(3))
+          try? await Task.kettuSleep(for: .seconds(3))
           result.streamCacheBytes = (Self.cache?.bytesWritten ?? 0) - written
         }
         others.cancel()
@@ -164,7 +167,7 @@
     /// after each of the 20 sessions, each opened from Home until its live thread is drawn; and a
     /// few seconds after the last.
     private func memory(_ app: AppModel, _ host: HostModel) async {
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       var memory = BenchMemory(home: await Self.settledFootprint())
       var result = BenchResult(
         device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
@@ -174,20 +177,20 @@
         return
       }
       // Six pictures decoded by then, at whatever size the thumbnails take them.
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       memory.shots = await Self.settledFootprint()
       app.popToRoot()
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       memory.homeAfterShots = await Self.settledFootprint()
       guard await show(BenchThread.picturesId, app, host) else {
         Logger.bench.error("The pictures' session was not drawn")
         return
       }
       // The six pictures read and decoded by then.
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       memory.pictures = await Self.settledFootprint()
       app.popToRoot()
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       memory.homeAfterPictures = await Self.settledFootprint()
       for index in 1...BenchThread.memorySessions {
         let id = BenchThread.memoryId(index)
@@ -199,12 +202,12 @@
           result.entries = host.session(id).entries.count
           result.rows = host.session(id).items.count
         }
-        try? await Task.sleep(for: .seconds(1.5))
+        try? await Task.kettuSleep(for: .seconds(1.5))
         app.popToRoot()
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.kettuSleep(for: .seconds(1))
         memory.series.append(Self.footprint())
       }
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       memory.sessions = await Self.settledFootprint()
       let opened = (1...BenchThread.memorySessions).map(BenchThread.memoryId)
       memory.threads = ([BenchThread.shotsId, BenchThread.picturesId] + opened).count { host.loadedThread($0) != nil }
@@ -214,18 +217,18 @@
 
     /// The main thread's time over 30 s in a session left idle with Ultracode on, once it settled.
     private func idle(_ app: AppModel, _ host: HostModel) async {
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       guard await show(BenchThread.idleId, app, host) else {
         Logger.bench.error("The idle session was not drawn")
         return
       }
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       var result = BenchResult(
         device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
         maximumFramesPerSecond: 0, entries: host.session(BenchThread.idleId).entries.count,
         rows: host.session(BenchThread.idleId).items.count)
       let cpu = Self.mainThreadTime()
-      try? await Task.sleep(for: .seconds(30))
+      try? await Task.kettuSleep(for: .seconds(30))
       result.idle = BenchIdle(
         seconds: 30, mainThreadSeconds: Self.rounded(Self.mainThreadTime() - cpu),
         ultracode: ComposerOptions.ultracodeOn(host.session(BenchThread.idleId).session?.config ?? []))
@@ -236,12 +239,12 @@
     /// in one code block: the block's parses started and the most at once, and the main thread's
     /// and the whole app's CPU time, from the reply's start to 3 s after its end.
     private func code(_ app: AppModel, _ host: HostModel) async {
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       guard await show(BenchThread.codeId, app, host), let channel = PanelGallery.channel else {
         Logger.bench.error("The code session was not drawn")
         return
       }
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       var result = BenchResult(
         device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
         maximumFramesPerSecond: 0, entries: host.session(BenchThread.codeId).entries.count,
@@ -257,7 +260,7 @@
       }
       let parses = Self.parsesStarted
       Self.mostParsesAtOnce = Self.parsesRunning
-      let start = ContinuousClock.now
+      let start = KettuClock.now
       let cpu = Self.mainThreadTime()
       let appCPU = Self.appTime()
       send([
@@ -268,14 +271,14 @@
         ],
       ])
       for piece in pieces {
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.kettuSleep(for: .milliseconds(250))
         send(["op": "entry.appendText", "id": "code-m", "text": .string(piece)])
       }
-      try? await Task.sleep(for: .milliseconds(250))
+      try? await Task.kettuSleep(for: .milliseconds(250))
       send(["op": "entry.update", "id": "code-m", "changes": ["streaming": false]])
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       result.code = BenchCode(
-        seconds: Self.rounded((ContinuousClock.now - start) / .seconds(1)), batches: pieces.count,
+        seconds: Self.rounded((KettuClock.now - start) / .seconds(1)), batches: pieces.count,
         parses: Self.parsesStarted - parses, mostParsesAtOnce: Self.mostParsesAtOnce,
         mainThreadSeconds: Self.rounded(Self.mainThreadTime() - cpu), cpuSeconds: Self.rounded(Self.appTime() - appCPU))
       Self.write(result)
@@ -299,7 +302,7 @@
         cache.save(thread, on: host.id)
       }
       cache.flush()
-      try? await Task.sleep(for: .seconds(4))
+      try? await Task.kettuSleep(for: .seconds(4))
       var result = BenchResult(
         device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
         maximumFramesPerSecond: 0, entries: 0, rows: 0)
@@ -309,13 +312,13 @@
           guard let run = await openOnce(BenchThread.openId(index), round: round, app, host) else { return }
           runs.append(run)
           app.popToRoot()
-          try? await Task.sleep(for: .seconds(1.5))
+          try? await Task.kettuSleep(for: .seconds(1.5))
         }
         // Lets the threads go, as leaving enough sessions or a memory warning does, so the second
         // round draws them from the device again.
         host.screens.releaseKept()
         host.releaseThreads(all: true)
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.kettuSleep(for: .seconds(1))
       }
       result.slowOpen = await slowOnce(app, host)
       var reopens: [Double] = []
@@ -334,21 +337,21 @@
     private func slowOnce(_ app: AppModel, _ host: HostModel) async -> BenchSlowOpen? {
       let id = BenchThread.slowOpenId
       guard let saved = Self.cache?.thread(id, on: host.id)?.entries.count else { return nil }
-      final class Until { var end: ContinuousClock.Instant? }
+      final class Until { var end: KettuClock.Instant? }
       let until = Until()
       let clock = FrameClock()
-      let frames = Task { await clock.run { until.end.map { ContinuousClock.now < $0 } ?? true } }
-      try? await Task.sleep(for: .milliseconds(100))
+      let frames = Task { await clock.run { until.end.map { KettuClock.now < $0 } ?? true } }
+      try? await Task.kettuSleep(for: .milliseconds(100))
       until.end = .now + .milliseconds(2500)
       app.open(SessionRef(hostId: host.id, sessionId: id), regular: false)
       let model = host.session(id)
       let atOnce = model.entries.count
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       let beforeLive = model.cachedAt != nil ? model.entries.count : nil
       await frames.value
-      for _ in 0..<40 where model.cachedAt != nil { try? await Task.sleep(for: .milliseconds(100)) }
+      for _ in 0..<40 where model.cachedAt != nil { try? await Task.kettuSleep(for: .milliseconds(100)) }
       app.popToRoot()
-      try? await Task.sleep(for: .seconds(1.5))
+      try? await Task.kettuSleep(for: .seconds(1.5))
       return BenchSlowOpen(
         saved: saved, drawnAtOnce: atOnce, drawnBeforeLive: beforeLive,
         longestFrameMs: Self.rounded((clock.lengths.max() ?? 0) * 1000),
@@ -359,20 +362,20 @@
     /// meanwhile; nil when it never was.
     private func reopenOnce(_ id: String, _ app: AppModel, _ host: HostModel) async -> Double? {
       guard await show(id, app, host), let channel = PanelGallery.channel else { return nil }
-      try? await Task.sleep(for: .seconds(1))
+      try? await Task.kettuSleep(for: .seconds(1))
       let model = host.session(id)
       channel.change(to: .reconnecting)
-      try? await Task.sleep(for: .milliseconds(500))
-      let start = ContinuousClock.now
+      try? await Task.kettuSleep(for: .milliseconds(500))
+      let start = KettuClock.now
       channel.change(to: .connected)
       var waited = 0
       while model.cachedAt != nil, waited < 1000 {
-        try? await Task.sleep(for: .milliseconds(5))
+        try? await Task.kettuSleep(for: .milliseconds(5))
         waited += 1
       }
-      let ms = (ContinuousClock.now - start) / .milliseconds(1)
+      let ms = (KettuClock.now - start) / .milliseconds(1)
       app.popToRoot()
-      try? await Task.sleep(for: .seconds(1.5))
+      try? await Task.kettuSleep(for: .seconds(1.5))
       return model.cachedAt == nil ? ms : nil
     }
 
@@ -383,20 +386,20 @@
       Self.savedReadMs = nil
       Self.openSessionMs = nil
       Self.firstFrameMs = nil
-      final class Tap { var at: ContinuousClock.Instant? }
+      final class Tap { var at: KettuClock.Instant? }
       let tap = Tap()
       let clock = FrameClock()
-      let frames = Task { await clock.run { tap.at.map { ContinuousClock.now - $0 < .seconds(1) } ?? true } }
+      let frames = Task { await clock.run { tap.at.map { KettuClock.now - $0 < .seconds(1) } ?? true } }
       // The clock's first frames come before the tap, so the frame the tap holds up is timed.
-      try? await Task.sleep(for: .milliseconds(100))
-      let start = ContinuousClock.now
+      try? await Task.kettuSleep(for: .milliseconds(100))
+      let start = KettuClock.now
       tap.at = start
       app.open(SessionRef(hostId: host.id, sessionId: id), regular: false)
-      let tapMs = (ContinuousClock.now - start) / .milliseconds(1)
+      let tapMs = (KettuClock.now - start) / .milliseconds(1)
       let model = host.session(id)
       var waited = 0
       while model.thread == nil || model.cachedAt != nil || Self.firstFrameMs == nil, waited < 200 {
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.kettuSleep(for: .milliseconds(50))
         waited += 1
       }
       await frames.value
@@ -423,13 +426,13 @@
           found = list
           break
         }
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.kettuSleep(for: .milliseconds(500))
       }
       guard let list = found else {
         Logger.bench.error("Home's list was not drawn")
         return
       }
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
       var result = BenchResult(
         device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
         maximumFramesPerSecond: list.window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
@@ -438,7 +441,7 @@
       let sending = keepBusy(host, sent)
       let before = PanelGallery.channel?.answered ?? [:]
       let cpu = Self.mainThreadTime()
-      try? await Task.sleep(for: .seconds(10))
+      try? await Task.kettuSleep(for: .seconds(10))
       var calls: [String: Int] = [:]
       for (method, count) in PanelGallery.channel?.answered ?? [:] where count > before[method, default: 0] {
         calls[method] = count - before[method, default: 0]
@@ -456,7 +459,7 @@
     /// back three times, while a computer that reads its agents' logs says how far it is every
     /// 100 ms and that its usage changed every 2 s.
     private func usage() async {
-      try? await Task.sleep(for: .seconds(6))
+      try? await Task.kettuSleep(for: .seconds(6))
       guard let list = Self.tallest(UIScrollView.self), list.contentSize.height > list.bounds.height,
         let channel = UsageGallery.channel, var status = try? await channel.request("usage.status", [:]).objectValue
       else {
@@ -468,7 +471,7 @@
         maximumFramesPerSecond: list.window?.windowScene?.screen.maximumFramesPerSecond ?? 60, entries: 0, rows: 0)
       let sending = Task {
         for index in 1... {
-          try? await Task.sleep(for: .milliseconds(100))
+          try? await Task.kettuSleep(for: .milliseconds(100))
           if Task.isCancelled { return }
           status["scanning"] = [
             "files": 5000, "bytes": 5_000_000, "doneFiles": .int(index), "doneBytes": .int(index * 900),
@@ -478,7 +481,7 @@
         }
       }
       let cpu = Self.mainThreadTime()
-      try? await Task.sleep(for: .seconds(10))
+      try? await Task.kettuSleep(for: .seconds(10))
       result.usageStill = BenchStill(seconds: 10, mainThreadSeconds: Self.rounded(Self.mainThreadTime() - cpu))
       result.scroll = await Self.downAndUp(list, times: 3)
       sending.cancel()
@@ -521,7 +524,7 @@
       return Task {
         guard let channel = PanelGallery.channel, !summaries.isEmpty, !waiting.isEmpty else { return }
         for index in 0... {
-          try? await Task.sleep(for: .milliseconds(100))
+          try? await Task.kettuSleep(for: .milliseconds(100))
           if Task.isCancelled { return }
           var changed = index % 10 == 9 ? waiting[index / 10 % waiting.count] : summaries[index % summaries.count]
           changed["updatedAt"] = .double(Date.now.timeIntervalSince1970 * 1000)
@@ -537,7 +540,7 @@
       let model = host.session(id)
       for _ in 0..<240 {
         if model.thread != nil, model.cachedAt == nil { return true }
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.kettuSleep(for: .milliseconds(250))
       }
       return false
     }
@@ -546,7 +549,7 @@
     private static func settledFootprint() async -> Double {
       var last = footprint()
       for _ in 0..<20 {
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.kettuSleep(for: .seconds(1))
         let now = footprint()
         if abs(now - last) < 0.5 { return now }
         last = now
@@ -622,7 +625,7 @@
       let played = Played()
       Task {
         for (index, batch) in batches.enumerated() {
-          try? await Task.sleep(for: batch.pause)
+          try? await Task.kettuSleep(for: batch.pause)
           channel.emit([
             "type": "session.patches",
             "batch": [
@@ -637,7 +640,7 @@
           }
         }
         // The last batch drawn too.
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.kettuSleep(for: .milliseconds(500))
         played.all = true
       }
       return await Self.measure { !played.all }
@@ -654,7 +657,7 @@
       return Task {
         guard let channel, !summaries.isEmpty else { return }
         for index in 0... {
-          try? await Task.sleep(for: .milliseconds(500))
+          try? await Task.kettuSleep(for: .milliseconds(500))
           if Task.isCancelled { return }
           var changed = summaries[index % summaries.count]
           changed["updatedAt"] = .double(Date.now.timeIntervalSince1970 * 1000)
@@ -743,14 +746,14 @@
 
     private static func write(_ result: BenchResult) {
       do {
-        let folder = URL.documentsDirectory.appending(path: "bench", directoryHint: .isDirectory)
+        let folder = URL.kettuDocumentsDirectory.kettuAppendingLocal(path: "bench", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(result)
-        let stamp = result.date.replacing(":", with: "-")
-        try data.write(to: folder.appending(path: "bench-\(stamp).json"), options: .atomic)
-        try data.write(to: folder.appending(path: "latest.json"), options: .atomic)
+        let stamp = result.date.kettuReplacingLiteral(":", with: "-")
+        try data.write(to: folder.kettuAppendingLocal(path: "bench-\(stamp).json"), options: .atomic)
+        try data.write(to: folder.kettuAppendingLocal(path: "latest.json"), options: .atomic)
         Logger.bench.notice("Bench written: \(String(decoding: data, as: UTF8.self), privacy: .public)")
       } catch {
         Logger.bench.error("Could not write the bench: \(error.localizedDescription)")

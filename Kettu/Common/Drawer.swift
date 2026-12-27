@@ -77,17 +77,56 @@ private struct DrawerPresenter<C: View>: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .onGeometryChange(for: CGRect.self) {
+      .kettuGeometry(for: CGRect.self) {
         $0.frame(in: .global)
       } action: { frame in
         if inSplitLayout { source = frame }
       }
       .fullScreenCover(isPresented: $shown) {
         DrawerStage(shown: $shown, source: inSplitLayout ? source : nil, content: drawer)
-          .presentationBackground(.clear)
+          .clearDrawerCover()
       }
-      .transaction(value: shown) { $0.disablesAnimations = true }
+      .kettuTransaction(value: shown) { $0.disablesAnimations = true }
   }
+}
+
+private extension View {
+  @ViewBuilder func clearDrawerCover() -> some View {
+    if #available(iOS 16.4, *) {
+      presentationBackground(.clear)
+    } else {
+      background { DrawerCoverBackground().allowsHitTesting(false) }
+    }
+  }
+}
+
+/// Limit the change to the controller presented by this full-screen cover.
+private struct DrawerCoverBackground: UIViewControllerRepresentable {
+  final class Probe: UIViewController {
+    override func didMove(toParent parent: UIViewController?) {
+      super.didMove(toParent: parent)
+      clearCover()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+      super.viewWillAppear(animated)
+      clearCover()
+    }
+
+    private func clearCover() {
+      var ancestor = parent
+      while let controller = ancestor {
+        if controller.presentingViewController?.presentedViewController === controller {
+          controller.view.backgroundColor = .clear
+          return
+        }
+        ancestor = controller.parent
+      }
+    }
+  }
+
+  func makeUIViewController(context: Context) -> Probe { Probe() }
+  func updateUIViewController(_ controller: Probe, context: Context) {}
 }
 
 private struct DrawerStage<C: View>: View {
@@ -139,6 +178,9 @@ private struct DrawerStage<C: View>: View {
       .frame(width: width, height: whole, alignment: source == nil ? .bottom : .topLeading)
       .ignoresSafeArea()
     }
+    .kettuLegacyCompletion(finished: !out) {
+      if leaving && !out && shown { finish() }
+    }
     .environment(\.putAway, away)
     .popHost()
     .accessibilityAddTraits(.isModal)
@@ -158,13 +200,22 @@ private struct DrawerStage<C: View>: View {
     guard !leaving else { return }
     leaving = true
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    withAnimation(.spring(duration: 0.32, bounce: 0)) {
-      out = false
-    } completion: {
-      var transaction = Transaction()
-      transaction.disablesAnimations = true
-      withTransaction(transaction) { shown = false }
+    let motion = Animation.spring(duration: 0.32, bounce: 0)
+    if #available(iOS 17.0, *) {
+      withAnimation(motion) {
+        out = false
+      } completion: {
+        finish()
+      }
+    } else {
+      withAnimation(motion) { out = false }
     }
+  }
+
+  private func finish() {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { shown = false }
   }
 
   private static var cardWidth: CGFloat { 384 }
@@ -220,9 +271,9 @@ private struct DrawerBody: ViewModifier {
 
   func body(content: Content) -> some View {
     let radius: CGFloat = stage.card ? 30 : 38
-    let shape = UnevenRoundedRectangle(
+    let shape = KettuUnevenRoundedRectangle(
       topLeadingRadius: radius, bottomLeadingRadius: stage.card ? radius : 0,
-      bottomTrailingRadius: stage.card ? radius : 0, topTrailingRadius: radius, style: .continuous)
+      bottomTrailingRadius: stage.card ? radius : 0, topTrailingRadius: radius)
     sized(content)
       .padding(.leading, stage.leading)
       .padding(.trailing, stage.trailing)
@@ -244,21 +295,19 @@ private struct DrawerBody: ViewModifier {
 
   @ViewBuilder private func sized(_ content: Content) -> some View {
     if case .fit = size {
-      ScrollView {
+      FittingScrollView(showsIndicators: false) {
         content.frame(maxWidth: .infinity)
-          .onGeometryChange(for: CGFloat.self) {
+          .kettuGeometry(for: CGFloat.self) {
             $0.size.height
           } action: {
             natural = $0
           }
       }
-      .scrollBounceBehavior(.basedOnSize)
-      .scrollIndicators(.hidden)
-      .safeAreaPadding(.bottom, stage.bottom)
+      .kettuBottomPadding(stage.bottom)
       .frame(height: max(80, height))
     } else {
       content
-        .safeAreaPadding(.bottom, stage.bottom)
+        .kettuBottomPadding(stage.bottom)
         .frame(maxWidth: .infinity)
         .frame(height: max(120, height), alignment: .top)
     }

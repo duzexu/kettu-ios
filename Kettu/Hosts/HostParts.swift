@@ -166,6 +166,10 @@ struct LoadingRow: View {
   let host: HostModel
 
   var body: some View {
+    observingReads { loadingContent }
+  }
+
+  @ViewBuilder private var loadingContent: some View {
     HStack(spacing: 10) {
       if let error = host.admin.readError, host.state.isConnected {
         Image(icon: .alertCircle).foregroundStyle(Palette.dangerStrong)
@@ -209,17 +213,21 @@ enum SystemText {
 
 /// A localized text whose counts agree with their nouns, as `Text` does for a key, as a string.
 enum Inflected {
-  static func text(_ resource: LocalizedStringResource) -> String {
-    String(AttributedString(localized: resource.shown).characters)
+  static func text(_ resource: KettuTextResource) -> String {
+    String(resource.shown.attributed.characters)
   }
 }
 
 /// Persistent tappable banner shown when one or more pairing approval sheets were collapsed with
 /// "Later" and remain pending until answered or expired.
 struct PendingPairingBanner: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { bannerContent }
+  }
+
+  @ViewBuilder private var bannerContent: some View {
     let cards = app.pairingRequests.dismissedCards
     if let first = cards.first {
       let target = targetNames(for: first)

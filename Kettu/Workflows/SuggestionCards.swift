@@ -1,5 +1,4 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 /// What a tool a card names still needs before Start.
@@ -19,21 +18,20 @@ enum SuggestedToolState {
 /// The workflow cards one session's agent left, as the host keeps them: read when the session
 /// shows, and kept current from `workflows.suggestion` events and each connection while it does.
 /// A host before the cards answers `unknown_method`, and the thread then draws the calls as it did.
-@Observable
 @MainActor
 final class SuggestionCards {
   let host: HostModel
   let sessionId: String
-  private(set) var cards: [String: KettuKit.WorkflowSuggestion] = [:]
-  private(set) var loaded = false
+  @KettuTracked private(set) var cards: [String: KettuKit.WorkflowSuggestion] = [:]
+  @KettuTracked private(set) var loaded = false
   /// The host keeps no cards, so the thread reads the tool calls themselves.
-  private(set) var unsupported = false
+  @KettuTracked private(set) var unsupported = false
   /// What the host keeps of the Marketplace and its servers' sign-ins, read once a card names a
   /// tool, for what each tool still needs.
-  private(set) var kept: MarketSettings?
-  private(set) var connections: [String: MarketConnection] = [:]
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var following: Task<Void, Never>?
+  @KettuTracked private(set) var kept: MarketSettings? = nil
+  @KettuTracked private(set) var connections: [String: MarketConnection] = [:]
+  private var followers = 0
+  private var following: Task<Void, Never>?
 
   /// 按 HostModel 弱键隔离并限制最近缓存会话数，避免永久持有已解绑主机与历史会话导致内存泄漏。
   private final class HostBucket {
@@ -81,7 +79,7 @@ final class SuggestionCards {
     if following == nil {
       following = Task { [weak self] in await self?.run() }
     }
-    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     followers -= 1
     if followers == 0 {
       following?.cancel()
@@ -179,11 +177,11 @@ final class SuggestionCards {
     let text = WorkflowCall.resultText(tool)
     // Asked of every step of the running turn, so the pattern runs only where it can match.
     guard text.contains("wfs-") else { return nil }
-    return text.firstMatch(of: cardPattern).map { String($0.output) }
+    return cardPattern.firstMatch(text).map { String($0[0]) }
   }
 
   /// Built once: a regex literal is parsed again each time it is evaluated.
-  private static let cardPattern = /\bwfs-[a-z2-7]{12}\b/
+  private static let cardPattern = KettuPattern(#"\bwfs-[a-z2-7]{12}\b"#)
 
   /// The cards the dock holds, at their calls in the thread: waiting or stopped on a failed item, as
   /// the desktop counts them, and starting, which keeps its dock calm until the task started; none

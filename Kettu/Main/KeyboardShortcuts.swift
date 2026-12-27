@@ -159,7 +159,7 @@ struct KeyboardShortcutsOverlay: View {
   ]
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       ScrollView {
         if sizeClass == .regular {
           HStack(alignment: .top, spacing: 24) {
@@ -199,7 +199,7 @@ struct KeyboardShortcutsOverlay: View {
         }
       }
     }
-    .presentationDetents([.large])
+    .kettuSheetSizes()
     .kettuSheet(desk: true)
   }
 

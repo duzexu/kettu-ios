@@ -8,14 +8,14 @@ import SwiftUI
 struct HostFolderBrowser: View {
   let host: HostModel
   /// What the button at the foot says.
-  var action: LocalizedStringResource = "Open"
+  var action: KettuTextResource = "Open"
   /// What the foot says before the folder it names.
-  var verb: LocalizedStringResource = "Opens"
+  var verb: KettuTextResource = "Opens"
   /// The line over each page's folders.
   var note: Text?
   /// What a folder's row says at its end from the folder's own entries, such as SKILL.md; each
   /// folder of a page is read for it.
-  var mark: ((PathCompletion) -> LocalizedStringResource?)?
+  var mark: ((PathCompletion) -> KettuTextResource?)?
   /// A page the chosen folder opens in place of closing the sheet, given the way to close it.
   var next: ((String, @escaping () -> Void) -> AnyView)?
   /// Runs with the folder's path as the computer writes it; the sheet closes once it returns.
@@ -47,17 +47,39 @@ struct HostFolderBrowser: View {
   }
 
   var body: some View {
-    NavigationStack(path: $path) {
-      page(rootFolder, isRoot: true)
-        .id(rootFolder)
-        .navigationDestination(for: String.self) { folder in page(folder, isRoot: false) }
-        .navigationDestination(item: $chosen) { folder in
-          next?(folder.path) { dismiss() }
-        }
+    observingProperties([host.$info, host.adminIfCreated?.$details]) { folderStack }
+  }
+
+  @ViewBuilder private var folderStack: some View {
+    KettuPathStack(path: $path) {
+      folderPage(rootFolder, isRoot: true).id(rootFolder)
+    } destination: { folder in
+      folderPage(folder, isRoot: false)
     }
-    .presentationDetents([.large])
+    .kettuSheetSizes()
     .task(id: platform) {
       await probeDrivesIfNeeded()
+    }
+  }
+
+  // On iOS 15 a link can only push from its own visible page.
+  @ViewBuilder private func folderPage(_ folder: String, isRoot: Bool) -> some View {
+    let content = page(folder, isRoot: isRoot)
+    if #available(iOS 16.0, *) {
+      if isRoot {
+        content.kettuNavigationDestination(item: $chosen) { selected in
+          next?(selected.path) { dismiss() }
+        }
+      } else {
+        content
+      }
+    } else {
+      let selected = Binding(
+        get: { (isRoot ? path.isEmpty : path.last == folder) ? chosen : nil },
+        set: { chosen = $0 })
+      content.kettuNavigationDestination(item: selected) { selected in
+        next?(selected.path) { dismiss() }
+      }
     }
   }
 
@@ -140,10 +162,10 @@ private struct HostFolderPage: View {
   @Binding var drives: [String]?
   let supportsDrives: Bool
   let onDrivesUnsupported: () -> Void
-  let action: LocalizedStringResource
-  let verb: LocalizedStringResource
+  let action: KettuTextResource
+  let verb: KettuTextResource
   let note: Text?
-  let mark: ((PathCompletion) -> LocalizedStringResource?)?
+  let mark: ((PathCompletion) -> KettuTextResource?)?
   let isRoot: Bool
   let goIn: (String) -> Void
   let jumpTo: (String) -> Void
@@ -156,7 +178,7 @@ private struct HostFolderPage: View {
   @State private var failure: String?
   @State private var showsNote = false
   /// What each folder's own entries say of it, by path, once read.
-  @State private var marks: [String: LocalizedStringResource] = [:]
+  @State private var marks: [String: KettuTextResource] = [:]
   @State private var creatingFolder = false
   @State private var newFolderName = ""
   @State private var creatingBusy = false
@@ -233,6 +255,10 @@ private struct HostFolderPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { folderContent }
+  }
+
+  @ViewBuilder private var folderContent: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
         if let note {
@@ -253,11 +279,10 @@ private struct HostFolderPage: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Only folders are listed, with paths as \(host.displayName) writes them."))
-            .popover(isPresented: $showsNote) {
+            .kettuPopover(isPresented: $showsNote) {
               Text("Only folders are listed, with paths as \(host.displayName) writes them.")
                 .font(.subheadline)
                 .padding()
-                .presentationCompactAdaptation(.popover)
             }
             Spacer(minLength: 8)
             Button {
@@ -290,29 +315,23 @@ private struct HostFolderPage: View {
     .ignoresSafeArea(.keyboard, edges: .bottom)
     .kettuNavigationTitle(Text(verbatim: title), subtitle: atDrives ? host.displayName : shortPath(shown))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuToolbarItem(placement: .cancellationAction) {
       if isRoot {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", image: .close, action: cancel)
-        }
-        if let parent {
-          ToolbarItem(placement: .primaryAction) {
-            Button("Up one folder", image: .arrowUp) { jumpTo(parent) }
-          }
-        }
+        Button("Cancel", image: .close) { cancel() }
+          .kettuBarIcon()
+      }
+    }
+    .kettuToolbarItem(placement: .primaryAction) {
+      if isRoot, let parent {
+        Button("Up one folder", image: .arrowUp) { jumpTo(parent) }
+          .kettuBarIcon()
       }
     }
     .task(id: "\(folder)#\(attempt)") { await list() }
-    .alert("New folder", isPresented: $creatingFolder) {
-      TextField("Folder name", text: $newFolderName)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
-      Button("Cancel", role: .cancel) {}
-      Button("Create") { createNewFolder() }
-        .disabled(!isValidNewFolderName(newFolderName))
-    } message: {
-      Text("Creates a folder in \(shortPath(shown)) on \(host.displayName).")
-    }
+    .kettuNameAlert(
+      "New folder", isPresented: $creatingFolder, text: $newFolderName, placeholder: "Folder name", confirm: "Create",
+      message: "Creates a folder in \(shortPath(shown)) on \(host.displayName).",
+      disabled: { !isValidNewFolderName($0) }, action: createNewFolder)
   }
 
   private func isValidNewFolderName(_ raw: String) -> Bool {
@@ -422,7 +441,7 @@ private struct HostFolderPage: View {
         .padding(.horizontal, 4)
       }
       .onAppear { proxy.scrollTo("crumb-end", anchor: .trailing) }
-      .onChange(of: shown) { proxy.scrollTo("crumb-end", anchor: .trailing) }
+      .kettuOnChange(of: shown) { proxy.scrollTo("crumb-end", anchor: .trailing) }
     }
   }
 
@@ -658,7 +677,7 @@ private struct HostFolderPage: View {
     let repo = folders.first { $0.path == picked }?.repo ?? false
     return HStack(spacing: 5) {
       ProjectFolderMark(size: 15, repo: repo)
-      Text("\(Text(verbatim: head).foregroundStyle(.secondary))\(Text(verbatim: tail).foregroundStyle(.primary))")
+      Text("\(Text(verbatim: head).kettuSecondaryText())\(Text(verbatim: tail).kettuPrimaryText())")
         .font(Typography.mono(13.5, relativeTo: .footnote))
         .lineLimit(1)
         .truncationMode(.head)

@@ -32,7 +32,7 @@ struct Flipbook<Picture: View, Still: View>: View {
   @ViewBuilder let still: Still
   @Environment(\.islandMotion) private var motion
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+  @Environment(\.kettuReducedLuminance) private var isLuminanceReduced
 
   /// Timers are drawn a frame apart even when they are due together. So a page comes this much before
   /// the last one goes: for a moment there are two, and never none.
@@ -157,5 +157,12 @@ struct IslandFace: View {
     } else {
       FaceView(key: key, mood: mood, size: size, badge: false)
     }
+  }
+}
+
+private extension EnvironmentValues {
+  var kettuReducedLuminance: Bool {
+    if #available(iOS 16.0, *) { return isLuminanceReduced }
+    return false
   }
 }

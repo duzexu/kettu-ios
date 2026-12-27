@@ -7,11 +7,15 @@ struct NeedHead: View {
   let item: NeedItem
   /// Open, the second line says where; folded, what it asks.
   let open: Bool
-  let asks: PendingAsks
+  @ObservedObject var asks: PendingAsks
   let view: TaskView?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { requestHead }
+  }
+
+  @ViewBuilder private var requestHead: some View {
     let bot = item.bot(in: app)
     HStack(spacing: 10) {
       NeedMark(item: item, bot: bot, size: 20, bare: true)
@@ -28,11 +32,13 @@ struct NeedHead: View {
       .lineLimit(1)
       .frame(maxWidth: .infinity, alignment: .leading)
       TimelineView(.periodic(from: .now, by: 30)) { context in
-        Text(
-          verbatim: item.host.state.isConnected
-            ? RelativeTime.short(item.askedAt, now: context.date) : RelativeTime.clock(item.askedAt)
-        )
-        .font(Typography.facts).foregroundStyle(Palette.ink3).monospacedDigit()
+        observingReads {
+          Text(
+            verbatim: item.host.state.isConnected
+              ? RelativeTime.short(item.askedAt, now: context.date) : RelativeTime.clock(item.askedAt)
+          )
+          .font(Typography.facts).foregroundStyle(Palette.ink3).monospacedDigit()
+        }
       }
       .fixedSize()
       if !open { Image(icon: .chevronDown).font(Typography.icon(12)).foregroundStyle(Palette.faint) }
@@ -84,7 +90,7 @@ struct NeedMark: View {
 /// a workflow suggestion, or what a task waits for.
 struct NeedBody: View {
   let item: NeedItem
-  let asks: PendingAsks
+  @ObservedObject var asks: PendingAsks
   let view: TaskView?
   /// The page has Open session of its own under the request, so one answered only in the session
   /// draws no button for it.
@@ -94,6 +100,10 @@ struct NeedBody: View {
   private var host: HostModel { item.host }
 
   var body: some View {
+    observingReads { requestContent }
+  }
+
+  @ViewBuilder private var requestContent: some View {
     switch item.kind {
     case .session(let summary):
       if let suggestion = item.suggestion(asks) {
@@ -163,7 +173,7 @@ enum TaskNeedWords {
   {
     func name(_ id: String) -> Text {
       let text = Text(verbatim: step(id, view: view, task: task))
-      return strong ? text.fontWeight(.medium).foregroundStyle(Palette.ink) : text
+      return strong ? text.fontWeight(.medium).kettuTextColor(Palette.ink) : text
     }
     return switch need {
     case .review(let id, _): Text("\(name(id)) is waiting for your review")
@@ -183,7 +193,7 @@ struct TaskNeedBody: View {
   let view: TaskView?
   let task: TaskSummary
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   /// Send back asks what should change first.
   @State private var writing = false
   @State private var note = ""
@@ -194,6 +204,10 @@ struct TaskNeedBody: View {
   @FocusState private var focused: Bool
 
   var body: some View {
+    observingProperties([host.$state]) { taskRequest }
+  }
+
+  @ViewBuilder private var taskRequest: some View {
     VStack(spacing: 0) {
       AskCard(icon: icon, title: title) {
         if let next { AskFact(icon: .arrowRight, text: Text("Next is \(next), once you approve")) }
@@ -208,7 +222,7 @@ struct TaskNeedBody: View {
       }
     }
     .disabled(busy)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
   }
 
   private var icon: ImageResource {
@@ -292,8 +306,7 @@ struct TaskNeedBody: View {
 
   private var sendBack: some View {
     VStack(spacing: 10) {
-      TextField("What should change?", text: $note, axis: .vertical)
-        .lineLimit(2...6)
+      KettuMultilineField(Text("What should change?"), text: $note, lines: 2...6)
         .font(Typography.scaled(16, relativeTo: .callout))
         .foregroundStyle(Palette.ink)
         .focused($focused)

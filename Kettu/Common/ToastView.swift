@@ -1,3 +1,4 @@
+import KettuKit
 import SwiftUI
 
 /// The kit's toast (`.toast`): a dark pill with an optional icon, what happened and an optional
@@ -53,8 +54,8 @@ struct ToastView: View {
       close()
     }
     .task {
-      AccessibilityNotification.Announcement(toast.message).post()
-      try? await Task.sleep(for: .seconds(toast.seconds))
+      kettuAnnounce(toast.message)
+      try? await Task.kettuSleep(for: .seconds(toast.seconds))
       close()
     }
   }

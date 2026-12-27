@@ -109,7 +109,7 @@ public enum LocalFileLink {
       // Reject Windows UNC paths inside file URIs (`\\server\share`).
       if local.hasPrefix("\\\\") { return .unreadable(path: local, reason: .invalid) }
       decodedPath = local
-      fragment = parsed.fragment(percentEncoded: false)
+      fragment = parsed.kettuDecodedFragment()
       // Preserve clean `file:` URI (without `#...`) so host `media.read` matches raw thread text.
       if let hash = trimmed.firstIndex(of: "#") {
         mediaRawPath = String(trimmed[..<hash])

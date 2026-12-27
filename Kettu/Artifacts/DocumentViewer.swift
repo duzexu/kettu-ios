@@ -55,7 +55,7 @@ struct DocumentViewer: View {
       .padding(.bottom, 24)
       .frame(maxWidth: .infinity)
     }
-    .onScrollGeometryChange(for: CGFloat.self) {
+    .kettuScrollGeometry(for: CGFloat.self) {
       $0.contentOffset.y + $0.contentInsets.top
     } action: { old, new in
       guard new >= 0 else { return }
@@ -262,32 +262,27 @@ struct DocumentTableView: View {
             minRowHeight: ceil(bodyUIFont.lineHeight)
           )
           if selectable {
-            SelectableTable(
-              cells: selectableCells(
-                columns: columnCount, alignments: alignments, header: headerUIFont, body: bodyUIFont),
-              grid: grid, onReply: onReply)
+            observingReads {
+              SelectableTable(
+                cells: selectableCells(
+                  columns: columnCount, alignments: alignments, header: headerUIFont, body: bodyUIFont),
+                grid: grid, onReply: onReply)
+            }
           } else {
-            grid {
-              ForEach(0..<columnCount, id: \.self) { col in
-                let cell = col < table.header.count ? table.header[col] : AttributedString()
-                plainCell(cell, isHeader: true, alignment: alignments[col], font: headerUIFont)
+            grid.plain { row, col in
+              let cells = row == 0 ? table.header : table.rows[row - 1]
+              let cell = col < cells.count ? cells[col] : AttributedString()
+              observingReads {
+                plainCell(
+                  cell, isHeader: row == 0, alignment: alignments[col], font: row == 0 ? headerUIFont : bodyUIFont)
               }
-              ForEach(0..<table.rows.count, id: \.self) { rowIndex in
-                let row = table.rows[rowIndex]
-                ForEach(0..<columnCount, id: \.self) { col in
-                  let cell = col < row.count ? row[col] : AttributedString()
-                  plainCell(cell, isHeader: false, alignment: alignments[col], font: bodyUIFont)
-                }
-              }
-              Rectangle().fill(Palette.line)
-              ForEach(0..<table.rows.count, id: \.self) { rowIndex in
-                Rectangle().fill(rowIndex == table.rows.count - 1 ? Palette.line : Palette.lineSubtle)
-              }
+            } rule: { row in
+              Rectangle().fill(row == 0 || row == rowCount - 1 ? Palette.line : Palette.lineSubtle)
             }
           }
         }
-        .scrollIndicators(.automatic)
-        .onScrollGeometryChange(for: MarkdownTableScrollEdgeState.self) { geo in
+        .tableScrollIndicators()
+        .kettuScrollGeometry(for: MarkdownTableScrollEdgeState.self) { geo in
           MarkdownTableScrollEdgeState.resolve(
             offsetX: Double(geo.contentOffset.x),
             contentWidth: Double(geo.contentSize.width),
@@ -331,11 +326,11 @@ struct DocumentTableView: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel(copied ? "Copied" : "Copy table")
-          .sensoryFeedback(.selection, trigger: copied)
+          .kettuSensoryFeedback(.selection, trigger: copied)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .onGeometryChange(for: CGFloat.self) { proxy in
+      .kettuGeometry(for: CGFloat.self) { proxy in
         let width = proxy.size.width
         return width.isFinite && width > 0 ? width : 0
       } action: { newWidth in
@@ -350,7 +345,11 @@ struct DocumentTableView: View {
       }
       .task(id: copied) {
         guard copied else { return }
-        try? await Task.sleep(for: .seconds(1.5))
+        if #available(iOS 16.0, *) {
+          try? await Task.sleep(for: .seconds(1.5))
+        } else {
+          try? await Task.sleep(nanoseconds: 1_500_000_000)
+        }
         if !Task.isCancelled { copied = false }
       }
     }
@@ -534,7 +533,7 @@ struct DocumentTableView: View {
 /// Dedicated 2D SwiftUI `Layout` for Markdown tables: measures natural column widths across all
 /// rows, allocates mobile-bounded column widths via `MarkdownTableLayout`, top-aligns every cell,
 /// preserves Markdown column alignment, and places full-width horizontal rules between rows.
-private struct TableGridLayout: Layout, Equatable {
+nonisolated private struct TableGridLayout: Equatable {
   struct Cache {
     var availableWidth: CGFloat?
     var columnWidths: [CGFloat] = []
@@ -558,27 +557,6 @@ private struct TableGridLayout: Layout, Equatable {
   var bodyVerticalPadding: CGFloat = 9
   var headerRuleHeight: CGFloat = 1
   var rowRuleHeight: CGFloat = 0.5
-
-  func makeCache(subviews: Subviews) -> Cache {
-    Cache()
-  }
-
-  func updateCache(_ cache: inout Cache, subviews: Subviews) {
-    cache.isValid = false
-  }
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-    measure(subviews: subviews, cache: &cache)
-    return CGSize(width: cache.totalWidth, height: cache.totalHeight)
-  }
-
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-    measure(subviews: subviews, cache: &cache)
-    let places = places(cache, in: bounds)
-    for (subview, place) in zip(subviews, places.cells + places.rules) {
-      subview.place(at: place.origin, anchor: .topLeading, proposal: ProposedViewSize(place.size))
-    }
-  }
 
   /// Where the cells go, row by row and each as wide as its column, and the rule under each row.
   func places(_ cache: Cache, in bounds: CGRect) -> (cells: [CGRect], rules: [CGRect]) {
@@ -613,15 +591,6 @@ private struct TableGridLayout: Layout, Equatable {
       y += ruleHeight
     }
     return (cells, rules)
-  }
-
-  private func measure(subviews: Subviews, cache: inout Cache) {
-    if cache.isValid, cache.availableWidth == availableWidth { return }
-    cache = measured(
-      natural: { index in index < subviews.count ? subviews[index].sizeThatFits(.unspecified).width : 0 },
-      fitted: { index, width in
-        index < subviews.count ? subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)) : .zero
-      })
   }
 
   /// The table's measures, from the width each cell takes on one line and its size in its column;
@@ -691,6 +660,130 @@ private struct TableGridLayout: Layout, Equatable {
   }
 }
 
+@available(iOS 16.0, *)
+nonisolated extension TableGridLayout: Layout {
+  func makeCache(subviews: Subviews) -> Cache {
+    Cache()
+  }
+
+  func updateCache(_ cache: inout Cache, subviews: Subviews) {
+    cache.isValid = false
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+    measure(subviews: subviews, cache: &cache)
+    return CGSize(width: cache.totalWidth, height: cache.totalHeight)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+    measure(subviews: subviews, cache: &cache)
+    let places = places(cache, in: bounds)
+    for (subview, place) in zip(subviews, places.cells + places.rules) {
+      subview.place(at: place.origin, anchor: .topLeading, proposal: ProposedViewSize(place.size))
+    }
+  }
+
+  private func measure(subviews: Subviews, cache: inout Cache) {
+    if cache.isValid, cache.availableWidth == availableWidth { return }
+    cache = measured(
+      natural: { index in index < subviews.count ? subviews[index].sizeThatFits(.unspecified).width : 0 },
+      fitted: { index, width in
+        index < subviews.count ? subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)) : .zero
+      })
+  }
+}
+
+private extension View {
+  @ViewBuilder func tableScrollIndicators() -> some View {
+    if #available(iOS 16.0, *) { scrollIndicators(.automatic) } else { self }
+  }
+}
+
+private extension TableGridLayout {
+  @MainActor @ViewBuilder func plain<Cell: View, Rule: View>(
+    @ViewBuilder cell: @escaping (Int, Int) -> Cell,
+    @ViewBuilder rule: @escaping (Int) -> Rule
+  ) -> some View {
+    if #available(iOS 16.0, *) {
+      self {
+        ForEach(0..<columnCount, id: \.self) { col in cell(0, col) }
+        ForEach(1..<rowCount, id: \.self) { row in
+          ForEach(0..<columnCount, id: \.self) { col in cell(row, col) }
+        }
+        rule(0)
+        ForEach(1..<rowCount, id: \.self) { row in rule(row) }
+      }
+    } else {
+      LegacyPlainTable(grid: self, cell: cell, rule: rule)
+    }
+  }
+}
+
+/// SwiftUI 15 exposes neither Layout nor subview proposals. Measure the original Text
+/// at its ideal width and in its assigned column, then use the same table metrics as UIKit.
+private struct TableCellSizes: PreferenceKey {
+  struct Entry: Equatable, Sendable {
+    var natural: CGFloat?
+    var fitted: CGSize?
+  }
+
+  static var defaultValue: [Int: Entry] { [:] }
+
+  static func reduce(value: inout [Int: Entry], nextValue: () -> [Int: Entry]) {
+    value.merge(nextValue()) { a, b in
+      Entry(natural: b.natural ?? a.natural, fitted: b.fitted ?? a.fitted)
+    }
+  }
+}
+
+private struct LegacyPlainTable<Cell: View, Rule: View>: View {
+  let grid: TableGridLayout
+  let cell: (Int, Int) -> Cell
+  let rule: (Int) -> Rule
+  @State private var sizes: [Int: TableCellSizes.Entry] = [:]
+
+  var body: some View {
+    let cache = grid.measured(
+      natural: { sizes[$0]?.natural ?? 0 },
+      fitted: { index, _ in sizes[index]?.fitted ?? .zero })
+    let size = CGSize(width: cache.totalWidth, height: cache.totalHeight)
+    let places = grid.places(cache, in: CGRect(origin: .zero, size: size))
+    ZStack(alignment: .topLeading) {
+      ForEach(places.cells.indices, id: \.self) { index in
+        let place = places.cells[index]
+        let text = cell(index / grid.columnCount, index % grid.columnCount)
+        text
+          .fixedSize(horizontal: false, vertical: true)
+          .background {
+            GeometryReader { proxy in
+              Color.clear.preference(key: TableCellSizes.self, value: [index: .init(fitted: proxy.size)])
+            }
+            .allowsHitTesting(false)
+          }
+          .background {
+            text.fixedSize()
+              .background {
+                GeometryReader { proxy in
+                  Color.clear.preference(key: TableCellSizes.self, value: [index: .init(natural: proxy.size.width)])
+                }
+              }
+              .hidden().allowsHitTesting(false).accessibilityHidden(true)
+          }
+          .frame(width: place.width, alignment: .leading)
+          .offset(x: place.minX, y: place.minY)
+      }
+      ForEach(places.rules.indices, id: \.self) { row in
+        let place = places.rules[row]
+        rule(row).frame(width: place.width, height: place.height)
+          .offset(y: place.minY)
+      }
+    }
+    .frame(width: size.width, height: size.height, alignment: .topLeading)
+    .onPreferenceChange(TableCellSizes.self) { sizes = $0 }
+    .transformPreference(TableCellSizes.self) { $0.removeAll() }
+  }
+}
+
 /// A table whose text can be selected, as one view that holds a text for each cell: a SwiftUI view
 /// for each made a reply with a table the slowest row to scroll in.
 private struct SelectableTable: UIViewRepresentable {
@@ -712,6 +805,7 @@ private struct SelectableTable: UIViewRepresentable {
     view.show(cells, grid)
   }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: SelectableTableView, context: Context) -> CGSize? {
     // The cells first, as a size may be asked before the update.
     uiView.show(cells, grid)
@@ -730,12 +824,22 @@ private final class SelectableTableView: UIView {
 
   var size: CGSize { CGSize(width: measures.totalWidth, height: measures.totalHeight) }
 
+  override var intrinsicContentSize: CGSize {
+    if #available(iOS 16.0, *) { return super.intrinsicContentSize }
+    return size
+  }
+
   init(coordinator: ReplyTextCoordinator) {
     self.coordinator = coordinator
     super.init(frame: .zero)
     backgroundColor = .clear
-    registerForTraitChanges([KettuThemeGenerationTrait.self]) { (self: SelectableTableView, _: UITraitCollection) in
-      self.colorRules()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([KettuThemeGenerationTrait.self]) { (self: SelectableTableView, _: UITraitCollection) in
+        self.colorRules()
+      }
+    } else {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(colorRules), name: .kettuPaletteChanged, object: nil)
     }
   }
 
@@ -768,10 +872,11 @@ private final class SelectableTableView: UIView {
     measures = next.measured(
       natural: { cells[$0].size(for: nil).width },
       fitted: { index, width in CGSize(width: width, height: cells[index].size(for: max(width, 1)).height) })
+    if #unavailable(iOS 16.0) { invalidateIntrinsicContentSize() }
     setNeedsLayout()
   }
 
-  private func colorRules() {
+  @objc private func colorRules() {
     for (index, rule) in rules.enumerated() {
       let strong = index == 0 || index == rules.count - 1
       rule.backgroundColor = UIColor(strong ? Palette.line : Palette.lineSubtle)

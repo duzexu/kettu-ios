@@ -13,6 +13,10 @@ struct DeveloperToolsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$settings, host.$state, host.$info]) { toolsForm }
+  }
+
+  @ViewBuilder private var toolsForm: some View {
     Form {
       if let settings = admin.settings {
         git(settings)

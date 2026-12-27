@@ -130,7 +130,7 @@ struct DangerCapsuleButton: View {
 /// one is out, then those Kettu can install.
 struct HarnessesPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var installing: AgentStatus?
   @State private var confirm: Confirmation?
   @State private var failure: String?
@@ -141,6 +141,10 @@ struct HarnessesPage: View {
   private static let short = 4
 
   var body: some View {
+    observingProperties([host.$agents, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let harnesses = host.harnessStatuses
     let installed = harnesses.filter(\.isInstalledHarness)
       .sorted { ($0.availableUpdate == nil ? 1 : 0) < ($1.availableUpdate == nil ? 1 : 0) }
@@ -182,7 +186,7 @@ struct HarnessesPage: View {
     }
     .formPage(Text("Harnesses"), computer: host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button(action: refresh) {
           if refreshing { ProgressView().controlSize(.small) } else { Image(icon: .refresh) }
         }
@@ -425,6 +429,10 @@ struct HarnessInstallSection: View {
   let install: () -> Void
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let methods = agent.installMethods ?? []
     Section {
       if agent.task != nil || agent.installsPackage {
@@ -497,11 +505,15 @@ struct HarnessPage: View {
   private var harness: AgentStatus? { host.agents.first { $0.id == harnessId } }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info, host.$state, host.admin.$settings]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let harness {
         page(harness)
       } else {
-        ContentUnavailableView("This harness is gone", image: .help)
+        KettuUnavailableView("This harness is gone", image: .help)
       }
     }
     .heroPage(Text(verbatim: harness.map { $0.harnessName ?? $0.name } ?? "")) {
@@ -782,6 +794,10 @@ private struct HarnessUninstallDrawer: View {
   private var name: String { harness.harnessName ?? harness.name }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Uninstall \(name)?"))
       SetNote(

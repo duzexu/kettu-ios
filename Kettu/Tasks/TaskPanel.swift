@@ -40,11 +40,15 @@ struct TaskPanelPage: View {
   let panel: TaskPanel
   let model: TaskPageModel
   let session: SessionModel?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var worktree: String? { model.summary.map { $0.worktreePath ?? $0.projectPath } }
 
   var body: some View {
+    observingProperties([model.$view, model.host.$tasks]) { taskPanel }
+  }
+
+  @ViewBuilder private var taskPanel: some View {
     Group {
       switch panel {
       case .files:
@@ -57,7 +61,7 @@ struct TaskPanelPage: View {
         documentsList
       }
     }
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
   }
 
   /// The documents handed in, newest first, each at the version its round handed in.
@@ -90,7 +94,7 @@ struct TaskPanelPage: View {
     .plainList()
     .overlay {
       if rounds.isEmpty {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("No documents yet", image: .doc)
         } description: {
           Text("The documents the task's steps hand in show here.")

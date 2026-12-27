@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Synchronization
 import os
 
 /// Per-host cache and in-flight request coalescer for artifact lists, version metadata, and
@@ -49,13 +48,13 @@ public final class ArtifactCache: Sendable {
 
   /// Root directory under Caches where per-host immutable artifact files are stored.
   public static var defaultDiskRoot: URL {
-    URL.cachesDirectory.appending(path: "ArtifactFiles", directoryHint: .isDirectory)
+    URL.kettuCachesDirectory.kettuAppendingLocal(path: "ArtifactFiles", directoryHint: .isDirectory)
   }
 
   /// Per-host directory under `root`, hashed so host identifiers never form path components.
   public static func diskFolder(for hostId: String, under root: URL = defaultDiskRoot) -> URL {
     let digest = SHA256.hash(data: Data(hostId.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-    return root.appending(path: digest, directoryHint: .isDirectory)
+    return root.kettuAppendingLocal(path: digest, directoryHint: .isDirectory)
   }
 
   private struct FileKey: Hashable, Sendable {
@@ -212,7 +211,7 @@ public final class ArtifactCache: Sendable {
   public let limits: Limits
   public let diskFolder: URL?
   private let now: @Sendable () -> Date
-  private let state: Mutex<State>
+  private let state: KettuMutex<State>
   private let diskQueue = DispatchQueue(label: "sh.kettu.artifact-cache", qos: .utility)
 
   public init(
@@ -223,7 +222,7 @@ public final class ArtifactCache: Sendable {
     self.limits = limits
     self.diskFolder = diskFolder
     self.now = now
-    state = Mutex(State(limits: limits))
+    state = KettuMutex(State(limits: limits))
   }
 
   // MARK: Lists
@@ -574,7 +573,7 @@ public final class ArtifactCache: Sendable {
     guard let diskFolder else { return nil }
     let raw = "\(key.id)\u{0}\(key.version)\u{0}\(key.path)"
     let hash = SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
-    return diskFolder.appending(path: "\(hash).bin")
+    return diskFolder.kettuAppendingLocal(path: "\(hash).bin")
   }
 
   private func touchDiskFile(_ file: URL, diskGeneration: UInt64) {

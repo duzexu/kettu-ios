@@ -84,8 +84,9 @@ struct AnswerRow<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(spacing: 10) { content }
+    } narrow: {
       VStack(spacing: 8) { content }
     }
   }
@@ -277,15 +278,21 @@ struct AskRows<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          row
-            .frame(minHeight: 36)
-            .overlay(alignment: .top) {
-              if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5) }
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              row
+                .frame(minHeight: 36)
+                .overlay(alignment: .top) {
+                  if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5) }
+                }
             }
+          }
         }
+      } else {
+        LegacyCardRows(minimum: 36) { content }
       }
     }
     .font(Typography.scaled(14.5, relativeTo: .subheadline))
@@ -309,7 +316,7 @@ struct PermissionWords {
       return command(tool.rawInput ?? tool.title)
     case .fetch:
       let subject = PermissionSubject.of(tool, folder: folder)
-      if let host = URL(string: subject)?.host() { return .init(icon: .globe, title: Text("Open \(host)")) }
+      if let host = URL(string: subject)?.kettuHost() { return .init(icon: .globe, title: Text("Open \(host)")) }
       return .init(icon: .globe, title: Text("Open a page"))
     case .edit: return .init(icon: .fileEdit, title: Text("Edit a file"))
     case .delete:
@@ -323,18 +330,18 @@ struct PermissionWords {
   }
 
   private static func command(_ command: String) -> PermissionWords {
-    for (pattern, words) in known where command.contains(pattern) { return words() }
+    for (pattern, words) in known where pattern.containsMatch(in: command) { return words() }
     return .init(icon: .terminal, title: Text("Run a command"))
   }
 
   /// The commands whose meaning does not depend on their arguments, the most destructive first.
-  private static let known: [(Regex<Substring>, () -> PermissionWords)] = [
+  private static let known: [(KettuPattern, () -> PermissionWords)] = [
     (
-      /\brm\s+(?:-\w+\s+)*\S/,
+      KettuPattern(#"\brm\s+(?:-\w+\s+)*\S"#),
       { .init(icon: .trash, title: Text("Delete files"), truth: (.alert, Text("It can’t be undone"))) }
     ),
     (
-      /\bgit\s+push\b[^|;&]*(?:\s-f\b|\s--force)/,
+      KettuPattern(#"\bgit\s+push\b[^|;&]*(?:\s-f\b|\s--force)"#),
       {
         .init(
           icon: .upload, title: Text("Overwrite a branch on the server"),
@@ -342,11 +349,11 @@ struct PermissionWords {
       }
     ),
     (
-      /\bgit\s+(?:reset\s+--hard|clean\s+-\w*f|checkout\s+--\s)/,
+      KettuPattern(#"\bgit\s+(?:reset\s+--hard|clean\s+-\w*f|checkout\s+--\s)"#),
       { .init(icon: .undo, title: Text("Throw away changes"), truth: (.alert, Text("Uncommitted work is lost"))) }
     ),
     (
-      /\bgit\s+worktree\s+remove\b/,
+      KettuPattern(#"\bgit\s+worktree\s+remove\b"#),
       {
         .init(
           icon: .trash, title: Text("Remove a worktree"),
@@ -354,26 +361,26 @@ struct PermissionWords {
       }
     ),
     (
-      /\bgit\s+push\b/,
+      KettuPattern(#"\bgit\s+push\b"#),
       {
         .init(
           icon: .upload, title: Text("Push a branch"), truth: (.eye, Text("Everyone in the repository will see it")))
       }
     ),
-    (/\bgit\s+commit\b/, { .init(icon: .commit, title: Text("Commit changes")) }),
+    (KettuPattern(#"\bgit\s+commit\b"#), { .init(icon: .commit, title: Text("Commit changes")) }),
     (
-      /\bgh\s+pr\s+merge\b/,
+      KettuPattern(#"\bgh\s+pr\s+merge\b"#),
       { .init(icon: .merge, title: Text("Merge a pull request"), truth: (.eye, Text("It changes the shared branch"))) }
     ),
     (
-      /\bgh\s+pr\s+create\b/,
+      KettuPattern(#"\bgh\s+pr\s+create\b"#),
       {
         .init(
           icon: .pr, title: Text("Open a pull request"), truth: (.eye, Text("Everyone in the repository will see it")))
       }
     ),
     (
-      /\bsudo\s/,
+      KettuPattern(#"\bsudo\s"#),
       {
         .init(
           icon: .terminal, title: Text("Run a command as administrator"),
@@ -381,15 +388,15 @@ struct PermissionWords {
       }
     ),
     (
-      /\b(?:npm|pnpm|yarn|bun)\s+publish\b/,
+      KettuPattern(#"\b(?:npm|pnpm|yarn|bun)\s+publish\b"#),
       { .init(icon: .package, title: Text("Publish a package"), truth: (.eye, Text("Everyone can install it"))) }
     ),
     (
-      /\b(?:(?:npm|pnpm|yarn|bun|brew|pip3?|cargo|gem)\s+(?:install|add|i)\b|apt(?:-get)?\s+install\b)/,
+      KettuPattern(#"\b(?:(?:npm|pnpm|yarn|bun|brew|pip3?|cargo|gem)\s+(?:install|add|i)\b|apt(?:-get)?\s+install\b)"#),
       { .init(icon: .package, title: Text("Install packages")) }
     ),
     (
-      /\b(?:npm|pnpm|yarn|bun|cargo|go|swift)\s+(?:run\s+)?test|\b(?:vitest|jest|pytest)\b/,
+      KettuPattern(#"\b(?:npm|pnpm|yarn|bun|cargo|go|swift)\s+(?:run\s+)?test|\b(?:vitest|jest|pytest)\b"#),
       { .init(icon: .test, title: Text("Run tests")) }
     ),
   ]

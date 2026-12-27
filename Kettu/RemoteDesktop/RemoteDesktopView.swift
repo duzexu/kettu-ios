@@ -24,6 +24,10 @@ struct RemoteDesktopView: View {
   }
 
   var body: some View {
+    observingReads { desktop }
+  }
+
+  @ViewBuilder private var desktop: some View {
     ZStack {
       Color(red: 0.043, green: 0.047, blue: 0.055).ignoresSafeArea()
 
@@ -78,10 +82,10 @@ struct RemoteDesktopView: View {
       UIApplication.shared.isIdleTimerDisabled = false
       OrientationLock.disallowLandscape(orientationToken)
     }
-    .onChange(of: scenePhase) { _, next in
+    .kettuOnChange(of: scenePhase) { _, next in
       stream.setSceneActive(next == .active)
     }
-    .onChange(of: stream.activeDisplayIndex) { _, _ in
+    .kettuOnChange(of: stream.activeDisplayIndex) { _, _ in
       viewport.reset()
     }
   }
@@ -225,7 +229,7 @@ struct RemoteDesktopView: View {
             set: { stream.setLocalCursor($0) }
           )
         )
-        .labelsHidden()
+        .kettuToggleLabelsHidden()
         .tint(Palette.switchOn)
         .scaleEffect(0.82, anchor: .trailing)
       }

@@ -18,10 +18,7 @@ struct MarketHero<Action: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      let layout =
-        type.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 13))
-      layout {
+      KettuAdaptiveStack(vertical: type.isAccessibilitySize, rowSpacing: 13, columnSpacing: 12) {
         MarketTile(art: art, size: .large)
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 5) {
@@ -92,9 +89,13 @@ struct MarketPlace {
 /// On your computers: each one with the item's switch, or that it is not there.
 struct MarketPlacesSection: View {
   let place: (MarketplaceModel) -> MarketPlace
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let models = app.hosts.map(MarketplaceModel.of)
     let places = models.map(place)
     if app.hosts.count > 1 || places.contains(where: { if case .absent = $0.state { false } else { true } }) {
@@ -114,6 +115,10 @@ private struct MarketPlaceRow: View {
   let place: MarketPlace
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let live = host.state.isConnected
     HStack(spacing: 12) {
       if live, let open = place.open {
@@ -147,7 +152,7 @@ private struct MarketPlaceRow: View {
     case .unfit: EmptyView()
     case .here(let on, _):
       if let set = place.set {
-        Toggle(host.displayName, isOn: Binding(get: { on }, set: set)).labelsHidden().toggleStyle(.soft)
+        Toggle(host.displayName, isOn: Binding(get: { on }, set: set)).kettuToggleLabelsHidden().toggleStyle(.soft)
           .disabled(place.busy)
       } else if place.open != nil {
         Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.faint)
@@ -192,17 +197,23 @@ struct MarketRemoveRow: View {
 struct MarketToasts: ViewModifier {
   var quiet = false
   var bottom: CGFloat = 10
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   func body(content: Content) -> some View {
+    observingReads { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     let speaking = quiet ? nil : app.hosts.lazy.map(MarketplaceModel.of).first { $0.toast != nil }
     content
       .overlay(alignment: .bottom) {
-        if let model = speaking, let toast = model.toast {
-          MarketToastView(toast: toast) { model.toast = nil }
-            .padding(.bottom, bottom)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .id(toast.id)
+        observingReads {
+          if let model = speaking, let toast = model.toast {
+            MarketToastView(toast: toast) { model.toast = nil }
+              .padding(.bottom, bottom)
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+              .id(toast.id)
+          }
         }
       }
       .animation(.snappy, value: speaking?.toast)
@@ -220,9 +231,13 @@ extension View {
 }
 
 private struct MarketPlacesFollowed: ViewModifier {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   func body(content: Content) -> some View {
+    observingReads { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     content.task(id: app.hosts.filter { $0.state.isConnected }.map(\.id)) {
       await MarketFleet(app.hosts.filter { $0.state.isConnected }).follow()
     }
@@ -234,10 +249,10 @@ extension MarketplaceModel {
   func state(of server: MarketServer) -> Text {
     if !server.on { return Text("Off") }
     switch McpLibrary.of(host).state(of: server, connection: connections[server.id]) {
-    case .needsSignIn?: return Text("Needs sign-in").foregroundStyle(Palette.att)
+    case .needsSignIn?: return Text("Needs sign-in").kettuTextColor(Palette.att)
     case .error?:
       return Text(verbatim: McpWords.state(McpLibrary.of(host).checks[server.id], spec: server.spec))
-        .foregroundStyle(Palette.danger)
+        .kettuTextColor(Palette.danger)
     default: break
     }
     if case .connected(let account?)? = connections[server.id] { return Text("Connected as \(account)") }

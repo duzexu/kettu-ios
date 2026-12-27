@@ -11,6 +11,10 @@ struct SettingsChangeLine: View {
   @State private var undoing = false
 
   var body: some View {
+    observingProperties([model.host.$deviceName, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 7) {
         Image(icon: mark.icon).font(Typography.icon(14)).foregroundStyle(mark.color)
@@ -57,7 +61,7 @@ struct SettingsChangeLine: View {
           ForEach(entry.items, id: \.id) { item in
             DoneLineRow(
               label: Text(
-                "\(Text(verbatim: item.place + " ›").foregroundStyle(Palette.threadFaint)) \(Text(verbatim: item.name))"
+                "\(Text(verbatim: item.place + " ›").kettuTextColor(Palette.threadFaint)) \(Text(verbatim: item.name))"
               )
             ) {
               HStack(spacing: 5) {
@@ -122,7 +126,7 @@ struct SettingsChangeLine: View {
     let one = entry.items.count == 1 ? entry.items.first : nil
     let what =
       one.map { Text(verbatim: "\($0.place) › \($0.name)") } ?? Text("\(entry.items.count) settings")
-    let target = what.fontWeight(.medium).foregroundStyle(Palette.threadText)
+    let target = what.fontWeight(.medium).kettuTextColor(Palette.threadText)
     let values = one.map { Text(verbatim: ": \(shownFrom($0)) → \(shownTo($0))") } ?? Text(verbatim: "")
     switch entry.outcome {
     case .changed(undone: true, _): return Text("Undid \(target)\(values)")
@@ -146,6 +150,10 @@ struct SurfaceAccessLine: View {
   @State private var revoking = false
 
   var body: some View {
+    observingProperties([model.$status, model.host.$deviceName, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     DoneLine(mark: mark, answer: title, device: model.otherDevice(entry.device), subjectText: subject) {
       if canRevoke {
         LineButton(title: Text("Revoke"), busy: revoking) {
@@ -203,7 +211,7 @@ struct SurfaceAccessLine: View {
 
   private var subject: Text {
     if let upload = entry.browserUpload {
-      let host = URL(string: upload.url)?.host() ?? upload.url
+      let host = URL(string: upload.url)?.kettuHost() ?? upload.url
       let target = Text(verbatim: host).font(Typography.mono(12.5, relativeTo: .footnote))
       return Text("to \(target)")
     }

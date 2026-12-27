@@ -18,12 +18,12 @@ extension CommunityItem {
 /// asks for, and who publishes it.
 struct CommunityItemPage: View {
   /// The computer it is read through, which `Install` puts it on first.
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listingId: String
   let name: String
   /// As others see it, from the owner's own page: nothing installed here, Install and Report off.
   var preview = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var open: MarketOpen?
   @State private var page: MarketPagePick?
   @State private var preparing = false
@@ -31,7 +31,7 @@ struct CommunityItemPage: View {
   @State private var removing: HostModel?
   @State private var skillFiles: SkillFilesResult?
   @State private var themeConflict: ThemeConflictState?
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   private var host: HostModel { model.host }
 
@@ -58,6 +58,10 @@ struct CommunityItemPage: View {
   private var absent: [MarketplaceModel] { models.filter { $0.host.state.isConnected && !has($0) } }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if preview { previewBar }
       switch model.listings[listingId] {
@@ -95,18 +99,18 @@ struct CommunityItemPage: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, -6, for: .scrollContent)
+    .kettuListMargin(.top, -6)
     .navigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if let link = shareLink {
-        ToolbarItem(placement: .topBarTrailing) {
-          ShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
-        }
+        KettuShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
       }
     }
-    .navigationDestination(item: $page) { pick in
-      if let host = app.host(pick.hostId) { McpServerPage(model: .of(host), serverId: pick.id) }
+    .kettuNavigationDestination(item: $page) { pick in
+      observingReads {
+        if let host = app.host(pick.hostId) { McpServerPage(model: .of(host), serverId: pick.id) }
+      }
     }
     .modifier(MarketSheetPresenter(open: $open))
     .marketToasts(quiet: open != nil)
@@ -391,13 +395,13 @@ struct CommunityItemPage: View {
     let publisher = listing.official == true ? "Kettu" : "@\(listing.handle)"
     let day = MarketDay.text(listing.updatedAt)
     return Section {
-      LabeledContent("Version") {
+      KettuLabeledContent("Version") {
         Text(verbatim: [listing.version, day].compactMap(\.self).joined(separator: " · ")).monospacedDigit()
       }
       if listing.visibility == .onlyMe {
-        LabeledContent("Visible to") { Text("Only me") }
+        KettuLabeledContent("Visible to") { Text("Only me") }
       } else if listing.installs > 0 {
-        LabeledContent("Installed") {
+        KettuLabeledContent("Installed") {
           Text("\(listing.installs.formatted(.number.notation(.compactName))) times")
         }
       }
@@ -405,7 +409,7 @@ struct CommunityItemPage: View {
         MarketPublicPublisherPage(
           model: model, handle: listing.handle, displayName: publisher, verified: listing.official == true)
       } label: {
-        LabeledContent("Publisher") { Text(verbatim: publisher) }
+        KettuLabeledContent("Publisher") { Text(verbatim: publisher) }
       }
       if listing.kind != "theme", !holders.isEmpty {
         MarketActionRow(title: Text("Check for updates"), busy: checking) { Task { await check(listing) } }
@@ -477,7 +481,9 @@ struct CommunityItemPage: View {
     } else if !holders.isEmpty {
       Section {
         ForEach(holders.filter { $0.listingWorkflow(listingId) == nil }, id: \.host.id) { model in
-          MarketRemoveRow(title: Text("Remove from \(model.host.displayName)…")) { removing = model.host }
+          observingReads {
+            MarketRemoveRow(title: Text("Remove from \(model.host.displayName)…")) { removing = model.host }
+          }
         }
       }
     }
@@ -508,7 +514,7 @@ struct CommunityItemPage: View {
     case .upload(let size):
       Text("Package size \(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))")
     case .url(let url):
-      Text("Downloaded from \(URL(string: url)?.host() ?? url)")
+      Text("Downloaded from \(URL(string: url)?.kettuHost() ?? url)")
     }
   }
 
@@ -575,10 +581,9 @@ struct CommunityItemPage: View {
                 }
               } label: {
                 HStack(spacing: 2) {
-                  Text("All \(workflow.steps.count) steps")
+                  Text("All \(workflow.steps.count) steps").fontWeight(.regular)
                   Image(icon: .chevronRight).font(Typography.icon(14))
                 }
-                .fontWeight(.regular)
                 .foregroundStyle(Palette.primaryInk)
               }
               .buttonStyle(.plain)))
@@ -662,10 +667,14 @@ struct CommunityItemPage: View {
 /// A workflow listing's bar: Add, Update to a newer version, or Added with the library's workflow
 /// a tap away.
 struct CommunityWorkflowBar: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listing: MarketListing
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let busy = model.busy.contains("community:\(listing.id)")
     MarketBar {
       if let entry = model.listingWorkflow(listing.id) {
@@ -678,7 +687,7 @@ struct CommunityWorkflowBar: View {
           MarketInstalledState(
             title: Text("Added"),
             note: entry.usable ? Text("Version \(installed ?? listing.version)") : Text("Waits for your approval"))
-          NavigationLink(value: AppRoute.workflow(hostId: model.host.id, workflowId: entry.id)) {
+          KettuRouteLink(value: AppRoute.workflow(hostId: model.host.id, workflowId: entry.id), indicator: false) {
             Text("Open")
           }
           .buttonStyle(.secondary(.regular))
@@ -711,7 +720,7 @@ enum MarketDates {
 
 /// Report a problem with a listing: the user's words alone go, with the computer's account.
 struct ReportSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listingId: String
   let name: String
   @State private var message = ""
@@ -726,10 +735,9 @@ struct ReportSheet: View {
         note: String(
           localized: "Tell the Kettu Marketplace what's wrong with it. Only your message goes, with your account."))
       MarketSheetCard {
-        TextField(
-          "It does more than it says, it doesn't work, it copies someone else's…", text: $message, axis: .vertical
+        KettuMultilineField(
+          Text("It does more than it says, it doesn't work, it copies someone else's…"), text: $message, lines: 4...8
         )
-        .lineLimit(4...8)
         .padding(.vertical, 12)
       }
       if let failure {
@@ -757,7 +765,7 @@ struct ReportSheet: View {
 /// for, a folder as text the computer completes. For an update, a value left empty keeps the one
 /// set before.
 struct BundleSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plan: BundlePlan
   let kept: MarketServer?
   @State private var values: [String: String] = [:]
@@ -779,7 +787,11 @@ struct BundleSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
       Form {
         Section {
           MarketRow(
@@ -925,7 +937,7 @@ struct BundleSheet: View {
         value: Binding(get: { number }, set: { values[input.key] = String(Int($0)) }),
         in: (input.min ?? 0)...(input.max ?? 1_000_000)
       ) {
-        LabeledContent(input.title) { Text(values[input.key] ?? "").monospacedDigit() }
+        KettuLabeledContent(input.title) { Text(values[input.key] ?? "").monospacedDigit() }
       }
     }
   }
@@ -988,7 +1000,7 @@ struct BundleSheet: View {
           value: Binding(get: { number }, set: { values[input.key] = String(Int($0)) }),
           in: (input.min ?? 0)...(input.max ?? 1_000_000)
         ) {
-          LabeledContent(input.title) { Text(values[input.key] ?? "").monospacedDigit() }
+          KettuLabeledContent(input.title) { Text(values[input.key] ?? "").monospacedDigit() }
         }
       } footer: {
         FormFootnoteMark {
@@ -1007,7 +1019,7 @@ struct BundleSheet: View {
         } else if input.type == "directory" {
           HostPathField(host: host, text: binding(input.key), placeholder: input.title)
         } else {
-          TextField(input.title, text: binding(input.key), axis: input.multiple ? .vertical : .horizontal)
+          KettuMultilineField(Text(input.title), text: binding(input.key), vertical: input.multiple)
             .font(Typography.mono(14.5, relativeTo: .body))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -1087,7 +1099,7 @@ private struct HostPathField: View {
       found = false
       return
     }
-    try? await Task.sleep(for: .milliseconds(250))
+    try? await Task.kettuSleep(for: .milliseconds(250))
     guard !Task.isCancelled, let read = try? await host.client.completePath(typed) else { return }
     let separator: Character = read.folder.contains("\\") && !read.folder.contains("/") ? "\\" : "/"
     let lastPart = typed.split(separator: separator, omittingEmptySubsequences: false).last.map(String.init) ?? ""

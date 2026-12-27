@@ -3,7 +3,7 @@ import SwiftUI
 
 /// New session's opening while nothing is written: the fox beside the serif greeting for the moment.
 struct NewSessionHero: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   /// Which of the moment's lines shows, drawn once per page.
   @State private var seed = Int.random(in: 0..<1000)
   @ScaledMetric(relativeTo: .title2) private var fox: CGFloat = 30
@@ -13,14 +13,16 @@ struct NewSessionHero: View {
       Image(.onboardingSiteFox).resizable().interpolation(.high).frame(width: fox, height: fox)
         .accessibilityHidden(true)
       TimelineView(.everyMinute) { context in
-        Text(verbatim: NewSessionGreeting.line(at: context.date, app: app, seed: seed))
-          .font(Typography.prose(26, relativeTo: .title2))
-          .tracking(-0.4)
-          .foregroundStyle(Palette.ink)
-          .lineLimit(2)
-          .minimumScaleFactor(0.8)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        observingReads {
+          Text(verbatim: NewSessionGreeting.line(at: context.date, app: app, seed: seed))
+            .font(Typography.prose(26, relativeTo: .title2))
+            .tracking(-0.4)
+            .foregroundStyle(Palette.ink)
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
       }
       .accessibilityAddTraits(.isHeader)
     }
@@ -111,7 +113,7 @@ enum NewSessionGreeting {
 /// Pick up where you left off: the user's latest three sessions on every computer, drawn as Home
 /// draws them; a tap opens one.
 struct PickUpList: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private struct Item: Identifiable {
     let host: HostModel
@@ -131,28 +133,34 @@ struct PickUpList: View {
   }
 
   var body: some View {
+    observingReads { recentSessions }
+  }
+
+  @ViewBuilder private var recentSessions: some View {
     let items = items
     if !items.isEmpty {
       PlainHead(Text("Pick up where you left off"))
       ForEach(items) { item in
-        Button {
-          app.open(SessionRef(hostId: item.host.id, sessionId: item.summary.id), regular: app.usesSplitSelection)
-        } label: {
-          HStack(spacing: 10) {
-            AgentMark(item.summary.agentId, size: 18).frame(width: 24)
-            Text(verbatim: item.summary.shownTitle)
-              .font(Typography.scaled(16, relativeTo: .callout))
-              .foregroundStyle(Palette.ink)
-              .lineLimit(1)
-            Spacer(minLength: 8)
-            end(item)
+        observingReads {
+          Button {
+            app.open(SessionRef(hostId: item.host.id, sessionId: item.summary.id), regular: app.usesSplitSelection)
+          } label: {
+            HStack(spacing: 10) {
+              AgentMark(item.summary.agentId, size: 18).frame(width: 24)
+              Text(verbatim: item.summary.shownTitle)
+                .font(Typography.scaled(16, relativeTo: .callout))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+              Spacer(minLength: 8)
+              observingProperties([item.host.$state]) { end(item) }
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
           }
-          .frame(minHeight: 44)
-          .padding(.horizontal, 16)
-          .contentShape(Rectangle())
+          .buttonStyle(.plain)
+          .accessibilityElement(children: .combine)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
       }
     }
   }

@@ -200,11 +200,11 @@ final class DustCoordinator {
     // 防止 UICollectionView 退场过渡时已化灰的行短暂闪现。
     let collapseDelayMs = Int(started.collapseDelayMs.rounded())
     let collapseTask = Task { @MainActor in
-      try? await Task.sleep(for: .milliseconds(max(0, collapseDelayMs)))
+      try? await Task.kettuSleep(for: .milliseconds(max(0, collapseDelayMs)))
       guard !Task.isCancelled else { return }
       _ = Self.shown(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) { commit() }
       // 等待 0.22s 收拢过渡完全结束、单元格离屏后再清理占位态。
-      try? await Task.sleep(for: .milliseconds(280))
+      try? await Task.kettuSleep(for: .milliseconds(280))
       guard !Task.isCancelled else { return }
       if phases[key] == .dissolving {
         phases[key] = nil
@@ -361,10 +361,10 @@ final class DustCoordinator {
   }
 
   private static func waitForAlertDismissal(in window: UIWindow) async {
-    let deadline = ContinuousClock.now + .milliseconds(600)
-    while ContinuousClock.now < deadline {
+    let deadline = KettuClock.now + .milliseconds(600)
+    while KettuClock.now < deadline {
       if !hasActiveAlert(in: window) { break }
-      try? await Task.sleep(for: .milliseconds(16))
+      try? await Task.kettuSleep(for: .milliseconds(16))
     }
     await nextFrame()
     await nextFrame()
@@ -669,7 +669,7 @@ private final class SingleFrameWaiter: NSObject {
     link = displayLink
     // 兜底：若应用退入后台停止刷帧，50ms 后自动恢复续体。
     timeoutTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(50))
+      try? await Task.kettuSleep(for: .milliseconds(50))
       self?.complete()
     }
   }
@@ -763,6 +763,10 @@ private struct DustRowModifier: ViewModifier {
   let background: Color
 
   func body(content: Content) -> some View {
+    observingReads { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     let phase = DustCoordinator.shared.phase(for: key)
     content
       .opacity(phase == .dissolving ? 0 : 1)

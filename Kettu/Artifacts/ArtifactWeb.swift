@@ -179,7 +179,7 @@ enum ArtifactWeb {
     configuration.userContentController.addUserScript(
       WKUserScript(source: noPeerConnections, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    configuration.preferences.isElementFullscreenEnabled = false
+    if #available(iOS 15.4, *) { configuration.preferences.isElementFullscreenEnabled = false }
     configuration.preferences.isFraudulentWebsiteWarningEnabled = false
     configuration.mediaTypesRequiringUserActionForPlayback = .all
     configuration.allowsInlineMediaPlayback = true
@@ -196,8 +196,8 @@ enum ArtifactWeb {
     view.uiDelegate = `guard`
     view.allowsLinkPreview = false
     view.allowsBackForwardNavigationGestures = false
-    view.isInspectable = false
-    view.isFindInteractionEnabled = false
+    if #available(iOS 16.4, *) { view.isInspectable = false }
+    if #available(iOS 16.0, *) { view.isFindInteractionEnabled = false }
     return view
   }
 }
@@ -400,7 +400,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             group.addTask { try await self.send(message) }
             // A question to the user waits under this; a stream has none.
             group.addTask {
-              try await Task.sleep(for: .seconds(60))
+              try await Task.kettuSleep(for: .seconds(60))
               return nil
             }
             defer { group.cancelAll() }

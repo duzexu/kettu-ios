@@ -34,6 +34,12 @@ struct SwarmPanelView: View {
   }
 
   var body: some View {
+    observingProperties([uiState.$focusBySwarm, uiState.$approvalOpenRequest]) {
+      observingReads { panelContent }
+    }
+  }
+
+  @ViewBuilder private var panelContent: some View {
     Group {
       if let snapshot = swarm.effectiveSnapshot {
         liveContent(snapshot)
@@ -51,7 +57,7 @@ struct SwarmPanelView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Palette.app)
-    .onGeometryChange(for: CGFloat.self) { proxy in
+    .kettuGeometry(for: CGFloat.self) { proxy in
       GeometrySafety.nonNegativeFinite(proxy.size.width)
     } action: { next in
       if GeometrySafety.valueChangedMeaningfully(from: containerWidth, to: next) {
@@ -59,14 +65,16 @@ struct SwarmPanelView: View {
       }
     }
     .overlay(alignment: .bottom) {
-      if let toast = swarm.actionToast {
-        MarketToastView(toast: toast) { swarm.actionToast = nil }
-          .padding(.bottom, 24)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .task(id: toast.id) {
-            try? await Task.sleep(for: .seconds(2.5))
-            swarm.actionToast = nil
-          }
+      observingReads {
+        if let toast = swarm.actionToast {
+          MarketToastView(toast: toast) { swarm.actionToast = nil }
+            .padding(.bottom, 24)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .task(id: toast.id) {
+              try? await Task.kettuSleep(for: .seconds(2.5))
+              swarm.actionToast = nil
+            }
+        }
       }
     }
     .animation(.easeOut(duration: 0.2), value: swarm.actionToast)
@@ -78,7 +86,7 @@ struct SwarmPanelView: View {
     .task { await swarm.follow() }
     .task {
       // Wait for NavigationStack push transition to settle before auto-presenting any popover.
-      try? await Task.sleep(for: .milliseconds(450))
+      try? await Task.kettuSleep(for: .milliseconds(450))
       panelSettled = true
     }
     .task(id: swarm.waitingRequestsKey) { await swarm.refreshPendingApprovals() }
@@ -98,12 +106,14 @@ struct SwarmPanelView: View {
 
     if hasOpenBlock {
       TimelineView(.periodic(from: .now, by: 1)) { context in
-        panelBody(
-          snapshot: snapshot,
-          approvals: approvals,
-          turnStarts: turnStarts,
-          clockMs: context.date.timeIntervalSince1970 * 1000,
-          hasOpenBlock: true)
+        observingReads {
+          panelBody(
+            snapshot: snapshot,
+            approvals: approvals,
+            turnStarts: turnStarts,
+            clockMs: context.date.timeIntervalSince1970 * 1000,
+            hasOpenBlock: true)
+        }
       }
     } else {
       panelBody(
@@ -183,15 +193,15 @@ struct SwarmPanelView: View {
       .padding(.bottom, 24)
     }
     .refreshable { await swarm.reload() }
-    .onChange(of: uiState.approvalOpenRequest, initial: true) { _, request in
+    .kettuOnChange(of: uiState.approvalOpenRequest, initial: true) { _, request in
       consumeApprovalOpenRequest(request, in: lanes)
     }
-    .onChange(of: panelSettled) { _, settled in
+    .kettuOnChange(of: panelSettled) { _, settled in
       if settled {
         consumeApprovalOpenRequest(uiState.approvalOpenRequest, in: lanes)
       }
     }
-    .onChange(of: lanes.tasks.map { "\($0.id)|\($0.approval?.entryId ?? "")" }) { _, _ in
+    .kettuOnChange(of: lanes.tasks.map { "\($0.id)|\($0.approval?.entryId ?? "")" }) { _, _ in
       consumeApprovalOpenRequest(uiState.approvalOpenRequest, in: lanes)
     }
   }

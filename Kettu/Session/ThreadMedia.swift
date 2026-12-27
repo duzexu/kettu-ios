@@ -281,7 +281,13 @@ struct VideoFacts {
     let generator = AVAssetImageGenerator(asset: asset)
     generator.appliesPreferredTrackTransform = true
     generator.maximumSize = CGSize(width: 780, height: 780)
-    if let frame = try? await generator.image(at: .zero).image { facts.image = UIImage(cgImage: frame) }
+    let frame: CGImage?
+    if #available(iOS 16.0, *) {
+      frame = try? await generator.image(at: .zero).image
+    } else {
+      frame = await generator.kettuFirstFrame()
+    }
+    if let frame { facts.image = UIImage(cgImage: frame) }
     loader.cancelAll()
     continuation.finish()
     if facts.size == nil { facts.size = await learning.value }
@@ -302,14 +308,16 @@ struct LinkChip: View {
       if let url { _ = LinkConfirmation.shared.ask(url) }
     } label: {
       HStack(spacing: 6) {
-        if let url, let icon = SiteIcons.shared.icon(for: url) {
-          Image(uiImage: icon).resizable().frame(width: 14, height: 14)
-        } else {
-          Image(icon: .globe).font(Typography.icon(13)).foregroundStyle(.secondary)
+        observingReads {
+          if let url, let icon = SiteIcons.shared.icon(for: url) {
+            Image(uiImage: icon).resizable().frame(width: 14, height: 14)
+          } else {
+            Image(icon: .globe).font(Typography.icon(13)).foregroundStyle(.secondary)
+          }
         }
         Text(verbatim: name.isEmpty ? uri : name).threadFont(13.5, .medium, relativeTo: .footnote)
           .foregroundStyle(Palette.ink).lineLimit(1)
-        if let site = url?.host(), !name.isEmpty {
+        if let site = url?.kettuHost(), !name.isEmpty {
           Text(verbatim: site).threadFont(12.5, relativeTo: .caption).foregroundStyle(Palette.ink3).lineLimit(1)
         }
       }
@@ -344,6 +352,10 @@ struct NamedAudio: View {
   }
 
   var body: some View {
+    observingReads { audioClips }
+  }
+
+  @ViewBuilder private var audioClips: some View {
     if let projectPath = model.folder ?? model.projectPath {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(references, id: \.self) { reference in
@@ -353,6 +365,16 @@ struct NamedAudio: View {
             hideMissing: MediaReferences.shouldHideFailure(origin: reference.origin, path: reference.path),
             topPadding: topPadding)
         }
+      }
+    }
+  }
+}
+
+extension AVAssetImageGenerator {
+  nonisolated func kettuFirstFrame() async -> CGImage? {
+    return await withCheckedContinuation { continuation in
+      generateCGImagesAsynchronously(forTimes: [NSValue(time: .zero)]) { _, image, _, result, _ in
+        continuation.resume(returning: result == .succeeded ? image : nil)
       }
     }
   }

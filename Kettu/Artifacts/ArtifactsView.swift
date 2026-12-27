@@ -13,7 +13,7 @@ struct ArtifactsView: View {
   /// The session the panel opened from, whose artifacts say so.
   var sessionId: String?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var model = ArtifactsModel()
   @State private var filter = ""
   /// The kind the page is narrowed to; nil for all.
@@ -169,6 +169,12 @@ struct ArtifactsView: View {
   }
 
   var body: some View {
+    observingProperties([model.$actionError, model.$sharing]) {
+      observingReads { pageContent }
+    }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     let all = allItems
     let nothingAnywhere = isNothingAnywhere(all: all)
     let recency = recencyMap(for: all)
@@ -190,7 +196,9 @@ struct ArtifactsView: View {
             kinds
             let shown = groups(items)
             ForEach(shown) { group in
-              projectGroupHeader(group, naming: shown.count { $0.name == group.name } > 1)
+              observingReads {
+                projectGroupHeader(group, naming: shown.count { $0.name == group.name } > 1)
+              }
               grid(group.items, recency)
             }
             notes(empty: items.isEmpty, allEmpty: all.isEmpty)
@@ -211,8 +219,8 @@ struct ArtifactsView: View {
       }
       .padding(.bottom, 28)
     }
-    .scrollDismissesKeyboard(.immediately)
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuScrollKeyboardDismissal(immediately: true)
+    .kettuGeometry(for: CGFloat.self) {
       GeometrySafety.nonNegativeFinite($0.size.width)
     } action: { width in
       if GeometrySafety.valueChangedMeaningfully(from: gridWidth, to: width) {
@@ -237,17 +245,23 @@ struct ArtifactsView: View {
         requestDelete: { confirmingBatchDelete = true }
       )
     )
-    .navigationDestination(item: $opened) { ref in
-      if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id, opening: ref.opening) }
+    .kettuNavigationDestination(item: $opened) { ref in
+      observingReads {
+        if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id, opening: ref.opening) }
+      }
     }
-    .navigationDestination(isPresented: $showDeleted) {
-      RecentlyDeletedView(model: model, hosts: connected, scope: scope)
+    .kettuNavigationDestination(isPresented: $showDeleted) {
+      observingReads {
+        RecentlyDeletedView(model: model, hosts: connected, scope: scope)
+      }
     }
-    .navigationDestination(item: $openSession) { ref in
-      if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
+    .kettuNavigationDestination(item: $openSession) { ref in
+      observingReads {
+        if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
+      }
     }
-    .onChange(of: app.section) { if selecting { exitSelection() } }
-    .onChange(of: selectableItems.isEmpty) { _, isEmpty in
+    .kettuOnChange(of: app.section) { if selecting { exitSelection() } }
+    .kettuOnChange(of: selectableItems.isEmpty) { _, isEmpty in
       if isEmpty && selecting { exitSelection() }
     }
     .onDisappear { if selecting { exitSelection() } }
@@ -309,7 +323,7 @@ struct ArtifactsView: View {
       .padding(.horizontal, 16)
     }
     .padding(.top, 12)
-    .sensoryFeedback(.selection, trigger: kindFilter)
+    .kettuSensoryFeedback(.selection, trigger: kindFilter)
   }
 
   private func kindChip(_ kind: ArtifactKind?) -> some View {
@@ -428,7 +442,7 @@ struct ArtifactsView: View {
           .fixedSize()
         }
         Text(
-          "\(Text(verbatim: group.name))  \(Text(group.items.count, format: .number).foregroundStyle(Palette.faint).fontWeight(.regular))"
+          "\(Text(verbatim: group.name))  \(Text(group.items.count, format: .number).kettuTextColor(Palette.faint).fontWeight(.regular))"
         )
         .lineLimit(1)
       }
@@ -440,9 +454,8 @@ struct ArtifactsView: View {
       } else if naming {
         HStack(spacing: 5) {
           HostIcon(group.host.info, size: 12, relativeTo: .footnote)
-          Text(verbatim: group.host.displayName).lineLimit(1)
+          Text(verbatim: group.host.displayName).fontWeight(.regular).lineLimit(1)
         }
-        .fontWeight(.regular)
         .foregroundStyle(Palette.faint)
       }
     }
@@ -501,8 +514,8 @@ struct ArtifactsView: View {
         if selecting {
           cardButton
         } else {
-          cardButton.contextMenu {
-            if !item.copy { menu(item) }
+          cardButton.kettuShareMenu { menuShare in
+            if !item.copy { menu(item, menuShare: menuShare) }
           }
         }
       }
@@ -530,11 +543,11 @@ struct ArtifactsView: View {
     .padding(.top, 14)
   }
 
-  @ViewBuilder private func menu(_ item: Item) -> some View {
+  @ViewBuilder private func menu(_ item: Item, menuShare: KettuMenuShare?) -> some View {
     let host = item.host
     let artifact = item.artifact
     ArtifactMenuItems(
-      host: host, artifact: artifact, published: model.sharing[host.id]?.page(artifact.id),
+      host: host, artifact: artifact, menuShare: menuShare, published: model.sharing[host.id]?.page(artifact.id),
       share: {
         ArtifactOpens.opened(host.id, artifact.id)
         opened = OpenedArtifact(hostId: host.id, id: artifact.id, opening: .share)
@@ -652,9 +665,9 @@ struct ArtifactsView: View {
         if loading {
           ProgressView().padding(.top, 60)
         } else if !filter.trimmingCharacters(in: .whitespaces).isEmpty {
-          ContentUnavailableView.search(text: filter).padding(.top, 40)
+          KettuUnavailableView.search(text: filter).padding(.top, 40)
         } else if hosts.isEmpty {
-          ContentUnavailableView(
+          KettuUnavailableView(
             "No computer yet", image: .computer,
             description: Text("Artifacts show here once a computer is added.")
           )
@@ -676,16 +689,22 @@ struct ArtifactsView: View {
       .frame(maxWidth: .infinity)
     }
     ForEach(offline.filter { model.copies[$0.id] != nil }) { host in
-      if let readAt = model.copies[host.id]?.readAt {
-        footnote(
-          Text(
-            "\(host.displayName) is offline: its artifacts are this iPhone's copy from \(Self.time(readAt)) and open once it is back. Published pages still open in Safari from their link."
-          ))
+      observingReads {
+        if let readAt = model.copies[host.id]?.readAt {
+          observingReads {
+            footnote(
+              Text(
+                "\(host.displayName) is offline: its artifacts are this iPhone's copy from \(Self.time(readAt)) and open once it is back. Published pages still open in Safari from their link."
+              ))
+          }
+        }
       }
     }
     ForEach(connected.filter { model.failures[$0.id] != nil }) { host in
-      footnote(Text("Couldn't read the artifacts on \(host.displayName): \(model.failures[host.id] ?? "")"))
-        .foregroundStyle(Palette.danger)
+      observingReads {
+        footnote(Text("Couldn't read the artifacts on \(host.displayName): \(model.failures[host.id] ?? "")"))
+          .foregroundStyle(Palette.danger)
+      }
     }
   }
 
@@ -752,15 +771,17 @@ private struct ArtifactsChrome: ViewModifier {
 
   @ViewBuilder private func applyTopChrome(to content: Content) -> some View {
     if let host {
-      content
-        .panelPage(
-          selecting ? selectionNavTitle : Text("Artifacts"),
-          subtitle: selecting ? nil : projectPath.map(host.projectName)
-        )
-        .navigationBarBackButtonHidden(selecting)
-        .toolbar {
-          selectionToolbarItems
-        }
+      observingProperties([host.$projects]) {
+        content
+          .panelPage(
+            selecting ? selectionNavTitle : Text("Artifacts"),
+            subtitle: selecting ? nil : projectPath.map(host.projectName)
+          )
+          .navigationBarBackButtonHidden(selecting)
+          .toolbar {
+            selectionToolbarItems
+          }
+      }
     } else {
       content
         .deskGround()
@@ -777,32 +798,27 @@ private struct ArtifactsChrome: ViewModifier {
 
   @ToolbarContentBuilder
   private var selectionToolbarItems: some ToolbarContent {
-    if selecting {
-      ToolbarItem(placement: .topBarLeading) {
+    ToolbarItemGroup(placement: .topBarLeading) {
+      if selecting {
         Button(allSelected ? "Deselect all" : "Select all", action: toggleSelectAll)
           .disabled(deleting)
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Done", action: exitSelection)
-          .fontWeight(.semibold)
+    }
+    ToolbarItemGroup(placement: .topBarTrailing) {
+      if selecting {
+        Button(action: exitSelection) { Text("Done").fontWeight(.semibold) }
           .disabled(deleting)
-      }
-    } else {
-      if host != nil && canSelect {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Select", action: enterSelection)
+      } else if host != nil && canSelect {
+        Button("Select", action: enterSelection)
+      } else if host == nil, let menu {
+        PopButton(items: menu) {
+          Image(icon: .sliders)
+            .overlay(alignment: .topTrailing) {
+              if narrowed { Circle().fill(Palette.control).frame(width: 7, height: 7).offset(x: 3, y: -3) }
+            }
         }
-      }
-      if host == nil, let menu {
-        ToolbarItem(placement: .topBarTrailing) {
-          PopButton(items: menu) {
-            Image(icon: .sliders)
-              .overlay(alignment: .topTrailing) {
-                if narrowed { Circle().fill(Palette.control).frame(width: 7, height: 7).offset(x: 3, y: -3) }
-              }
-          }
-          .accessibilityLabel("Sort and filter")
-        }
+        .accessibilityLabel("Sort and filter")
+        .kettuBarIcon()
       }
     }
   }
@@ -864,7 +880,7 @@ private struct ArtifactsSelectionBar: View {
 /// No artifact anywhere yet: what shows here, then the kinds to ask an agent for, each starting a
 /// session with a first message for it.
 private struct ArtifactsEmpty: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {

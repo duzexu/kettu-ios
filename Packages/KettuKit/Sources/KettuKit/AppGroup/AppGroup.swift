@@ -24,12 +24,14 @@ public struct AppGroupFile<Value: Codable & Sendable>: Sendable {
   /// What the app last read of its hosts' plan limits. Readable once the device is first
   /// unlocked, since the widgets show it on the Lock Screen.
   public static func usage(in folder: URL) -> Self where Value == UsageSnapshot {
-    Self(url: folder.appending(path: "usage.json"), protection: .completeFileProtectionUntilFirstUserAuthentication)
+    Self(
+      url: folder.kettuAppendingLocal(path: "usage.json"),
+      protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 
   /// Session titles and projects: readable only while the device is unlocked, written either way.
   public static func shareChoices(in folder: URL) -> Self where Value == ShareChoices {
-    Self(url: folder.appending(path: "share-choices.json"), protection: .completeFileProtectionUnlessOpen)
+    Self(url: folder.kettuAppendingLocal(path: "share-choices.json"), protection: .completeFileProtectionUnlessOpen)
   }
 
   public func read() -> Value? {

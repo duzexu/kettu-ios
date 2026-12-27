@@ -64,25 +64,25 @@ struct MarketByLine: View {
 
   var body: some View {
     // Too narrow, the last of three or more parts goes before the publisher is cut.
-    ViewThatFits(in: .horizontal) {
-      line(parts).fixedSize(horizontal: true, vertical: false)
-      if parts.count > 2 { line(Array(parts.dropLast())).fixedSize(horizontal: true, vertical: false) }
+    let counts = parts.count > 2 ? [parts.count, parts.count - 1] : [parts.count]
+    KettuHorizontalChoices(choices: counts) { count in
+      line(Array(parts.prefix(count))).fixedSize(horizontal: true, vertical: false)
+    } fallback: {
       line(parts)
     }
-    .tracking(-0.135)
   }
 
   private func line(_ shown: [Text]) -> some View {
     HStack(spacing: 5) {
       ForEach(Array(shown.enumerated()), id: \.offset) { index, part in
-        if index > 0 { Text(verbatim: "·") }
+        if index > 0 { Text(verbatim: "·").tracking(-0.135) }
         if index == markAt { KettuPublisherMark() }
-        part
+        part.tracking(-0.135)
       }
       if official {
-        if !shown.isEmpty { Text(verbatim: "·") }
+        if !shown.isEmpty { Text(verbatim: "·").tracking(-0.135) }
         MarketVerified()
-        Text("Official")
+        Text("Official").tracking(-0.135)
       }
     }
   }
@@ -265,7 +265,7 @@ struct MarketServerNeedsSection: View {
       }
       if spec.isRemote {
         MarketBeforeInstallRow(
-          icon: .cloud, title: Text("Runs at \(URL(string: spec.runs)?.host() ?? spec.runs)"),
+          icon: .cloud, title: Text("Runs at \(URL(string: spec.runs)?.kettuDisplayHost ?? spec.runs)"),
           detail: Text("Nothing of it runs on your computer."))
       } else {
         MarketBeforeInstallRow(
@@ -279,7 +279,7 @@ struct MarketServerNeedsSection: View {
 
   private var site: String {
     for link in [website, spec.isRemote ? spec.runs : nil] {
-      if let host = link.flatMap({ URL(string: $0)?.host() }), !host.isEmpty {
+      if let host = link.flatMap({ URL(string: $0)?.kettuDisplayHost }), !host.isEmpty {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
       }
     }

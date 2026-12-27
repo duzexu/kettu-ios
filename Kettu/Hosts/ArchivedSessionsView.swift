@@ -11,7 +11,7 @@ struct ArchivedSessionsView: View {
   /// 是否仅显示未绑定项目的归档会话（优先级高于 `project`）。
   var noProject = false
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var projectFilter: ArchivedProjectFilter
   @State private var agentFilter: String?
@@ -87,6 +87,10 @@ struct ArchivedSessionsView: View {
   }
 
   var body: some View {
+    observingProperties([host.$summaries, host.$state, host.$info, host.$projects, host.$agents]) { archiveContent }
+  }
+
+  @ViewBuilder private var archiveContent: some View {
     List {
       Group {
         if !selecting && !allArchived.isEmpty {
@@ -148,7 +152,7 @@ struct ArchivedSessionsView: View {
     } message: {
       Text("These conversations are permanently deleted from \(host.displayName). This can\u{2019}t be undone.")
     }
-    .onChange(of: allArchived.isEmpty) { _, isEmpty in
+    .kettuOnChange(of: allArchived.isEmpty) { _, isEmpty in
       if isEmpty && selecting {
         exitSelection()
       }
@@ -184,11 +188,11 @@ struct ArchivedSessionsView: View {
   }
 
   @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
-    if selecting {
-      ToolbarItem(placement: .topBarLeading) {
-        Button("Cancel") { exitSelection() }
-      }
-      ToolbarItem(placement: .topBarTrailing) {
+    ToolbarItemGroup(placement: .topBarLeading) {
+      if selecting { Button("Cancel") { exitSelection() } }
+    }
+    ToolbarItemGroup(placement: .topBarTrailing) {
+      if selecting {
         let allSelected = !shown.isEmpty && activeSelectedIds.count == shown.count
         Button {
           withAnimation(.snappy(duration: 0.2)) {
@@ -202,9 +206,7 @@ struct ArchivedSessionsView: View {
           Text(allSelected ? "None" : "All")
         }
         .disabled(shown.isEmpty)
-      }
-    } else if !allArchived.isEmpty {
-      ToolbarItem(placement: .topBarTrailing) {
+      } else if !allArchived.isEmpty {
         Button("Select") {
           withAnimation(.snappy(duration: 0.2)) {
             selectedIds.removeAll()
@@ -512,9 +514,9 @@ struct ArchivedSessionsView: View {
 
   @ViewBuilder private var emptyState: some View {
     if allArchived.isEmpty {
-      ContentUnavailableView("No archived sessions", image: .archive)
+      KettuUnavailableView("No archived sessions", image: .archive)
     } else {
-      ContentUnavailableView {
+      KettuUnavailableView {
         Label("No matching archived sessions", image: .archive)
       } description: {
         Text("Try clearing the search or filter to see more archived sessions.")
@@ -630,25 +632,27 @@ private struct ArchivedSessionRow: View {
             selectionCheckbox
           }
           Bubble(size: 30) { summary.mark }
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-              titleText
-                .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-              if let botRef = summary.bot {
-                BotOriginBadge(
-                  ref: botRef, bot: host.bot(botRef.botId), sourceLabel: host.botSourceLabel(for: summary))
-              }
-            }
-            factsLine
-            if let parent = summary.parentId.flatMap({ host.summaries[$0] }) {
-              HStack(spacing: 4) {
-                Image(icon: .subsession).font(Typography.icon(12)).foregroundStyle(Palette.faint)
-                Text("Sub-session of \u{201C}\(parent.shownTitle)\u{201D}")
-                  .font(Typography.scaled(12.5, relativeTo: .caption))
-                  .foregroundStyle(Palette.faint)
+          observingReads {
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                titleText
+                  .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
+                  .foregroundStyle(Palette.ink)
                   .lineLimit(1)
+                if let botRef = summary.bot {
+                  BotOriginBadge(
+                    ref: botRef, bot: host.bot(botRef.botId), sourceLabel: host.botSourceLabel(for: summary))
+                }
+              }
+              factsLine
+              if let parent = summary.parentId.flatMap({ host.summaries[$0] }) {
+                HStack(spacing: 4) {
+                  Image(icon: .subsession).font(Typography.icon(12)).foregroundStyle(Palette.faint)
+                  Text("Sub-session of \u{201C}\(parent.shownTitle)\u{201D}")
+                    .font(Typography.scaled(12.5, relativeTo: .caption))
+                    .foregroundStyle(Palette.faint)
+                    .lineLimit(1)
+                }
               }
             }
           }

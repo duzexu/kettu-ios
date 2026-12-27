@@ -31,7 +31,11 @@ extension PlanLimit {
     var start = resetsAt - length
     if let months {
       var utc = Calendar(identifier: .gregorian)
-      utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+      if #available(iOS 16.0, *) {
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+      } else {
+        utc.timeZone = TimeZone(identifier: "UTC") ?? TimeZone(secondsFromGMT: 0)!
+      }
       let end = Date(timeIntervalSince1970: resetsAt / 1000)
       start = (utc.date(byAdding: .month, value: -months, to: end) ?? end).timeIntervalSince1970 * 1000
     }

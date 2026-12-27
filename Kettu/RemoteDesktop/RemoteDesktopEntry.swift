@@ -6,13 +6,17 @@ import SwiftUI
 /// Once the last step is done the screen opens in the drawer's place.
 struct ScreenSetupDrawer: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
 
   private var status: RemoteDesktopHostStatus? { host.remoteDesktopStatus }
   private var isMac: Bool { HostSystem(host.adminIfCreated?.details?.system ?? host.info.system) == .macOS }
 
   var body: some View {
+    observingReads { setupContent }
+  }
+
+  @ViewBuilder private var setupContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerBar(title: Text("Screen")) {
         GlassButton(.puzzle, label: "Remote Desktop plugin") {
@@ -91,7 +95,7 @@ struct ScreenSetupDrawer: View {
         app.remoteDesktop = RemoteDesktopTarget(hostId: host.id)
         return
       }
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
     }
   }
 }

@@ -1,4 +1,3 @@
-import CoreTransferable
 import KettuKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,6 +9,7 @@ import WebKit
 struct ArtifactMenuItems: View {
   let host: HostModel
   let artifact: ArtifactSummary
+  let menuShare: KettuMenuShare?
   /// The version on screen, when the viewer shows one other than the latest.
   var version: Int?
   /// Its page on Kettu, when it is published there.
@@ -23,7 +23,7 @@ struct ArtifactMenuItems: View {
   var select: (() -> Void)? = nil
   /// After it moved to Recently deleted, as the viewer closes.
   var deleted: (() -> Void)?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.openURL) private var openURL
 
   var body: some View {
@@ -95,14 +95,16 @@ struct ArtifactMenuItems: View {
           Image(icon: .edit)
         }
       }
-      if host.summaries[artifact.sessionId] != nil {
-        Button {
-          openSession(artifact.sessionId)
-        } label: {
-          Label {
-            Text("Open its session")
-          } icon: {
-            Image(icon: .chat)
+      observingReads {
+        if host.summaries[artifact.sessionId] != nil {
+          Button {
+            openSession(artifact.sessionId)
+          } label: {
+            Label {
+              Text("Open its session")
+            } icon: {
+              Image(icon: .chat)
+            }
           }
         }
       }
@@ -136,9 +138,10 @@ struct ArtifactMenuItems: View {
       exportLink(.csv, version: version, text: Text("Export as CSV…"))
       typedPdfLink(version: version)
     case .web, .canvas:
-      ShareLink(
+      KettuFileShareLink(
         item: ArtifactPDF(client: host.client, id: artifact.id, version: version, title: artifact.title),
-        preview: SharePreview(artifact.title)
+        preview: artifact.title,
+        menuShare: menuShare
       ) {
         Label {
           Text("Export as PDF…")
@@ -150,10 +153,11 @@ struct ArtifactMenuItems: View {
   }
 
   private func typedPdfLink(version: Int) -> some View {
-    ShareLink(
+    KettuFileShareLink(
       item: ArtifactTypedPDF(
         client: host.client, id: artifact.id, version: version, kind: artifact.kind, title: artifact.title),
-      preview: SharePreview(artifact.title)
+      preview: artifact.title,
+      menuShare: menuShare
     ) {
       Label {
         Text("Export as PDF…")
@@ -164,11 +168,12 @@ struct ArtifactMenuItems: View {
   }
 
   private func exportLink(_ format: ArtifactExportFormat, version: Int, text: Text) -> some View {
-    ShareLink(
+    KettuFileShareLink(
       item: ArtifactConversion(
         client: host.client, id: artifact.id, version: version, kind: artifact.kind, format: format,
         title: artifact.title),
-      preview: SharePreview(artifact.title)
+      preview: artifact.title,
+      menuShare: menuShare
     ) {
       Label {
         text
@@ -203,18 +208,18 @@ struct ArtifactMenuItems: View {
 
 /// A version of a page or a canvas as a PDF, printed on the phone from the page as the viewer
 /// shows it, when the share sheet asks for it.
-struct ArtifactPDF: Transferable {
+nonisolated struct ArtifactPDF: KettuFileExport {
   let client: HostClient
   let id: String
   let version: Int
   let title: String
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .pdf) { export in
-      let data = try await export.render()
-      let file = try ArtifactFiles.write(data, title: export.title, ext: "pdf")
-      return SentTransferredFile(file)
-    }
+  static let contentType: UTType = .pdf
+
+  func file() async throws -> URL {
+    let data = try await render()
+    let file = try ArtifactFiles.write(data, title: title, ext: "pdf")
+    return file
   }
 
   /// The page in a locked-down web view inside the window, under the app's views, then printed.
@@ -240,30 +245,34 @@ struct ArtifactPDF: Transferable {
     // A page whose CDN never answers is printed with what it drew by then.
     await withTaskGroup(of: Void.self) { group in
       group.addTask { for await _ in loaded { return } }
-      group.addTask { try? await Task.sleep(for: .seconds(8)) }
+      group.addTask { await ArtifactFiles.waitForLoadTimeout() }
       await group.next()
       group.cancelAll()
     }
-    try? await Task.sleep(for: .milliseconds(500))
+    if #available(iOS 16.0, *) {
+      try? await Task.sleep(for: .milliseconds(500))
+    } else {
+      try? await Task.sleep(nanoseconds: 500_000_000)
+    }
     return try await view.pdf()
   }
 }
 
 /// A canvas page as a PNG at its own size, drawn on the phone as the viewer shows it, when the
 /// share sheet asks for it; the page reads through the computer as it does on screen.
-struct ArtifactPNG: Transferable {
+nonisolated struct ArtifactPNG: KettuFileExport {
   let client: HostClient
   let id: String
   let version: Int
   let page: CanvasPage
   let title: String
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .png) { export in
-      let data = try await export.render()
-      let file = try ArtifactFiles.write(data, title: export.title, ext: "png")
-      return SentTransferredFile(file)
-    }
+  static let contentType: UTType = .png
+
+  func file() async throws -> URL {
+    let data = try await render()
+    let file = try ArtifactFiles.write(data, title: title, ext: "png")
+    return file
   }
 
   @MainActor private func render() async throws -> Data {
@@ -291,12 +300,16 @@ struct ArtifactPNG: Transferable {
     view.load(URLRequest(url: url))
     await withTaskGroup(of: Void.self) { group in
       group.addTask { for await _ in loaded { return } }
-      group.addTask { try? await Task.sleep(for: .seconds(8)) }
+      group.addTask { await ArtifactFiles.waitForLoadTimeout() }
       await group.next()
       group.cancelAll()
     }
     // Time for what the page reads through the computer to be drawn.
-    try? await Task.sleep(for: .seconds(1))
+    if #available(iOS 16.0, *) {
+      try? await Task.sleep(for: .seconds(1))
+    } else {
+      try? await Task.sleep(nanoseconds: 1_000_000_000)
+    }
     let snapshot = WKSnapshotConfiguration()
     snapshot.rect = CGRect(x: 0, y: 0, width: page.width, height: page.height)
     snapshot.afterScreenUpdates = true
@@ -306,26 +319,25 @@ struct ArtifactPNG: Transferable {
 }
 
 /// A typed version printed to PDF on the host via `artifacts.printPdf`, when the share sheet asks.
-struct ArtifactTypedPDF: Transferable {
+nonisolated struct ArtifactTypedPDF: KettuFileExport {
   let client: HostClient
   let id: String
   let version: Int
   let kind: ArtifactKind
   let title: String
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .pdf) { export in
-      let exported = try await export.client.exportTypedArtifact(
-        export.id, version: export.version, kind: export.kind, format: .pdf, title: export.title)
-      return SentTransferredFile(
-        try ArtifactFiles.write(exported.data, title: exported.title, ext: exported.fileExtension))
-    }
+  static let contentType: UTType = .pdf
+
+  func file() async throws -> URL {
+    let exported = try await client.exportTypedArtifact(
+      id, version: version, kind: kind, format: .pdf, title: title)
+    return try ArtifactFiles.write(exported.data, title: exported.title, ext: exported.fileExtension)
   }
 }
 
 /// A typed version exported on the host to one of its type's formats, when the share sheet asks.
 /// Non-PDF formats use `artifacts.export`; PDF routes to `artifacts.printPdf`.
-struct ArtifactConversion: Transferable {
+nonisolated struct ArtifactConversion: KettuFileExport {
   let client: HostClient
   let id: String
   let version: Int
@@ -333,13 +345,12 @@ struct ArtifactConversion: Transferable {
   let format: ArtifactExportFormat
   let title: String
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .data) { export in
-      let exported = try await export.client.exportTypedArtifact(
-        export.id, version: export.version, kind: export.kind, format: export.format, title: export.title)
-      return SentTransferredFile(
-        try ArtifactFiles.write(exported.data, title: exported.title, ext: exported.fileExtension))
-    }
+  static let contentType: UTType = .data
+
+  func file() async throws -> URL {
+    let exported = try await client.exportTypedArtifact(
+      id, version: version, kind: kind, format: format, title: title)
+    return try ArtifactFiles.write(exported.data, title: exported.title, ext: exported.fileExtension)
   }
 }
 
@@ -347,12 +358,20 @@ nonisolated enum ArtifactFiles {
   static let failure = HostRequestError(
     code: "export_failed", message: String(localized: "The artifact couldn't be exported."))
 
+  static func waitForLoadTimeout() async {
+    if #available(iOS 16.0, *) {
+      try? await Task.sleep(for: .seconds(8))
+    } else {
+      try? await Task.sleep(nanoseconds: 8_000_000_000)
+    }
+  }
+
   /// A file named after the artifact in a folder of its own, for the share sheet.
   static func write(_ data: Data, title: String, ext: String) throws -> URL {
     let name = title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces)
-    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let folder = FileManager.default.temporaryDirectory.kettuExportPath(UUID().uuidString, directory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let file = folder.appending(path: (name.isEmpty ? "artifact" : name) + "." + ext)
+    let file = folder.kettuExportPath((name.isEmpty ? "artifact" : name) + "." + ext)
     try data.write(to: file)
     return file
   }

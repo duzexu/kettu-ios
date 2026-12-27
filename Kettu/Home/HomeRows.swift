@@ -11,13 +11,17 @@ struct HomeSessionRow<Label: View>: View {
   /// Sessions hang under it, so the menu offers to archive it alone.
   var hasKids = false
   @ViewBuilder let label: () -> Label
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var deleting = false
   @State private var renaming = false
   @State private var archiving: ArchiveAsk?
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Button(action: open, label: label)
       .buttonStyle(RowPressStyle())
       .accessibilityElement(children: .combine)
@@ -78,7 +82,7 @@ struct HomeSessionRow<Label: View>: View {
 /// A row that takes the hover fill while pressed.
 struct RowPressStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label.background(configuration.isPressed ? Palette.hover : .clear)
+    configuration.label.background(configuration.kettuRowPressed ? Palette.hover : .clear)
   }
 }
 
@@ -117,11 +121,15 @@ struct SessionFacts: View {
   var compact = false
   /// On its project's page, which names the project and the computer already.
   var inProject = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var showsHost: Bool { app.hosts.count > 1 && app.hostFilter == nil }
 
   var body: some View {
+    observingReads { facts }
+  }
+
+  @ViewBuilder private var facts: some View {
     let gap: CGFloat = compact ? 6 : 8
     // Keep facts in a single flat HStack with explicit priorities: project name and short badges
     // take priority over the trailing host pill and git branch, and Spacer has the lowest priority.
@@ -174,7 +182,7 @@ struct SessionFacts: View {
     let merged = pr.state == "merged"
     let symbol = Text(Image(icon: merged ? .merge : .pr))
       .font(.footnote)
-      .foregroundStyle(merged ? Palette.ghMerged : Palette.ink2)
+      .kettuTextColor(merged ? Palette.ghMerged : Palette.ink2)
     let words: Text =
       switch pr.state {
       case "merged": Text("Merged in #\(String(pr.number))")
@@ -276,7 +284,7 @@ struct HomeHostFact: View {
   var leadingSpacing: CGFloat = 0
   /// Always show when multiple hosts are paired, used on screens that never filter by host.
   var ignoreFilter = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @ScaledMetric(relativeTo: .caption2) private var compactMaxWidth: CGFloat = 92
   @ScaledMetric(relativeTo: .caption2) private var regularMaxWidth: CGFloat = 132
 
@@ -285,8 +293,12 @@ struct HomeHostFact: View {
   }
 
   var body: some View {
+    observingReads { hostFact }
+  }
+
+  @ViewBuilder private var hostFact: some View {
     if app.hosts.count > 1 && (ignoreFilter || app.hostFilter == nil) {
-      HostPillMaxWidthLayout(maxWidth: maxPillWidth) {
+      KettuWidthCap(maxWidth: maxPillWidth) {
         HStack(spacing: 3) {
           HostIcon(host.info, size: 10.5, relativeTo: .caption2)
             .foregroundStyle(Palette.ink3)
@@ -315,37 +327,6 @@ struct HomeHostFact: View {
           : Text(verbatim: "\(host.displayName), \(host.signal.name)")
       )
     }
-  }
-}
-
-/// Caps a host pill's width to `maxWidth` without stretching shorter names up to the cap,
-/// while still shrinking cleanly when the parent proposes less than `maxWidth`.
-private struct HostPillMaxWidthLayout: Layout {
-  let maxWidth: CGFloat
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    guard let child = subviews.first else { return .zero }
-    let cap = GeometrySafety.nonNegativeFinite(maxWidth)
-    let cappedWidth = GeometrySafety.cappedDimension(proposal.width, max: cap)
-    let size = child.sizeThatFits(
-      ProposedViewSize(width: cappedWidth, height: GeometrySafety.proposalWidth(proposal.height))
-    )
-    return CGSize(
-      width: GeometrySafety.clamped(size.width, min: 0, max: cap),
-      height: GeometrySafety.nonNegativeFinite(size.height)
-    )
-  }
-
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    guard let child = subviews.first else { return }
-    child.place(
-      at: CGPoint(x: bounds.midX, y: bounds.midY),
-      anchor: .center,
-      proposal: ProposedViewSize(
-        width: GeometrySafety.nonNegativeFinite(bounds.width),
-        height: GeometrySafety.nonNegativeFinite(bounds.height)
-      )
-    )
   }
 }
 

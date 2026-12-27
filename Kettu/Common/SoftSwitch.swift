@@ -5,6 +5,7 @@ import SwiftUI
 /// and springs to its side on release. A tap flips it the same way. `.controlSize(.small)` draws
 /// it a size down, for a dense menu.
 struct SoftSwitch: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   @Binding var on: Bool
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.controlSize) private var controlSize
@@ -28,8 +29,8 @@ struct SoftSwitch: View {
     let track = RoundedRectangle(cornerRadius: small ? 7.5 : 9, style: .continuous)
     let knob = RoundedRectangle(cornerRadius: pressed ? (small ? 7.5 : 9) : (small ? 5.5 : 7), style: .continuous)
     track
-      .fill(Palette.track)
-      .overlay(track.fill(Palette.switchOn).opacity(progress))
+      .fill(surfaceColors.track)
+      .overlay(track.fill(surfaceColors.switchOn).opacity(progress))
       .frame(width: width, height: height)
       .overlay(alignment: .leading) {
         if #available(iOS 26.0, *) {
@@ -59,10 +60,10 @@ struct SoftSwitch: View {
           }
           .onEnded { _ in release() }
       )
-      .onChange(of: touching) {
+      .kettuOnChange(of: touching) {
         if !touching && pressed { settle(on) }
       }
-      .sensoryFeedback(.selection, trigger: flips)
+      .kettuSensoryFeedback(.selection, trigger: flips)
   }
 
   private func release() {
@@ -83,7 +84,7 @@ struct SoftSwitch: View {
 /// `SoftSwitch` for every `Toggle`: the label, then the switch at the end of the row. With
 /// `labelsHidden()` it is the switch alone, its label left for VoiceOver.
 struct SoftToggleStyle: ToggleStyle {
-  @Environment(\.labelsVisibility) private var labelsVisibility
+  @Environment(\.switchLabelVisibility) private var labelsVisibility
 
   func makeBody(configuration: Configuration) -> some View {
     if labelsVisibility == .hidden {
@@ -108,4 +109,23 @@ struct SoftToggleStyle: ToggleStyle {
 
 extension ToggleStyle where Self == SoftToggleStyle {
   static var soft: SoftToggleStyle { SoftToggleStyle() }
+}
+
+private extension EnvironmentValues {
+  @Entry var kettuToggleLabelVisibility = Visibility.automatic
+
+  var switchLabelVisibility: Visibility {
+    if #available(iOS 18.0, *) { return labelsVisibility }
+    return kettuToggleLabelVisibility
+  }
+}
+
+extension View {
+  @ViewBuilder func kettuToggleLabelsHidden() -> some View {
+    if #available(iOS 18.0, *) {
+      labelsHidden()
+    } else {
+      labelsHidden().environment(\.kettuToggleLabelVisibility, .hidden)
+    }
+  }
 }

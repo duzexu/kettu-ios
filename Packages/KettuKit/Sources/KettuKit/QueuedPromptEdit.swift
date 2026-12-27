@@ -521,15 +521,14 @@ public enum QueueEditOutcome: Equatable, Sendable {
 /// - Validates non-text refs and attachment capacity before calling `sessions.unqueue`, so
 ///   unrestorable items are never dropped from the host queue.
 /// - Serializes concurrent Edit taps so a single item cannot be unqueued or restored twice.
-@Observable
 @MainActor
 public final class QueueEditCoordinator {
   /// Queue item ID currently awaiting `sessions.unqueue`, or `nil` when idle.
-  public private(set) var inFlightItemId: String?
+  @KettuTracked public private(set) var inFlightItemId: String? = nil
 
-  @ObservationIgnored private var localSnapshots: [String: LocalQueuedPromptSnapshot] = [:]
-  @ObservationIgnored private var snapshotOrder: [String] = []
-  @ObservationIgnored private var seenQueuedIds: Set<String> = []
+  private var localSnapshots: [String: LocalQueuedPromptSnapshot] = [:]
+  private var snapshotOrder: [String] = []
+  private var seenQueuedIds: Set<String> = []
   private static let maxTrackedSnapshots = 64
 
   public init() {}
@@ -661,3 +660,6 @@ public final class QueueEditCoordinator {
     }
   }
 }
+
+@available(iOS 17.0, *)
+extension QueueEditCoordinator: Observable {}

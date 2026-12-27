@@ -12,7 +12,7 @@ struct RequestCard: View {
   let computer: String
   /// The session's folder, which files are named within.
   var folder: String?
-  let drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   /// A saved copy shown offline can't answer.
   var connected = true
   /// Why the last answer given here failed.
@@ -35,7 +35,7 @@ struct RequestCard: View {
     }
     .animation(.easeOut(duration: 0.2), value: failure)
     .disabled(!connected)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(Text("Request"))
   }
@@ -103,7 +103,7 @@ struct RequestAsk: View {
   let host: HostModel
   let computer: String
   var folder: String?
-  let drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   @State private var wholeDiff: WholeDiff?
 
   private struct WholeDiff: Identifiable {
@@ -416,7 +416,7 @@ struct RequestAsk: View {
 /// words, and Skip beside Answer, Next on all but the last of several.
 private struct CardQuestion: View {
   let tool: ToolEntry
-  @Bindable var draft: QuestionDraft
+  @ObservedObject var draft: QuestionDraft
   let answerer: RequestAnswerer
   @Binding var answered: Int
   @FocusState private var focused: Bool
@@ -471,8 +471,8 @@ private struct CardQuestion: View {
       }
     }
     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-    .sensoryFeedback(.selection, trigger: picked)
-    .onChange(of: draft.writing) { _, writing in focused = writing }
+    .kettuSensoryFeedback(.selection, trigger: picked)
+    .kettuOnChange(of: draft.writing) { _, writing in focused = writing }
   }
 
   private func write(_ on: Bool) {
@@ -556,7 +556,7 @@ private struct CardQuestion: View {
 /// else the agent's preferred one. The whole plan opens from the card.
 private struct CardPlan: View {
   let tool: ToolEntry
-  let drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   let answerer: RequestAnswerer
   let open: () -> Void
   @Binding var answered: Int
@@ -609,7 +609,7 @@ private struct CardPlan: View {
 /// then None of these or the one picked.
 private struct CardDecision: View {
   let entry: DecisionEntry
-  let drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   let answerer: RequestAnswerer
   @Binding var answered: Int
 

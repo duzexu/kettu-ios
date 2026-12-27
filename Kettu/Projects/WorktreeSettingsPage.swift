@@ -25,6 +25,10 @@ struct WorktreeSettingsPage: View {
   private var disabled: Bool { loaded == nil || !allowed || saving || !host.state.isConnected }
 
   var body: some View {
+    observingProperties([host.$terminalAllowed, host.$state, host.$info]) { settingsForm }
+  }
+
+  @ViewBuilder private var settingsForm: some View {
     Form {
       if let loadError {
         Section {
@@ -41,19 +45,17 @@ struct WorktreeSettingsPage: View {
       } else if loaded == nil {
         Section { FormLoadingRow() }
       } else {
-        fields
+        observingReads { fields }
       }
     }
     .formPage(Text("Worktree settings"), subtitle: Text(verbatim: project.name))
-    .toolbar {
+    .kettuToolbarItem(placement: .confirmationAction) {
       if allowed && loaded != nil {
-        ToolbarItem(placement: .confirmationAction) {
-          if saving {
-            ProgressView()
-          } else {
-            Button("Save", action: save)
-              .disabled(disabled)
-          }
+        if saving {
+          ProgressView()
+        } else {
+          Button("Save", action: save)
+            .disabled(disabled)
         }
       }
     }
@@ -79,7 +81,7 @@ struct WorktreeSettingsPage: View {
         NavigationLink {
           HostPathPage.worktreeLocation(host: host, root: git.worktreeRoot)
         } label: {
-          LabeledContent {
+          KettuLabeledContent {
             Text(verbatim: git.worktreeRoot.map(NewSessionView.shortPath) ?? String(localized: "Next to each project"))
               .lineLimit(1)
               .truncationMode(.head)
@@ -116,11 +118,10 @@ struct WorktreeSettingsPage: View {
       }
     }
     Section {
-      TextField("Files to copy", text: $copy, prompt: Text(verbatim: ".env"), axis: .vertical)
+      KettuMultilineField(Text("Files to copy"), text: $copy, prompt: Text(verbatim: ".env"), lines: 2...6)
         .font(Typography.mono(15, relativeTo: .body))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .lineLimit(2...6)
         .disabled(disabled)
     } header: {
       Text("Files to copy")
@@ -134,11 +135,10 @@ struct WorktreeSettingsPage: View {
       }
     }
     Section {
-      TextField("Setup command", text: $setup, prompt: Text(verbatim: "pnpm install"), axis: .vertical)
+      KettuMultilineField(Text("Setup command"), text: $setup, prompt: Text(verbatim: "pnpm install"), lines: 1...4)
         .font(Typography.mono(15, relativeTo: .body))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .lineLimit(1...4)
         .disabled(disabled)
     } header: {
       Text("Setup command")
@@ -184,7 +184,7 @@ struct WorktreeSettingsPage: View {
   }
 
   private func token(_ name: String) -> Text {
-    Text(verbatim: name).font(Typography.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.primaryInk)
+    Text(verbatim: name).font(Typography.mono(13, relativeTo: .footnote)).kettuTextColor(Palette.primaryInk)
   }
 
   /// The folder this project's worktrees go in, as the host picks it.

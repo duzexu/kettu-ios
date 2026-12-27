@@ -10,7 +10,7 @@ struct HostDiagnosticsSections: View {
   let onNotice: (String) -> Void
   let onFailure: (String) -> Void
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var recordingBusy = false
   @State private var verboseBusy = false
   @State private var clearingVerbose = false
@@ -22,15 +22,19 @@ struct HostDiagnosticsSections: View {
   private var diagnostics: HostDiagnosticsStatus? { admin.diagnostics }
 
   var body: some View {
+    observingProperties([admin.$details, admin.$diagnostics, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Section {
-      NavigationLink(value: AppRoute.manage(host.id, .report)) {
+      KettuRouteLink(value: AppRoute.manage(host.id, .report)) {
         Label("Report a problem", image: .bug)
       }
       .disabled(!host.state.isConnected)
       if admin.supportsDiagnostics {
         if let diagnostics, diagnostics.canRecord { recordRow(diagnostics.recording) }
         if let path = admin.details?.logsPath, !path.isEmpty {
-          NavigationLink(value: AppRoute.hostFiles(host.id, path: path)) {
+          KettuRouteLink(value: AppRoute.hostFiles(host.id, path: path)) {
             TwoLineLabel(title: Text("Logs"), note: Text(verbatim: NewSessionView.shortPath(path)), icon: .file)
               .lineLimit(1)
               .truncationMode(.middle)
@@ -75,7 +79,7 @@ struct HostDiagnosticsSections: View {
           }
         } else {
           TwoLineLabel(
-            title: Text("Record the steps").foregroundStyle(Palette.ink),
+            title: Text("Record the steps").kettuTextColor(Palette.ink),
             note: Text("Keeps detailed logs for 30 minutes, then opens a report"), icon: .record)
         }
         Spacer(minLength: 0)
@@ -292,7 +296,7 @@ struct HostDiagnosticsSections: View {
     copiedKey = key
     copyResetTask?.cancel()
     copyResetTask = Task {
-      try? await Task.sleep(for: .seconds(1.5))
+      try? await Task.kettuSleep(for: .seconds(1.5))
       if !Task.isCancelled, copiedKey == key { copiedKey = nil }
     }
   }
@@ -304,12 +308,16 @@ struct HostDiagnosticsBanners: View {
   let host: HostModel
   let onFailure: (String) -> Void
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var stopping = false
 
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$details, admin.$diagnostics, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if admin.supportsDiagnostics, let diagnostics = admin.diagnostics,
       diagnostics.recording != nil || diagnostics.debug.on
     {

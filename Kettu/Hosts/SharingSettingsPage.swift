@@ -12,9 +12,15 @@ struct SharingSettingsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties(
+      [admin.$details, admin.$sharing, host.$cloudEnabled, host.$info, host.$state]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if admin.details?.sharing == false {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Sharing needs the desktop app", image: .share)
         } description: {
           Text("Kettu\u{2019}s desktop app publishes artifacts, and \(host.displayName) runs Kettu without it.")
@@ -62,7 +68,7 @@ struct SharingSettingsPage: View {
         }
       }
       .disabled(status.auto == nil || !host.state.isConnected)
-      LabeledContent {
+      KettuLabeledContent {
         if let account = status.kettu.account {
           Text(verbatim: account.email).lineLimit(1).truncationMode(.middle)
         } else {
@@ -127,6 +133,10 @@ private struct PublishedPageRow: View {
   }
 
   var body: some View {
+    observingProperties([host.$cloudEnabled, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 12) {
       Image(icon: artifact?.kind.symbol ?? .copy)
         .font(Typography.icon(17))
@@ -241,9 +251,13 @@ private struct CloudflareSection: View {
   private static let dashboardURL = URL(string: "https://dash.cloudflare.com/")!
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Section {
       if let account {
-        LabeledContent {
+        KettuLabeledContent {
           Text("Connected").foregroundStyle(Palette.ok)
         } label: {
           Label {
@@ -262,7 +276,7 @@ private struct CloudflareSection: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .disabled(checking)
-          .onChange(of: token) {
+          .kettuOnChange(of: token) {
             refusal = nil
             accounts = nil
             chosen = nil
@@ -281,7 +295,7 @@ private struct CloudflareSection: View {
           } label: {
             Text("Account")
           }
-          .pickerStyle(.navigationLink)
+          .kettuNavigationPicker()
         }
         OutLink(title: Text("Create a token with Workers Scripts Edit"), icon: .key, url: Self.tokensURL)
         Button {

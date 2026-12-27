@@ -247,7 +247,7 @@ struct BotAccessSwitch: View {
 /// A Bot that is no longer there, or whose computer has not said yet.
 struct BotMissing: View {
   var body: some View {
-    ContentUnavailableView(
+    KettuUnavailableView(
       "Bot not found", image: .bot,
       description: Text("This Bot was removed or its computer is not available.")
     )
@@ -279,7 +279,7 @@ struct BotCopyButton: View {
       UIPasteboard.general.string = text
       copied = true
       Task {
-        try? await Task.sleep(for: .seconds(1.6))
+        try? await Task.kettuSleep(for: .seconds(1.6))
         copied = false
       }
     } label: {
@@ -315,7 +315,7 @@ private struct BotVisibilityModifier: ViewModifier {
         isVisible = true
         applyClaim()
       }
-      .onChange(of: claimKey) { _, _ in
+      .kettuOnChange(of: claimKey) { _, _ in
         guard isVisible else { return }
         applyClaim()
       }
@@ -342,6 +342,7 @@ extension View {
 }
 
 /// Lays short things in lines, as many to a line as fit.
+@available(iOS 16.0, *)
 struct BotChipFlow: Layout {
   var spacing: CGFloat = 6
 
@@ -398,7 +399,7 @@ struct BotChipFlow: Layout {
 
 extension String {
   /// Words with a number whose plural follows it.
-  init(counted words: LocalizedStringResource) {
-    self = String(AttributedString(localized: words).characters)
+  init(counted words: KettuTextResource) {
+    self = String(words.attributed.characters)
   }
 }

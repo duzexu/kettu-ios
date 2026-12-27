@@ -57,6 +57,26 @@ nonisolated final class QuoteBar: NSObject, Sendable {
 
 /// A paragraph of the selectable reply that draws its inline code's rounded boxes under the text.
 nonisolated final class CodeGroundFragment: NSTextLayoutFragment {
+  // On iOS 15 TextKit 2 omits the space between paragraphs that UITextView
+  // includes when the user touches the same attributed text for selection.
+  private var paragraphStyle: NSParagraphStyle? {
+    guard let paragraph = textElement as? NSTextParagraph, paragraph.attributedString.length > 0 else { return nil }
+    return paragraph.attributedString.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+  }
+
+  override var topMargin: CGFloat {
+    if #available(iOS 16.0, *) { return super.topMargin }
+    return paragraphStyle?.paragraphSpacingBefore ?? 0
+  }
+
+  override var bottomMargin: CGFloat {
+    if #available(iOS 16.0, *) { return super.bottomMargin }
+    guard let paragraph = textElement as? NSTextParagraph,
+      paragraph.attributedString.string.last?.isNewline == true
+    else { return 0 }
+    return paragraphStyle?.lineSpacing ?? 0
+  }
+
   private var quoteBar: QuoteBar? {
     guard let paragraph = textElement as? NSTextParagraph, paragraph.attributedString.length > 0 else { return nil }
     return paragraph.attributedString.attribute(.quoteBar, at: 0, effectiveRange: nil) as? QuoteBar
@@ -76,13 +96,22 @@ nonisolated final class CodeGroundFragment: NSTextLayoutFragment {
   }
 
   override func draw(at point: CGPoint, in context: CGContext) {
+    drawGround(at: point, in: context)
+    super.draw(at: point, in: context)
+  }
+
+  fileprivate func drawGround(at point: CGPoint, in context: CGContext) {
     if let bar = quoteBar, let rect = barRect(bar) {
       context.setFillColor(bar.color.cgColor)
       context.fill(rect.offsetBy(dx: point.x, dy: point.y))
     }
     for line in textLineFragments {
       let string = line.attributedString
-      let origin = CGPoint(x: point.x + line.typographicBounds.minX, y: point.y + line.typographicBounds.minY)
+      // iOS 15 reports character positions relative to the fragment, including
+      // the hanging indent. Newer systems report positions relative to the line.
+      let indent: CGFloat
+      if #available(iOS 16.0, *) { indent = line.typographicBounds.minX } else { indent = 0 }
+      let origin = CGPoint(x: point.x + indent, y: point.y + line.typographicBounds.minY)
       string.enumerateAttribute(.codeGround, in: line.characterRange) { value, range, _ in
         guard let color = value as? UIColor,
           let font = string.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
@@ -99,7 +128,6 @@ nonisolated final class CodeGroundFragment: NSTextLayoutFragment {
         context.fillPath()
       }
     }
-    super.draw(at: point, in: context)
   }
 }
 
@@ -270,7 +298,7 @@ struct ReplyAttributes {
         attributes[.underlineColor] = UIColor(Palette.lineStrong)
         let label =
           string.trimmingCharacters(in: .whitespaces).isEmpty
-          ? (imageURL.host(percentEncoded: false) ?? imageURL.absoluteString) : string
+          ? (imageURL.kettuHost(percentEncoded: false) ?? imageURL.absoluteString) : string
         out.append(NSAttributedString(string: label, attributes: attributes))
       } else if let pr, let range = string.range(of: "#\(pr.number)") {
         let before = String(string[..<range.lowerBound])
@@ -407,10 +435,11 @@ struct ReplyAttributes {
 struct SelectableReplyText: View {
   let text: NSAttributedString
   let onReply: ((String) -> Void)?
+  var preferredWidth: CGFloat = 0
   @State private var drawn = DrawnReply()
 
   var body: some View {
-    ReplyTextBridge(text: text, onReply: onReply, drawn: drawn)
+    ReplyTextBridge(text: text, onReply: onReply, drawn: drawn, preferredWidth: preferredWidth)
       // A drawn view has no baselines of its own for SwiftUI, which would line a list item's marker
       // up with the text's bottom.
       .alignmentGuide(.firstTextBaseline) { drawn.view?.baselines(at: $0.width).first ?? $0[.bottom] }
@@ -427,9 +456,11 @@ private struct ReplyTextBridge: UIViewRepresentable {
   let text: NSAttributedString
   let onReply: ((String) -> Void)?
   let drawn: DrawnReply
+  let preferredWidth: CGFloat
 
   func makeUIView(context: Context) -> ReplyTextView {
     let view = ReplyTextView(coordinator: context.coordinator)
+    if #unavailable(iOS 16.0) { view.preferredWidth = preferredWidth }
     context.coordinator.threadRefs = context.environment.threadRefs
     view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     view.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -439,6 +470,7 @@ private struct ReplyTextBridge: UIViewRepresentable {
   }
 
   func updateUIView(_ view: ReplyTextView, context: Context) {
+    if #unavailable(iOS 16.0) { view.preferredWidth = preferredWidth }
     context.coordinator.onReply = onReply
     context.coordinator.sideChat = context.environment.sideChatPassage
     context.coordinator.openURL = context.environment.openURL
@@ -447,6 +479,7 @@ private struct ReplyTextBridge: UIViewRepresentable {
     drawn.view = view
   }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: ReplyTextView, context: Context) -> CGSize? {
     // Sync attributed text before measuring so SwiftUI layout never sizes stale content
     // when sizeThatFits runs ahead of updateUIView (e.g. after async reference lookups).
@@ -481,12 +514,17 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
     CodeGroundFragment(textElement: textElement, range: textElement.elementRange)
   }
 
+  fileprivate func passage(in textView: UITextView, range: NSRange) -> String? {
+    guard onReply != nil, range.length > 0 else { return nil }
+    let quote = ReplyTextView.plain((textView.attributedText.string as NSString).substring(with: range))
+    return quote.isEmpty ? nil : quote
+  }
+
+  @available(iOS 16.0, *)
   func textView(
     _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
   ) -> UIMenu? {
-    guard onReply != nil, range.length > 0 else { return nil }
-    let quote = ReplyTextView.plain((textView.attributedText.string as NSString).substring(with: range))
-    guard !quote.isEmpty else { return nil }
+    guard let quote = passage(in: textView, range: range) else { return nil }
     var added = [
       UIAction(title: String(localized: "Reply"), image: UIImage(resource: .reply)) { [weak self] _ in
         self?.onReply?(quote)
@@ -503,41 +541,71 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
     return UIMenu(children: items)
   }
 
+  @available(iOS 17.0, *)
   func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
     guard case .link(let url) = textItem.content else { return defaultAction }
     guard opens(url) else { return nil }
     // Through the reply's own action, which opens a pull request in its sheet.
     guard let openURL else { return defaultAction }
-    return UIAction { [weak self] _ in
-      guard let self, opened.byTextView || CACurrentMediaTime() - opened.at > 0.8 else { return }
-      opened = (CACurrentMediaTime(), true)
-      openURL(url)
-    }
+    return UIAction { [weak self] _ in self?.open(url, using: openURL) }
   }
 
+  private func open(_ url: URL, using openURL: OpenURLAction) {
+    guard opened.byTextView || CACurrentMediaTime() - opened.at > 0.8 else { return }
+    opened = (CACurrentMediaTime(), true)
+    openURL(url)
+  }
+
+  // On earlier systems the text view handles standard links. The overlay supplies
+  // the custom menus that this delegate method cannot return.
+  func textView(
+    _ textView: UITextView, shouldInteractWith url: URL, in characterRange: NSRange, interaction: UITextItemInteraction
+  ) -> Bool {
+    guard opens(url) else { return false }
+    guard interaction == .invokeDefaultAction else {
+      return threadRefs?.card(url) == nil && !LocalFileLink.isLocalURL(url)
+    }
+    guard let openURL else { return true }
+    open(url, using: openURL)
+    return false
+  }
+
+  @available(iOS 17.0, *)
   func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu)
     -> UITextItem.MenuConfiguration?
   {
     guard case .link(let url) = textItem.content else { return .init(menu: defaultMenu) }
-    if let card = threadRefs?.card(url) { return referenceMenu(card, url, in: textView.window) }
+    if let card = threadRefs?.card(url) {
+      return .init(
+        preview: .view(card.preview(width: previewWidth(in: textView.window))), menu: referenceMenu(card, url))
+    }
     guard opens(url) else { return nil }
     if LocalFileLink.isLocalURL(url) {
-      var actions: [UIMenuElement] = []
-      if let openURL {
-        actions.append(
-          UIAction(title: String(localized: "Open"), image: UIImage(resource: .eye)) { _ in
-            openURL(url)
-          })
-      }
-      if let path = LocalFileLink.displayPath(for: url) {
-        actions.append(
-          UIAction(title: String(localized: "Copy path"), image: UIImage(resource: .copy)) { _ in
-            UIPasteboard.general.string = path
-          })
-      }
-      return actions.isEmpty ? nil : .init(menu: UIMenu(children: actions))
+      guard let menu = fileMenu(url) else { return nil }
+      return .init(menu: menu)
     }
     return .init(menu: defaultMenu)
+  }
+
+  fileprivate func previewWidth(in window: UIWindow?) -> CGFloat {
+    min((window?.bounds.width ?? 375) - 48, 340)
+  }
+
+  fileprivate func fileMenu(_ url: URL) -> UIMenu? {
+    var actions: [UIMenuElement] = []
+    if let openURL {
+      actions.append(
+        UIAction(title: String(localized: "Open"), image: UIImage(resource: .eye)) { _ in
+          openURL(url)
+        })
+    }
+    if let path = LocalFileLink.displayPath(for: url) {
+      actions.append(
+        UIAction(title: String(localized: "Copy path"), image: UIImage(resource: .copy)) { _ in
+          UIPasteboard.general.string = path
+        })
+    }
+    return actions.isEmpty ? nil : UIMenu(children: actions)
   }
 
   /// A link this reply opens: a web, mail or file link, or a session or request the device lists.
@@ -545,7 +613,7 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
     ReplyTextView.opens(url) || threadRefs != nil && ThreadRefs.parse(link: url.absoluteString) != nil
   }
 
-  private func referenceMenu(_ card: ThreadRefCard, _ url: URL, in window: UIWindow?) -> UITextItem.MenuConfiguration {
+  fileprivate func referenceMenu(_ card: ThreadRefCard, _ url: URL) -> UIMenu {
     let copy = { (title: String, icon: ImageResource, text: String) in
       UIAction(title: title, image: UIImage(resource: icon)) { _ in UIPasteboard.general.string = text }
     }
@@ -556,9 +624,89 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
       actions.insert(
         UIAction(title: String(localized: "Open"), image: UIImage(resource: .external)) { _ in openURL(url) }, at: 0)
     }
-    return .init(
-      preview: .view(card.preview(width: min((window?.bounds.width ?? 375) - 48, 340))), menu: UIMenu(children: actions)
-    )
+    return UIMenu(children: actions)
+  }
+}
+
+/// Before iOS 16 the selection menu is shared. Only the active reply overlay
+/// contributes actions, and the responder checks the current selection.
+private final class LegacyReplySelection: UITextView {
+  private var coordinator: ReplyTextCoordinator? { delegate as? ReplyTextCoordinator }
+  private var passage: String? {
+    guard selectedRange.location != NSNotFound, NSMaxRange(selectedRange) <= attributedText.length else { return nil }
+    return coordinator?.passage(in: self, range: selectedRange)
+  }
+
+  private var additions: [UIMenuItem] = []
+
+  override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+    if additions.isEmpty, coordinator?.onReply != nil {
+      additions = [
+        UIMenuItem(title: String(localized: "Reply"), action: #selector(replyToPassage(_:))),
+        UIMenuItem(title: String(localized: "Side chat"), action: #selector(discussPassage(_:))),
+      ]
+      let menu = UIMenuController.shared
+      menu.menuItems = (menu.menuItems ?? []) + additions
+    }
+    return true
+  }
+
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    removeActions()
+    return true
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { removeActions() }
+  }
+
+  private func removeActions() {
+    guard !additions.isEmpty else { return }
+    let menu = UIMenuController.shared
+    let kept = (menu.menuItems ?? []).filter { item in !additions.contains { $0 === item } }
+    menu.menuItems = kept.isEmpty ? nil : kept
+    additions.removeAll()
+  }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(replyToPassage(_:)) { return passage != nil }
+    if action == #selector(discussPassage(_:)) { return coordinator?.sideChat != nil && passage != nil }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  @objc private func replyToPassage(_ sender: Any?) {
+    if let passage { coordinator?.onReply?(passage) }
+  }
+
+  @objc private func discussPassage(_ sender: Any?) {
+    if let passage { coordinator?.sideChat?.open(passage) }
+  }
+}
+
+extension ReplyTextView: UIContextMenuInteractionDelegate {
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+  ) -> UIContextMenuConfiguration? {
+    guard let source = interaction.view, let url = link(at: convert(location, from: source)) else { return nil }
+    if let card = coordinator.threadRefs?.card(url) {
+      let menu = coordinator.referenceMenu(card, url)
+      let width = coordinator.previewWidth(in: window)
+      return UIContextMenuConfiguration(identifier: nil) {
+        let preview = UIHostingController(rootView: card)
+        let size = preview.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        preview.preferredContentSize = CGSize(width: width, height: size.height)
+        return preview
+      } actionProvider: { _ in
+        menu
+      }
+    }
+    guard coordinator.opens(url), LocalFileLink.isLocalURL(url), let menu = coordinator.fileMenu(url) else {
+      return nil
+    }
+    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
   }
 }
 
@@ -673,18 +821,43 @@ final class ReplyTextView: UIView {
     addGestureRecognizer(tap)
     isAccessibilityElement = true
     accessibilityTraits = .staticText
-    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) {
-      (self: ReplyTextView, _: UITraitCollection) in
-      self.placedText = nil
-      self.redrawsAll = true
-      self.setNeedsLayout()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) {
+        (self: ReplyTextView, _: UITraitCollection) in
+        self.redrawForTraits()
+      }
     }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle
+      || previous?.displayScale != traitCollection.displayScale
+    {
+      redrawForTraits()
+    }
+  }
+
+  private func redrawForTraits() {
+    placedText = nil
+    redrawsAll = true
+    setNeedsLayout()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+  // Before UIViewRepresentable.sizeThatFits, List asks for the intrinsic height
+  // while bounds are still empty. Use the same column width as the row insets.
+  fileprivate var preferredWidth: CGFloat = 0 {
+    didSet { if preferredWidth != oldValue { invalidateIntrinsicContentSize() } }
+  }
+
   override var intrinsicContentSize: CGSize {
+    if preferredWidth > 0 {
+      return CGSize(width: preferredWidth, height: size(for: preferredWidth).height)
+    }
     let width = bounds.width
     if width.isFinite, width > 0 {
       return size(for: width)
@@ -866,7 +1039,14 @@ final class ReplyTextView: UIView {
     guard let fragment = layout.textLayoutFragment(for: start) else { return }
     let offset = paragraph.offset
     UIGraphicsPushContext(context)
-    traitCollection.performAsCurrent { fragment.draw(at: offset, in: context) }
+    traitCollection.performAsCurrent {
+      if #unavailable(iOS 16.0), overlay != nil {
+        // The TextKit 1 overlay draws the glyphs, but cannot use our fragment delegate.
+        (fragment as? CodeGroundFragment)?.drawGround(at: offset, in: context)
+      } else {
+        fragment.draw(at: offset, in: context)
+      }
+    }
     UIGraphicsPopContext()
   }
 
@@ -915,7 +1095,15 @@ final class ReplyTextView: UIView {
 
   private func layOver() -> UITextView {
     if let other = Self.overlaid, other !== self { other.retire() }
-    let view = UITextView(usingTextLayoutManager: true)
+    let view: UITextView
+    if #available(iOS 16.0, *) {
+      view = UITextView(usingTextLayoutManager: true)
+    } else {
+      view = LegacyReplySelection()
+    }
+    if #unavailable(iOS 17.0) {
+      view.addInteraction(UIContextMenuInteraction(delegate: self))
+    }
     view.isEditable = false
     view.isSelectable = true
     view.isScrollEnabled = false
@@ -927,7 +1115,7 @@ final class ReplyTextView: UIView {
     view.tintColor = UIColor(Palette.control)
     view.dataDetectorTypes = []
     view.delegate = coordinator
-    view.textLayoutManager?.delegate = coordinator
+    if #available(iOS 16.0, *) { view.textLayoutManager?.delegate = coordinator }
     view.clipsToBounds = false
     view.isAccessibilityElement = false
     view.attributedText = text
@@ -935,10 +1123,7 @@ final class ReplyTextView: UIView {
     addSubview(view)
     overlay = view
     Self.overlaid = self
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    ink.isHidden = true
-    CATransaction.commit()
+    updateInk()
     return view
   }
 
@@ -948,9 +1133,17 @@ final class ReplyTextView: UIView {
     overlay.removeFromSuperview()
     self.overlay = nil
     if Self.overlaid === self { Self.overlaid = nil }
+    updateInk()
+  }
+
+  private func updateInk() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    ink.isHidden = false
+    if #available(iOS 16.0, *) {
+      ink.isHidden = overlay != nil
+    } else {
+      ink.sublayers?.forEach { $0.setNeedsDisplay() }
+    }
     CATransaction.commit()
   }
 
@@ -1057,6 +1250,7 @@ struct OpenFileLinkAction: Equatable {
 }
 
 extension EnvironmentValues {
+  @Entry var threadReplyWidth: CGFloat = 0
   /// Opens the side chat about a selected passage; nil where there is none.
   @Entry var sideChatPassage: SideChatPassage? = nil
   /// Opens a local file-path link in the media viewer or file preview; nil where none is wired.

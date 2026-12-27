@@ -5,7 +5,7 @@ import SwiftUI
 /// taken back, and what macOS itself lets Kettu do.
 struct PermissionsPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var devices: Int?
   @State private var pages: Int?
   @State private var failure: String?
@@ -16,6 +16,13 @@ struct PermissionsPage: View {
   }
 
   var body: some View {
+    observingProperties([
+      host.$info, host.$state, host.$bots, host.$remoteDesktopStatus, admin.$settings, admin.$details,
+      admin.$computerStatus,
+    ]) { permissionsContent }
+  }
+
+  @ViewBuilder private var permissionsContent: some View {
     Form {
       if let settings = admin.settings {
         agents(settings)
@@ -208,6 +215,10 @@ private struct AllowedList<Item: Identifiable, Extra: View>: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$state, host.$info]) { allowedContent }
+  }
+
+  @ViewBuilder private var allowedContent: some View {
     Form {
       Section { SetLeadText(text: lead) }
       Section {
@@ -249,6 +260,12 @@ struct AllowedAppsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([
+      host.$info, host.$state, admin.$settings, admin.$details, admin.$computerStatus,
+    ]) { appsContent }
+  }
+
+  @ViewBuilder private var appsContent: some View {
     let use = admin.settings?.effectiveComputerUse
     AllowedList(
       title: Text("Apps"), host: host, lead: Text("Apps agents see and use without asking."),
@@ -328,6 +345,10 @@ struct AllowedDevicesPage: View {
   private var devices: MobileDevicesModel { .of(host) }
 
   var body: some View {
+    observingProperties([devices.$devices, host.$state]) { deviceList }
+  }
+
+  @ViewBuilder private var deviceList: some View {
     AllowedList(
       title: Text("Simulators and devices"), host: host, lead: Text("Phones and simulators agents use without asking."),
       none: Text("No device is always allowed"), items: ids.map { $0.map(Item.init) },
@@ -376,6 +397,10 @@ struct PagePermissionsPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$state, host.$projects]) { consentsContent }
+  }
+
+  @ViewBuilder private var consentsContent: some View {
     AllowedList(
       title: Text("Artifact pages"), host: host,
       lead: Text("Pages that read project files or ask your agent without asking."),
@@ -453,6 +478,10 @@ struct AllowedBotToolsPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$bots]) { toolsContent }
+  }
+
+  @ViewBuilder private var toolsContent: some View {
     AllowedList(
       title: Text("MCP tools for Bots"), host: host, lead: Text("MCP tools a Bot runs without asking."),
       none: Text("No tool is always allowed"), items: items,

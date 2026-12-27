@@ -106,10 +106,9 @@ struct TaskDockField: View {
   @Binding var text: String
 
   var body: some View {
-    TextField(placeholder, text: $text, axis: .vertical)
+    KettuMultilineField(Text(placeholder), text: $text, lines: 1...5)
       .font(Typography.scaled(16, relativeTo: .callout))
       .foregroundStyle(Palette.ink)
-      .lineLimit(1...5)
       .padding(.horizontal, 13)
       .padding(.vertical, 11)
       .frame(minHeight: 44)
@@ -124,9 +123,8 @@ struct TaskNoteField: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-    TextField(placeholder, text: $text, axis: .vertical)
+    KettuMultilineField(Text(placeholder), text: $text, lines: 1...5)
       .font(.system(size: 14.5))
-      .lineLimit(1...5)
       .padding(.horizontal, 11)
       .padding(.vertical, 9)
       .frame(minHeight: 38)
@@ -154,12 +152,16 @@ private struct TaskNeedDock: View {
   private func round(_ id: String) -> RoundView? { view.rounds.first { $0.id == id } }
 
   var body: some View {
+    observingProperties([model.$busy, host.$agents]) { needDock }
+  }
+
+  @ViewBuilder private var needDock: some View {
     AnswerDock {
       DockHead {
         headLead
       } trail: {
         HStack(spacing: 10) {
-          headTrail
+          observingReads { headTrail }
           if count > 1 { DockPager(index: index, count: count) { turn($0) } }
         }
       }
@@ -281,7 +283,7 @@ private struct TaskNeedDock: View {
 
   @ViewBuilder private func review(_ round: RoundView) -> some View {
     let agent = round.by.map { host.agentName($0.agentId) } ?? String(localized: "You")
-    let outcome = Text(round.outcome ?? String(localized: "Done")).fontWeight(.medium).foregroundStyle(Palette.ink)
+    let outcome = Text(round.outcome ?? String(localized: "Done")).fontWeight(.medium).kettuTextColor(Palette.ink)
     if let said = round.note?.noteValue {
       paragraph(Text("\(agent) reported \(outcome): \(TaskText.inline(said))"))
     } else {

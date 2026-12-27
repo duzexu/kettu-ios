@@ -7,7 +7,7 @@ import SwiftUI
 struct TaskDeliveryBlock: View {
   let entry: TaskDeliveryEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var host: HostModel { model.host }
 
@@ -15,10 +15,12 @@ struct TaskDeliveryBlock: View {
     let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
     VStack(alignment: .leading, spacing: 0) {
       head
-      TaskDeliverableRows(
-        deliverables: entry.deliverables, branch: host.tasks[entry.taskId]?.branch, host: host, block: true
-      ) { artifactId, _ in
-        app.open(.artifact(hostId: host.id, id: artifactId, sheet: nil))
+      observingProperties([host.$tasks]) {
+        TaskDeliverableRows(
+          deliverables: entry.deliverables, branch: host.tasks[entry.taskId]?.branch, host: host, block: true
+        ) { artifactId, _ in
+          app.open(.artifact(hostId: host.id, id: artifactId, sheet: nil))
+        }
       }
       .padding(.top, 8)
       if let written = entry.written {
@@ -38,7 +40,7 @@ struct TaskDeliveryBlock: View {
       Image(icon: entry.status == .done ? .checkCircle : entry.status == .dropped ? .minusCircle : .xCircle)
         .font(Typography.icon(18))
         .foregroundStyle(entry.status == .done ? Palette.success : Palette.ink3)
-      Text("\(Text(ended).fontWeight(.semibold).foregroundStyle(Palette.threadInk)) · \(facts)")
+      Text("\(Text(ended).fontWeight(.semibold).kettuTextColor(Palette.threadInk)) · \(facts)")
         .threadFont(15, relativeTo: .callout)
         .foregroundStyle(Palette.threadText)
         .lineLimit(1)
@@ -75,9 +77,8 @@ struct TaskDeliveryBlock: View {
     let seconds = entry.durationMs / 1000
     let time =
       seconds < 60
-      ? Duration.seconds(seconds.rounded(.down)).formatted(.units(width: .abbreviated))
-      : Duration.seconds(seconds).formatted(
-        .units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
+      ? KettuTimeText.units(seconds.rounded(.down), width: .abbreviated)
+      : KettuTimeText.units(seconds, allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
     return Text("^[\(entry.steps) step](inflect: true) · \(time)")
   }
 }
@@ -98,6 +99,10 @@ private struct TaskDeliveryWritten: View {
   private var agent: String { host.agentName(written.agentId) }
 
   var body: some View {
+    observingProperties([task?.$view, model.entryChanges, host.$agents]) { deliveryContent }
+  }
+
+  @ViewBuilder private var deliveryContent: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("\(agent) wrote this workflow for this task, and it worked:")
         .threadFont(14, relativeTo: .callout)
@@ -110,8 +115,9 @@ private struct TaskDeliveryWritten: View {
       } else {
         RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.successEdge.opacity(0.4)).frame(height: 44)
       }
-      ViewThatFits(in: .horizontal) {
+      KettuHorizontalFit {
         HStack(spacing: 8) { buttons }
+      } narrow: {
         VStack(alignment: .leading, spacing: 8) { buttons }
       }
       .buttonStyle(.secondary(.small))

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import KettuKit
 import SwiftUI
 
@@ -129,17 +130,17 @@ enum AudioLoading {
 
 /// The one sound playing in the app, as on the desktop: starting another stops it, and so does
 /// leaving the session. No lock screen controls.
-@Observable
 final class AudioPlayback: NSObject, AVAudioPlayerDelegate {
   static let shared = AudioPlayback()
 
   /// The sound the player holds, playing or paused.
-  private(set) var current: AudioSource.Origin?
-  private(set) var playing = false
+  @KettuTracked private(set) var current: AudioSource.Origin? = nil
+  @KettuTracked private(set) var playing = false
   /// Sounds the phone read but would not play, such as Opus in Ogg on some systems.
-  private(set) var unplayable: Set<AudioSource.Origin> = []
-  private var rates: [AudioSource.Origin: Float] = [:]
-  @ObservationIgnored private var player: AVAudioPlayer?
+  @KettuTracked private(set) var unplayable: Set<AudioSource.Origin> = []
+  @KettuTracked private var rates: [AudioSource.Origin: Float] = [:]
+  private var player: AVAudioPlayer?
+  var rateChanges: ObservableObjectPublisher? { $rates }
 
   static let speeds: [Float] = [1, 1.25, 1.5, 2, 0.75]
 
@@ -240,6 +241,12 @@ struct AudioClipView: View {
   }
 
   var body: some View {
+    observingProperties([playback.$current, playback.$playing, playback.$unplayable, playback.rateChanges]) {
+      audioContent
+    }
+  }
+
+  @ViewBuilder private var audioContent: some View {
     Group {
       switch state {
       case .loading:
@@ -325,12 +332,10 @@ struct AudioClipView: View {
         HStack(spacing: 11) {
           Waveform(peaks: audio?.peaks ?? [], played: share)
             .contentShape(Rectangle())
-            .gesture(
-              SpatialTapGesture().onEnded { tap in
-                guard let audio else { return }
-                playback.seek(origin, audio, to: tap.location.x / Waveform.width(AudioLoading.bars))
-              }
-            )
+            .usageTap { point in
+              guard let audio else { return }
+              playback.seek(origin, audio, to: point.x / Waveform.width(AudioLoading.bars))
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
           if let audio {
@@ -448,7 +453,7 @@ struct FileCard: View {
       }
       Spacer(minLength: 4)
       if let share {
-        ShareLink(item: share) {
+        KettuShareLink(item: share) {
           Image(icon: .share)
             .font(Typography.icon(17))
             .foregroundStyle(Palette.iconInk)

@@ -72,6 +72,10 @@ struct FileAccessWaitingCard: View {
   }
 
   var body: some View {
+    observingReads { waitingCard }
+  }
+
+  @ViewBuilder private var waitingCard: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
         RequestHeading(agentId: model.agentId ?? "", text: headingText)
@@ -118,7 +122,7 @@ struct FileAccessWaitingCard: View {
     }
     .requestCard()
     .waitingCard(answersInDock)
-    .sensoryFeedback(.success, trigger: declined)
+    .kettuSensoryFeedback(.success, trigger: declined)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(Text("File access request"))
   }
@@ -127,7 +131,7 @@ struct FileAccessWaitingCard: View {
   private var whyText: some View {
     if let modeName {
       Text(
-        "This is macOS privacy, not \(model.agentName)’s permission mode: \(Text(verbatim: modeName).fontWeight(.semibold).foregroundStyle(Palette.ink)) is what Kettu lets \(model.agentName) do; macOS decides which files Kettu can open."
+        "This is macOS privacy, not \(model.agentName)’s permission mode: \(Text(verbatim: modeName).fontWeight(.semibold).kettuTextColor(Palette.ink)) is what Kettu lets \(model.agentName) do; macOS decides which files Kettu can open."
       )
     } else {
       Text(
@@ -271,6 +275,10 @@ struct FileAccessFallbackCard: View {
   }
 
   var body: some View {
+    observingReads { fallbackCard }
+  }
+
+  @ViewBuilder private var fallbackCard: some View {
     let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
     HStack(alignment: .top, spacing: 10) {
       Image(icon: .lock)
@@ -342,6 +350,10 @@ struct FileAccessSettledLine: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { settledLine }
+  }
+
+  @ViewBuilder private var settledLine: some View {
     AnsweredRequestLine(
       mark,
       String(localized: "Request file access"),

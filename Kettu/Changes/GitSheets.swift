@@ -32,6 +32,15 @@ struct CommitSheet: View {
   }
 
   var body: some View {
+    observingProperties(
+      [
+        model.$status, model.$moving, model.$unticked, model.uncommitted.$files,
+        model.uncommitted.$diffs,
+      ]
+    ) { commitContent }
+  }
+
+  @ViewBuilder private var commitContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerHead(title: Text("Commit"), note: Text(verbatim: status?.head.branch ?? ""))
       VStack(alignment: .leading, spacing: 0) {
@@ -96,17 +105,15 @@ struct CommitSheet: View {
   /// The message in one field: the summary line over the description, and Draft again at its corner.
   private var field: some View {
     VStack(alignment: .leading, spacing: 6) {
-      TextField("Summary", text: $subject, axis: .vertical)
+      KettuMultilineField(Text("Summary"), text: $subject, lines: 1...3)
         .font(Typography.scaled(16, .medium, relativeTo: .callout))
         .foregroundStyle(Palette.ink)
-        .lineLimit(1...3)
         .padding(.trailing, 34)
         .focused($focused)
-      TextField("Description", text: $details, axis: .vertical)
+      KettuMultilineField(Text("Description"), text: $details, lines: 1...8)
         .font(Typography.scaled(15, relativeTo: .subheadline))
         .foregroundStyle(Palette.ink2)
         .lineSpacing(3)
-        .lineLimit(1...8)
     }
     .padding(.horizontal, 12)
     .padding(.top, 11)
@@ -200,7 +207,7 @@ struct CreatePullRequestSheet: View {
   /// commits' subjects, oldest first.
   static func suggest(branch: String, subjects: [String]) -> (title: String, body: String) {
     if subjects.count == 1 { return (subjects[0], "") }
-    var name = branch.replacing(/^[^\/]+\//, with: "").replacing(/[-_]+/, with: " ")
+    var name = branch.kettuReplacing(#"^[^\/]+\/"#, with: "").kettuReplacing(#"[-_]+"#, with: " ")
       .trimmingCharacters(in: .whitespaces)
     if name.isEmpty { name = branch }
     return (
@@ -211,19 +218,21 @@ struct CreatePullRequestSheet: View {
   private var unpushed: Int { model.status?.upstream?.ahead ?? 0 }
 
   var body: some View {
+    observingProperties([model.$status]) { requestContent }
+  }
+
+  @ViewBuilder private var requestContent: some View {
     VStack(alignment: .leading, spacing: 14) {
       DrawerHead(title: Text("Create pull request"), note: footer).padding(.bottom, -14)
       VStack(alignment: .leading, spacing: 8) {
         VStack(alignment: .leading, spacing: 6) {
-          TextField("Title", text: $title, axis: .vertical)
+          KettuMultilineField(Text("Title"), text: $title, lines: 1...3)
             .font(Typography.scaled(16, .medium, relativeTo: .callout))
             .foregroundStyle(Palette.ink)
-            .lineLimit(1...3)
-          TextField("Description", text: $details, axis: .vertical)
+          KettuMultilineField(Text("Description"), text: $details, lines: 3...8)
             .font(Typography.scaled(15, relativeTo: .subheadline))
             .foregroundStyle(Palette.ink2)
             .lineSpacing(3)
-            .lineLimit(3...8)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -327,6 +336,10 @@ struct BranchSheet: View {
   @Environment(\.putAway) private var putAway
 
   var body: some View {
+    observingProperties([model.$status, model.$moving]) { branchContent }
+  }
+
+  @ViewBuilder private var branchContent: some View {
     let known = list?.branches ?? []
     let typed = query.trimmingCharacters(in: .whitespaces)
     let found = known.filter { typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed) }
@@ -367,7 +380,7 @@ struct BranchSheet: View {
           }
           .padding(.bottom, 20)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .kettuScrollKeyboardDismissal()
       }
     }
     .drawerHeight(.full)

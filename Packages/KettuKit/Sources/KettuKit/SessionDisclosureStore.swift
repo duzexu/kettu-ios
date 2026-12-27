@@ -1,10 +1,9 @@
+import Combine
 import Foundation
-import Observation
 
-@Observable
 @MainActor
 private final class DisclosureOverrideCell {
-  var value: Bool?
+  @KettuTracked var value: Bool?
 
   init(_ value: Bool? = nil) {
     self.value = value
@@ -41,6 +40,15 @@ public final class SessionDisclosureStore {
   public func toggleWorkExpanded(_ workId: String) {
     let cell = workCell(for: workId)
     cell.value = !(cell.value ?? false)
+  }
+
+  /// Pre-Observation views subscribe to the same individual cells as the native reader.
+  public func toolChanges(_ entryId: String) -> ObservableObjectPublisher? {
+    toolCell(for: entryId).$value
+  }
+
+  public func workChanges(_ workId: String) -> ObservableObjectPublisher? {
+    workCell(for: workId).$value
   }
 
   private func toolCell(for entryId: String) -> DisclosureOverrideCell {

@@ -7,6 +7,10 @@ struct HostTerminalPage: View {
   @State private var home: String?
 
   var body: some View {
+    observingProperties([host.$state]) { hostTerminal }
+  }
+
+  @ViewBuilder private var hostTerminal: some View {
     TerminalPage(host: host, cwd: home, whole: true)
       .task(id: host.state.isConnected) {
         guard home == nil, host.state.isConnected else { return }
@@ -27,7 +31,7 @@ struct TerminalPage: View {
   /// Every terminal of the computer, rather than the project's.
   var whole = false
 
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
@@ -55,6 +59,15 @@ struct TerminalPage: View {
   }
 
   var body: some View {
+    observingProperties(
+      (model?.displayChanges ?? []) + [
+        lock.stateChanges, app?.lock.stateChanges, app?.lock.$unlocking,
+        host.$terminalAllowed, host.$state, host.$info, host.$projects, host.$agents, host.$summaries,
+      ]
+    ) { pageContent }
+  }
+
+  private var pageContent: some View {
     Group {
       if let model {
         content(model)
@@ -87,20 +100,18 @@ struct TerminalPage: View {
       .foregroundStyle(Palette.ink3)
     }
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if let model, let cwd, !lock.locked {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            Task { await newTerminal(model, in: cwd) }
-          } label: {
-            if model.creating { DotMatrix(phase: .chase, size: 15, tint: Palette.ink) } else { Image(icon: .plus) }
-          }
-          .disabled(!canType || model.creating)
-          .accessibilityLabel("New terminal")
+        Button {
+          Task { await newTerminal(model, in: cwd) }
+        } label: {
+          if model.creating { DotMatrix(phase: .chase, size: 15, tint: Palette.ink) } else { Image(icon: .plus) }
         }
+        .disabled(!canType || model.creating)
+        .accessibilityLabel("New terminal")
       }
     }
-    .toolbarColorScheme(.dark, for: .navigationBar)
+    .kettuDarkNavigationBar()
     // The page is as dark as the terminal's own ground in either appearance.
     .environment(\.colorScheme, .dark)
     .task {
@@ -112,7 +123,7 @@ struct TerminalPage: View {
       openFirst(model)
       await lock.unlock(automatic: true)
     }
-    .onChange(of: host.terminalAllowed) { _, allowed in
+    .kettuOnChange(of: host.terminalAllowed) { _, allowed in
       if !allowed { turnedOff = true }
     }
     .alert("Terminal turned off", isPresented: $turnedOff) {
@@ -124,18 +135,18 @@ struct TerminalPage: View {
       lock.leave()
       model?.show(nil, in: place)
     }
-    .onChange(of: appLocked) { _, locked in
+    .kettuOnChange(of: appLocked) { _, locked in
       if lock.appLockChanged(locked) {
         Task { await lock.unlock(automatic: true) }
       }
     }
-    .onChange(of: scenePhase) { old, phase in
+    .kettuOnChange(of: scenePhase) { old, phase in
       if lock.sceneChanged(from: old, to: phase, appLocked: appLocked) {
         Task { await lock.unlock(automatic: true) }
       }
     }
-    .onChange(of: canType, initial: true) { model?.canType = canType }
-    .onChange(of: "\(cwd ?? "") \(canType)") {
+    .kettuOnChange(of: canType, initial: true) { model?.canType = canType }
+    .kettuOnChange(of: "\(cwd ?? "") \(canType)") {
       if let model, model.loaded { openFirst(model) }
     }
   }
@@ -238,7 +249,7 @@ struct TerminalPage: View {
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .onGeometryChange(for: CGSize.self) {
+      .kettuGeometry(for: CGSize.self) {
         $0.size
       } action: {
         area = $0
@@ -249,17 +260,18 @@ struct TerminalPage: View {
         controlBar(model, shown)
       }
     }
-    .onChange(of: shown?.id, initial: true) { _, id in model.show(id, in: place) }
+    .kettuOnChange(of: shown?.id, initial: true) { _, id in model.show(id, in: place) }
     .alert("Open this link?", isPresented: Binding(get: { model.link != nil }, set: { if !$0 { model.link = nil } })) {
       Button("Open") { if let link = model.link { openURL(link) } }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(model.link?.absoluteString ?? "")
     }
-    .alert("Rename the terminal", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-      TextField("Terminal name", text: $newName)
-      Button("Rename") { if let renaming { Task { await model.rename(renaming.id, to: newName) } } }
-      Button("Cancel", role: .cancel) {}
+    .kettuNameAlert(
+      "Rename the terminal", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+      text: $newName, placeholder: "Terminal name", confirm: "Rename", verbatimInput: false
+    ) {
+      if let renaming { Task { await model.rename(renaming.id, to: newName) } }
     }
     .alert("End this terminal?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
       Button("End process", role: .destructive) {
@@ -280,7 +292,7 @@ struct TerminalPage: View {
 
   private func tabs(_ model: TerminalsModel, list: [TerminalInfo], shown: TerminalInfo?) -> some View {
     ScrollViewReader { proxy in
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll(margin: 14) {
         HStack(spacing: 6) {
           ForEach(list) { info in
             TerminalTab(
@@ -296,10 +308,8 @@ struct TerminalPage: View {
           }
         }
       }
-      .scrollIndicators(.hidden)
-      .contentMargins(.horizontal, 14, for: .scrollContent)
       .frame(height: list.isEmpty ? 0 : 44)
-      .onChange(of: shown?.id) { _, id in
+      .kettuOnChange(of: shown?.id) { _, id in
         if let id { withAnimation { proxy.scrollTo(id) } }
       }
     }

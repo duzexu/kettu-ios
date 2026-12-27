@@ -47,11 +47,11 @@ enum RowEnding {
   /// The line in the branch's place: "5-hour limit reached", the error, "Cancelled".
   var line: Text {
     switch self {
-    case .limit(let limit?): Text("\(limit.label) limit reached").foregroundStyle(Palette.danger)
-    case .limit(nil): Text("Limit reached").foregroundStyle(Palette.danger)
-    case .failed(let error?): Text(verbatim: error).foregroundStyle(Palette.danger)
-    case .failed(nil): Text("Failed").foregroundStyle(Palette.danger)
-    case .cancelled: Text("Cancelled").foregroundStyle(Palette.ink2)
+    case .limit(let limit?): Text("\(limit.label) limit reached").kettuTextColor(Palette.danger)
+    case .limit(nil): Text("Limit reached").kettuTextColor(Palette.danger)
+    case .failed(let error?): Text(verbatim: error).kettuTextColor(Palette.danger)
+    case .failed(nil): Text("Failed").kettuTextColor(Palette.danger)
+    case .cancelled: Text("Cancelled").kettuTextColor(Palette.ink2)
     }
   }
 

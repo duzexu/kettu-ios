@@ -45,7 +45,7 @@ struct MarketFlowCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll {
         HStack(spacing: 0) {
           tiles
           MarketFlowEndMark(stop: false, size: 20).padding(.trailing, 28)
@@ -54,7 +54,6 @@ struct MarketFlowCard: View {
         .padding(.bottom, 6)
         .padding(.leading, 14)
       }
-      .scrollIndicators(.hidden)
       .mask {
         HStack(spacing: 0) {
           Color.black
@@ -417,7 +416,7 @@ struct MarketWorkflowSteps<Bar: View>: View {
       Text(verbatim: workflow.text(locale: WorkflowLocale.code).name),
       subtitle: Text("Version \(version) · Read-only preview")
     )
-    .contentMargins(.top, -13, for: .scrollContent)
+    .kettuListMargin(.top, -13)
     .safeAreaInset(edge: .bottom, spacing: 0) { bar }
     .ignoresSafeArea(.keyboard, edges: .bottom)
   }
@@ -444,7 +443,7 @@ private struct MarketStepChart: View {
 
   var body: some View {
     let layout = TaskFlowLayout.of(workflow) { Self.height(step($0)) }
-    ScrollView(.horizontal) {
+    FittingScrollView(axis: .horizontal, showsIndicators: false) {
       ZStack(alignment: .topLeading) {
         arrows(layout)
         ForEach(layout.edges) { edge in label(edge, layout: layout) }
@@ -482,10 +481,8 @@ private struct MarketStepChart: View {
       .frame(width: layout.width - Self.shift, alignment: .leading)
       .padding(.top, 8)
     }
-    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-    .scrollIndicators(.hidden)
     .background { MarketDots() }
-    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18, style: .continuous))
+    .clipShape(KettuUnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18))
   }
 
   private func step(_ id: String) -> WorkflowStep? { workflow.steps.first { $0.id == id } }

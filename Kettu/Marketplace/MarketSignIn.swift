@@ -4,7 +4,7 @@ import SwiftUI
 /// Signing in to a server that keeps an account: starts it on the computer, shows the code or
 /// where the browser waits, and says when it is ready. Installed first when it is new there.
 struct MarketSignInView: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: CatalogServer?
   let kept: MarketServer?
   /// Who gets a server that is installed by this.
@@ -14,7 +14,7 @@ struct MarketSignInView: View {
   /// Called in place of the ready page, to go on with the next computer.
   var next: (() -> Void)?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @Environment(\.openURL) private var openURL
 
@@ -45,6 +45,10 @@ struct MarketSignInView: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if case .ready(let account) = phase {
         if next == nil {
@@ -60,7 +64,7 @@ struct MarketSignInView: View {
       }
     }
     .onAppear { startConnect() }
-    .onChange(of: phase) { _, now in
+    .kettuOnChange(of: phase) { _, now in
       guard case .ready = now, let next else { return }
       model.connecting = nil
       next()
@@ -192,7 +196,7 @@ struct MarketSignInView: View {
           ) {
             reopenOnHost(loginId: loginId, url: url)
           }
-          .sensoryFeedback(.success, trigger: reopenFeedbackCount)
+          .kettuSensoryFeedback(.success, trigger: reopenFeedbackCount)
 
           if !url.isEmpty {
             MarketGrayCapsuleButton(
@@ -202,7 +206,7 @@ struct MarketSignInView: View {
               UIPasteboard.general.string = url
               copiedLink = true
             }
-            .sensoryFeedback(.success, trigger: copiedLink)
+            .kettuSensoryFeedback(.success, trigger: copiedLink)
           }
         } else if !url.isEmpty {
           MarketBlueCapsuleButton(
@@ -212,7 +216,7 @@ struct MarketSignInView: View {
             UIPasteboard.general.string = url
             copiedLink = true
           }
-          .sensoryFeedback(.success, trigger: copiedLink)
+          .kettuSensoryFeedback(.success, trigger: copiedLink)
         }
 
         MarketGrayCapsuleButton(title: Text(cancelButtonTitle), tint: Palette.ink2) {
@@ -320,7 +324,7 @@ struct MarketSignInView: View {
           if let url = URL(string: uri) { openURL(url) }
         }
       }
-      .sensoryFeedback(.success, trigger: copiedCode)
+      .kettuSensoryFeedback(.success, trigger: copiedCode)
 
       MarketGrayCapsuleButton(title: Text(cancelButtonTitle), tint: Palette.ink2) {
         Task { await model.cancelConnect() }
@@ -400,7 +404,7 @@ struct MarketSignInView: View {
             .background(Palette.subtle, in: Capsule())
           }
           .buttonStyle(.plain)
-          .sensoryFeedback(.success, trigger: copiedTryPrompt)
+          .kettuSensoryFeedback(.success, trigger: copiedTryPrompt)
         }
         Text(verbatim: "“\(tryPrompt)”")
           .font(Typography.scaled(14.5, relativeTo: .subheadline))
@@ -468,8 +472,8 @@ struct MarketSignInView: View {
   }
 
   private static func shortHost(_ uri: String) -> String {
-    guard let url = URL(string: uri), let host = url.host() else { return uri }
-    let path = url.path() == "/" ? "" : url.path()
+    guard let url = URL(string: uri), let host = url.kettuHost() else { return uri }
+    let path = url.kettuPath() == "/" ? "" : url.kettuPath()
     return host + path
   }
 }

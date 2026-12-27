@@ -10,13 +10,17 @@ struct LibraryScope: Hashable {
 /// The Library tab: what the agents made, the workflow tasks under way and what the Marketplace
 /// keeps, over every computer.
 struct LibraryView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.scenePhase) private var phase
   @State private var scope = LibraryScope()
   @State private var artifacts = ArtifactsModel()
   @State private var open: MarketOpen?
 
   var body: some View {
+    observingReads { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     let hosts = hosts
     let connected = hosts.filter { $0.state.isConnected }
     ScrollView {
@@ -65,7 +69,7 @@ struct LibraryView: View {
         group.addTask { await MarketFleet(connected).follow() }
       }
     }
-    .sensoryFeedback(.selection, trigger: scope)
+    .kettuSensoryFeedback(.selection, trigger: scope)
   }
 
   private func reads(_ connected: [HostModel]) -> String {
@@ -123,10 +127,10 @@ struct LibraryView: View {
 
 /// The newest artifacts in a row that scrolls sideways.
 private struct LibraryArtifacts: View {
-  let model: ArtifactsModel
+  @ObservedObject var model: ArtifactsModel
   let hosts: [HostModel]
   let project: String?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private struct Entry: Identifiable {
     let host: HostModel
@@ -137,13 +141,17 @@ private struct LibraryArtifacts: View {
   private static let few = 8
 
   var body: some View {
+    observingProperties(hosts.map { $0.$state }) { artifactSection }
+  }
+
+  @ViewBuilder private var artifactSection: some View {
     let all = entries
     DeskHeader(Text("Artifacts"), count: all.isEmpty ? nil : all.count) {
       if !all.isEmpty { DeskLink(Text("See all")) { app.open(.artifacts) } }
     }
     .padding(.top, -8)
     if !all.isEmpty {
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll(unclipped: true) {
         LazyHStack(spacing: 12) {
           ForEach(all.prefix(Self.few)) { entry in
             Button {
@@ -162,8 +170,6 @@ private struct LibraryArtifacts: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 2)
       }
-      .scrollIndicators(.hidden)
-      .scrollClipDisabled()
     } else {
       DeskCard {
         if reading {
@@ -213,9 +219,13 @@ struct CardPressStyle: ButtonStyle {
 private struct LibraryTasks: View {
   let hosts: [HostModel]
   let project: String?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { taskSection }
+  }
+
+  @ViewBuilder private var taskSection: some View {
     let all = TaskLine.all(app, on: hosts, project: project)
     let live = TaskStand.allCases.filter { $0 != .finished }.flatMap { stand in all.filter { $0.stand == stand } }
     // With nothing under way, the last ones that finished.
@@ -241,9 +251,13 @@ private struct LibraryTasks: View {
 private struct LibraryMarket: View {
   let hosts: [HostModel]
   @Binding var open: MarketOpen?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { marketSection }
+  }
+
+  @ViewBuilder private var marketSection: some View {
     let fleet = MarketFleet(hosts)
     let needs = fleet.needs
     let updates = fleet.updates
@@ -254,21 +268,23 @@ private struct LibraryMarket: View {
     }
     DeskCard {
       ForEach(needs.prefix(3)) { need in
-        DeskRow(
-          Text(verbatim: need.title),
-          note: Text(
-            verbatim: app.hosts.count > 1 && only == nil ? "\(need.line) · \(need.host.displayName)" : need.line),
-          noteLines: 2
-        ) {
-          MarketMark(art: need.art, size: 20)
-        } trail: {
-          Button(need.button) {
-            need.answer(app) { open = MarketOpen(model: need.model, sheet: $0) }
+        observingReads {
+          DeskRow(
+            Text(verbatim: need.title),
+            note: Text(
+              verbatim: app.hosts.count > 1 && only == nil ? "\(need.line) · \(need.host.displayName)" : need.line),
+            noteLines: 2
+          ) {
+            MarketMark(art: need.art, size: 20)
+          } trail: {
+            Button(need.button) {
+              need.answer(app) { open = MarketOpen(model: need.model, sheet: $0) }
+            }
+            .buttonStyle(.primary(.small)).fixedSize()
           }
-          .buttonStyle(.primary(.small)).fixedSize()
+          .onTapGesture { need.open(app) }
+          .accessibilityAction(named: Text("Open")) { need.open(app) }
         }
-        .onTapGesture { need.open(app) }
-        .accessibilityAction(named: Text("Open")) { need.open(app) }
       }
       if !updates.isEmpty {
         DeskRow(

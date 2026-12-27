@@ -85,18 +85,24 @@ struct McpRow<Lines: View, Actions: View, Trailing: View>: View {
         }
         .opacity(dim ? 0.45 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .kettuSeparatorLeading()
         .alignmentGuide(.mcpText) { $0[.leading] }
         HStack(spacing: 6) { trailing }
           .frame(maxHeight: .infinity, alignment: .center)
       }
-      Group(subviews: actions) { views in
-        if !views.isEmpty {
-          HStack(spacing: 9) { views }
-            .padding(.top, 8)
-            .opacity(dim ? 0.45 : 1)
-            .alignmentGuide(.mcpText) { $0[.leading] }
+      if #available(iOS 18.0, *) {
+        Group(subviews: actions) { views in
+          if !views.isEmpty {
+            HStack(spacing: 9) { views }
+              .padding(.top, 8)
+              .opacity(dim ? 0.45 : 1)
+              .alignmentGuide(.mcpText) { $0[.leading] }
+          }
         }
+      } else {
+        HStack(spacing: 9) { actions.padding(.top, 8) }
+          .opacity(dim ? 0.45 : 1)
+          .alignmentGuide(.mcpText) { $0[.leading] }
       }
     }
     .contentShape(Rectangle())
@@ -135,16 +141,15 @@ struct McpPath: View {
 
   var body: some View {
     // Whole folders drop out of the middle first, so the file's name and its folder stay readable.
-    ViewThatFits(in: .horizontal) {
-      ForEach(McpPath.forms(McpWords.short(path)), id: \.self) { form in
-        Text(verbatim: form).fixedSize()
-      }
-      Text(verbatim: McpWords.short(path)).truncationMode(.middle)
+    let shortened = McpWords.short(path)
+    KettuHorizontalChoices(choices: Self.forms(shortened)) { form in
+      Text(verbatim: form).tracking(-0.24).fixedSize()
+    } fallback: {
+      Text(verbatim: shortened).tracking(-0.24).truncationMode(.middle)
     }
     .font(Typography.mono(size, relativeTo: .caption))
-    .tracking(-0.24)
     .lineLimit(1)
-    .accessibilityLabel(Text(verbatim: McpWords.short(path)))
+    .accessibilityLabel(Text(verbatim: shortened))
   }
 
   /// The path whole, then with ever more folders after its first two replaced by an ellipsis,
@@ -278,6 +283,6 @@ struct McpMonoValue: View {
       .lineLimit(room > 0 && need > room && need * 0.97 <= room ? 1 : nil)
       .minimumScaleFactor(0.97)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
+      .kettuGeometry(for: CGFloat.self, of: \.size.width) { room = $0 }
   }
 }

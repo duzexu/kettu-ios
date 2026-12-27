@@ -52,10 +52,10 @@ struct ShelfItem: Identifiable {
     switch kind {
     case .plugin:
       guard let plugin else { return Text(verbatim: "") }
-      if plugin.held != nil { return Text("Its update asks for more").foregroundStyle(Palette.att) }
+      if plugin.held != nil { return Text("Its update asks for more").kettuTextColor(Palette.att) }
       switch plugin.state {
-      case .needsSetup: return Text("Needs setup").foregroundStyle(Palette.att)
-      case .error: return Text("Stopped").foregroundStyle(Palette.danger)
+      case .needsSetup: return Text("Needs setup").kettuTextColor(Palette.att)
+      case .error: return Text("Stopped").kettuTextColor(Palette.danger)
       default: break
       }
       if let status = plugin.status, !status.isEmpty { return Text(verbatim: status) }
@@ -66,14 +66,14 @@ struct ShelfItem: Identifiable {
       let check = library.state(of: server, connection: places[0].connections[server.id])
       var parts: [String] = []
       switch check {
-      case .needsSignIn?: return Text("Needs sign-in").foregroundStyle(Palette.att)
-      case .error?: return Text("Couldn't connect").foregroundStyle(Palette.danger)
+      case .needsSignIn?: return Text("Needs sign-in").kettuTextColor(Palette.att)
+      case .error?: return Text("Couldn't connect").kettuTextColor(Palette.danger)
       case .connected(let tools, _, _, _)? where tools > 0 && everywhere:
         parts.append(String(localized: "\(tools) tools"))
       default: break
       }
       if let changes = library.toolChanges[server.id] {
-        return Text("\(changes.count) tools changed").foregroundStyle(Palette.att)
+        return Text("\(changes.count) tools changed").kettuTextColor(Palette.att)
       }
       if !everywhere { parts.append(String(localized: "Only on \(names)")) }
       parts.append(Self.audience(server.agents, on: places[0], first: parts.isEmpty))
@@ -143,15 +143,20 @@ struct ShelfItem: Identifiable {
 /// The Installed side of the Marketplace: what needs the user, the updates and what the agents set
 /// up themselves, then everything installed with its switch, over the computers shown.
 struct InstalledShelf: View {
+  @ObservedObject private var themes = ThemeStore.shared
   /// The computers that are online.
   let models: [MarketplaceModel]
   let query: String
   @Binding var open: MarketOpen?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var needle: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     let fleet = MarketFleet(over: models)
     let plugins = found(.plugin)
     let servers = found(.server)
@@ -176,7 +181,7 @@ struct InstalledShelf: View {
       if needle.isEmpty {
         more
       } else if plugins.isEmpty && servers.isEmpty && skills.isEmpty && !matchesKettu {
-        ContentUnavailableView(
+        KettuUnavailableView(
           "Nothing found", image: .search, description: Text("Nothing installed matches “\(query)”.")
         )
         .formBareRow()
@@ -205,27 +210,29 @@ struct InstalledShelf: View {
     if !needs.isEmpty {
       Section {
         ForEach(needs) { need in
-          HStack(spacing: 12) {
-            Button {
-              need.open(app)
-            } label: {
-              HStack(spacing: 12) {
-                MarketRowMark(art: need.art)
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(verbatim: need.title).foregroundStyle(Palette.ink).lineLimit(1)
-                  Text(verbatim: models.count > 1 ? "\(need.detail) \(on(need))" : need.detail)
-                    .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
-                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+          observingReads {
+            HStack(spacing: 12) {
+              Button {
+                need.open(app)
+              } label: {
+                HStack(spacing: 12) {
+                  MarketRowMark(art: need.art)
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: need.title).foregroundStyle(Palette.ink).lineLimit(1)
+                    Text(verbatim: models.count > 1 ? "\(need.detail) \(on(need))" : need.detail)
+                      .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
+                      .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
               }
-              .contentShape(Rectangle())
+              .buttonStyle(.plain)
+              Button(need.button) {
+                need.answer(app) { open = MarketOpen(model: need.model, sheet: $0) }
+              }
+              .buttonStyle(.primary(.small)).fixedSize()
             }
-            .buttonStyle(.plain)
-            Button(need.button) {
-              need.answer(app) { open = MarketOpen(model: need.model, sheet: $0) }
-            }
-            .buttonStyle(.primary(.small)).fixedSize()
           }
         }
       } header: {
@@ -257,15 +264,17 @@ struct InstalledShelf: View {
           }
         }
         ForEach(finds, id: \.host.id) { model in
-          let agents = model.ownAgents.formatted(.list(type: .and))
-          line(
-            icon: .search, title: Text("\(model.ownCount) your agents set up themselves"),
-            note: models.count > 1
-              ? Text("In \(agents) on \(model.host.displayName). Bring them in and every agent can use them.")
-              : Text("In \(agents). Bring them in and every agent can use them.")
-          ) {
-            Button("Review") { open = MarketOpen(model: model, sheet: .importAll) }
-              .buttonStyle(.secondary(.small)).fixedSize()
+          observingReads {
+            let agents = model.ownAgents.formatted(.list(type: .and))
+            line(
+              icon: .search, title: Text("\(model.ownCount) your agents set up themselves"),
+              note: models.count > 1
+                ? Text("In \(agents) on \(model.host.displayName). Bring them in and every agent can use them.")
+                : Text("In \(agents). Bring them in and every agent can use them.")
+            ) {
+              Button("Review") { open = MarketOpen(model: model, sheet: .importAll) }
+                .buttonStyle(.secondary(.small)).fixedSize()
+            }
           }
         }
       }
@@ -300,7 +309,7 @@ struct InstalledShelf: View {
         NavigationLink {
           WorkflowsPage(hosts: models.map(\.host))
         } label: {
-          LabeledContent {
+          KettuLabeledContent {
             Text(workflows.count, format: .number)
           } label: {
             Label("Workflows", image: .workflowSquare)
@@ -309,9 +318,9 @@ struct InstalledShelf: View {
         NavigationLink {
           MarketThemesPage(model: model)
         } label: {
-          LabeledContent {
-            if ThemeStore.shared.brokenActiveTheme == nil {
-              Text(1 + ThemeStore.shared.installed.count, format: .number)
+          KettuLabeledContent {
+            if themes.brokenActiveTheme == nil {
+              Text(1 + themes.installed.count, format: .number)
             } else {
               Text("Couldn't load").foregroundStyle(Palette.danger)
             }
@@ -322,7 +331,7 @@ struct InstalledShelf: View {
         NavigationLink {
           MarketYouPage(model: model)
         } label: {
-          LabeledContent {
+          KettuLabeledContent {
             let waiting = model.youNeedsAttentionCount
             if waiting > 0 { Text(waiting, format: .number).foregroundStyle(Palette.att) }
           } label: {
@@ -343,9 +352,13 @@ extension MarketFleet {
 /// An installed thing's row: its page behind it, its switch at the end.
 struct ShelfRow: View {
   let item: ShelfItem
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     HStack(spacing: 12) {
       RowLink {
         page
@@ -361,8 +374,8 @@ struct ShelfRow: View {
         }
         .contentShape(Rectangle())
       }
-      Toggle(isOn: Binding(get: { item.on }, set: item.set)) { Text(verbatim: item.title) }
-        .labelsHidden()
+      Toggle(isOn: Binding(get: { item.on }, set: { item.set($0) })) { Text(verbatim: item.title) }
+        .kettuToggleLabelsHidden()
         .toggleStyle(.soft)
     }
     .task {
@@ -409,6 +422,10 @@ private struct KettuToolsRow: View {
   }
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     if let model = models.first {
       HStack(spacing: 12) {
         RowLink {
@@ -425,8 +442,8 @@ private struct KettuToolsRow: View {
           .contentShape(Rectangle())
         }
         if models.contains(where: { off($0) != nil }) {
-          Toggle(isOn: Binding(get: { models.contains(where: on) }, set: set)) { Text("Kettu tools") }
-            .labelsHidden()
+          Toggle(isOn: Binding(get: { models.contains(where: on) }, set: { set($0) })) { Text("Kettu tools") }
+            .kettuToggleLabelsHidden()
             .toggleStyle(.soft)
         }
       }
@@ -461,7 +478,7 @@ private struct KettuToolsRow: View {
 
 /// The themes installed, from the Marketplace, plugins and files.
 struct MarketThemesPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
 
   var body: some View {
     Form { InstalledThemesSection(model: model, needle: "") }
@@ -491,6 +508,11 @@ extension MarketplaceModel {
 enum InstalledList {
   /// A path with its home folder as `~`.
   static func homeShort(_ path: String) -> String {
-    path.replacing(/^(\/Users\/[^\/]+|\/home\/[^\/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\\/]|$)/, with: "~")
+    if #available(iOS 16.0, *) {
+      return path.replacing(/^(\/Users\/[^\/]+|\/home\/[^\/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\\/]|$)/, with: "~")
+    }
+    return path.replacingOccurrences(
+      of: #"^(\/Users\/[^\/]+|\/home\/[^\/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\\/]|$)"#,
+      with: "~", options: .regularExpression)
   }
 }

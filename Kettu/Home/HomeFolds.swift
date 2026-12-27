@@ -1,21 +1,27 @@
+import Combine
 import Foundation
+import KettuKit
 import Observation
+
+@available(iOS 17.0, *)
+extension HomeFolds: Observable {}
 
 /// Which parents on Home the user folded or unfolded, kept on this device alone by computer and
 /// parent. Without a choice a task is folded and a session opens while something under it runs or
 /// waits; a choice stays whatever happens under it.
-@Observable
 final class HomeFolds {
+  var changes: ObservableObjectPublisher? { $choices }
+
   private static let key = "homeFolds"
   /// Enough for every parent a person folds by hand; the oldest choices go first.
   private static let kept = 400
 
   /// The choices, the latest last.
-  private var choices: [Choice] {
+  @KettuTracked private var choices: [Choice] {
     didSet { index = Self.index(choices) }
   }
   /// Each parent's choice by its key, which Home asks for every node on every draw.
-  @ObservationIgnored private var index: [String: Bool] = [:]
+  private var index: [String: Bool] = [:]
 
   private struct Choice: Codable {
     var key: String

@@ -21,6 +21,10 @@ struct HostProjectsPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$projects, host.$state, host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let model = UIDevice.current.model
     Form {
       Section {
@@ -35,7 +39,7 @@ struct HostProjectsPage: View {
             .foregroundStyle(Palette.ink3)
         } else {
           ForEach(filteredProjects) { project in
-            NavigationLink(value: AppRoute.project(hostId: host.id, path: project.path)) {
+            KettuRouteLink(value: AppRoute.project(hostId: host.id, path: project.path)) {
               projectDetailRow(project)
             }
             .contextMenu {
@@ -53,7 +57,7 @@ struct HostProjectsPage: View {
         } label: {
           Label("Open a project…", image: .folderAdd)
             .foregroundStyle(Palette.primaryInk)
-            .fontWeight(.medium)
+            .kettuMediumWeight()
         }
         .labelStyle(TintedLabelStyle())
         .disabled(!host.state.isConnected)

@@ -1,11 +1,9 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 /// One host's memory as Settings › Memory, Bot Memory, and entry pages show it: read when a page
 /// that needs it appears, and again on `memory.changed`, `plugins.changed`, each connection, and
 /// each return to the foreground while one does. Memory is kept per host, so each host has its own.
-@Observable
 final class HostMemory {
   /// Default page size for external / paginated `memory.query` requests.
   static let pageSize = 30
@@ -21,19 +19,19 @@ final class HostMemory {
   }
 
   let host: HostModel
-  private(set) var overview: MemoryOverview?
+  @KettuTracked private(set) var overview: MemoryOverview? = nil
   /// Why the overview could not be read, as when the host is older than memory.
-  private(set) var error: String?
+  @KettuTracked private(set) var error: String? = nil
   /// The layers a page asked for, kept current while one shows.
-  private(set) var layers: [MemoryScope: Layer] = [:]
+  @KettuTracked private(set) var layers: [MemoryScope: Layer] = [:]
   /// Individual entries fetched on demand via `memory.get` (e.g. beyond the first page).
-  private(set) var singleEntries: [MemoryScope: [String: MemoryEntry]] = [:]
+  @KettuTracked private(set) var singleEntries: [MemoryScope: [String: MemoryEntry]] = [:]
   /// What the agents' own memories hold not imported yet, read while the overview says there is some.
-  private(set) var scan: MemoryImportScan?
-  private(set) var scanError: String?
+  @KettuTracked private(set) var scan: MemoryImportScan? = nil
+  @KettuTracked private(set) var scanError: String? = nil
 
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var following: Task<Void, Never>?
+  private var followers = 0
+  private var following: Task<Void, Never>?
 
   /// Weak-key map tied to HostModel lifetime so removed hosts release cleanly.
   private static let memories = NSMapTable<HostModel, HostMemory>.weakToStrongObjects()
@@ -132,7 +130,7 @@ final class HostMemory {
       following = Task { [weak self] in await self?.run() }
     }
     // Held until the page goes, which cancels this task.
-    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     followers -= 1
     if followers == 0 {
       following?.cancel()

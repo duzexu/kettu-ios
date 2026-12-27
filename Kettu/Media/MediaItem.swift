@@ -103,8 +103,12 @@ extension View {
   }
 
   /// The viewer grows from the thumbnail it opened at, and a swipe down shrinks it back.
-  func mediaZoomTransition(_ target: MediaTarget, in namespace: Namespace.ID) -> some View {
-    navigationTransition(.zoom(sourceID: target.items[target.index].source, in: namespace))
+  @ViewBuilder func mediaZoomTransition(_ target: MediaTarget, in namespace: Namespace.ID) -> some View {
+    if #available(iOS 18.0, *) {
+      navigationTransition(.zoom(sourceID: target.items[target.index].source, in: namespace))
+    } else {
+      self
+    }
   }
 }
 
@@ -113,7 +117,7 @@ private struct MediaZoomSource: ViewModifier {
   @Environment(\.mediaZoom) private var namespace
 
   func body(content: Content) -> some View {
-    if let namespace {
+    if #available(iOS 18.0, *), let namespace {
       content.matchedTransitionSource(id: item.source, in: namespace)
     } else {
       content
@@ -412,7 +416,7 @@ enum MediaLoading {
   /// 近期媒体可用性探测缓存（带短 TTL），使聊天静默探测的结果可直接复用于全屏查看器。
   private struct ProbeEntry {
     let availability: MediaAvailability
-    let recordedAt: ContinuousClock.Instant
+    let recordedAt: KettuClock.Instant
   }
 
   private struct ProbeKey: Hashable {
@@ -420,7 +424,7 @@ enum MediaLoading {
     let key: MediaItem.CanonicalKey
   }
 
-  private static let probeTTL: Duration = .seconds(60)
+  private static let probeTTL: KettuDuration = .seconds(60)
   private static var availabilityCache: [ProbeKey: ProbeEntry] = [:]
 
   static func recordAvailability(_ availability: MediaAvailability, for item: MediaItem, host: HostModel) {
@@ -479,7 +483,7 @@ enum MediaLoading {
 
   /// Marks all `.file` entries for a host stale (e.g., reconnect or return to foreground).
   @discardableResult
-  static func invalidateHost(hostId: String, minInterval: Duration = .zero) -> Bool {
+  static func invalidateHost(hostId: String, minInterval: KettuDuration = .zero) -> Bool {
     let invalidated = resourceCache.invalidateHost(hostId, minInterval: minInterval)
     if invalidated {
       availabilityCache = availabilityCache.filter { $0.key.hostId != hostId }
@@ -617,9 +621,9 @@ enum MediaLoading {
 
   /// A file named as the picture's own name, to share it as the file itself.
   nonisolated static func shareable(_ data: Data, name: String) throws -> URL {
-    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let folder = URL.kettuTemporaryDirectory.kettuAppendingLocal(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let file = folder.appending(path: name.isEmpty ? "picture" : name)
+    let file = folder.kettuAppendingLocal(path: name.isEmpty ? "picture" : name)
     try data.write(to: file)
     return file
   }

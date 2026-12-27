@@ -58,6 +58,10 @@ struct WorktreeDrawer: View {
   private var worktree: Bool { choice.inWorktree(host: place.host, project: place.project) }
 
   var body: some View {
+    observingProperties(choice.choiceChanges + [host.$state, host.$projects]) { pages }
+  }
+
+  @ViewBuilder private var pages: some View {
     Group {
       switch page {
       case .main: main
@@ -207,7 +211,7 @@ struct WorktreeDrawer: View {
       let invalid = if case .named(let name) = named { !BranchName.isValid(name) } else { false }
       let around = invalid ? Palette.dangerStrong : Palette.ink3
       Text(
-        "\(Text(verbatim: frame.before).foregroundStyle(around))\(Text(verbatim: slug))\(Text(verbatim: frame.after).foregroundStyle(around))"
+        "\(Text(verbatim: frame.before).kettuTextColor(around))\(Text(verbatim: slug))\(Text(verbatim: frame.after).kettuTextColor(around))"
       )
       .font(Typography.mono(14, relativeTo: .callout))
       .foregroundStyle(invalid ? Palette.dangerStrong : Palette.ink)
@@ -279,6 +283,10 @@ private struct WorktreeBasePage: View {
   }
 
   var body: some View {
+    observingProperties(choice.choiceChanges) { branchList }
+  }
+
+  @ViewBuilder private var branchList: some View {
     VStack(spacing: 0) {
       DrawerPageBar(title: Text("Based on"), back: done) { EmptyView() }
       SearchField(prompt: Text("Find a branch"), text: $query, raised: true)
@@ -428,6 +436,10 @@ private struct WorktreeBranchPage: View {
   }
 
   var body: some View {
+    observingProperties(choice.choiceChanges) { branchForm }
+  }
+
+  @ViewBuilder private var branchForm: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerPageBar(title: Text("Branch name"), back: { if !invalid { done() } }) {
         GlassButton(.check, label: "Done", action: done).disabled(invalid).opacity(invalid ? 0.4 : 1)
@@ -485,7 +497,7 @@ private struct WorktreeBranchPage: View {
       text = choice.slug ?? ""
       focused = true
     }
-    .onChange(of: text) {
+    .kettuOnChange(of: text) {
       let slug = text.trimmingCharacters(in: .whitespaces)
       choice.slug = slug.isEmpty ? nil : slug
     }
@@ -495,16 +507,12 @@ private struct WorktreeBranchPage: View {
 /// The branches' list, which scrolls once the drawer is pulled up.
 private struct BranchScroll<Content: View>: View {
   @ViewBuilder let content: Content
-  @Environment(\.drawerPulledUp) private var pulledUp
 
   var body: some View {
-    ScrollView {
+    DrawerScroll {
       VStack(alignment: .leading, spacing: 0) { content }
         .padding(.bottom, 16)
     }
-    .scrollIndicators(.hidden)
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollDisabled(!pulledUp)
-    .scrollDismissesKeyboard(.immediately)
+    .kettuFittingKeyboardDismissal(immediately: true)
   }
 }

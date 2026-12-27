@@ -3,9 +3,11 @@ import KettuKit
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension PairingModel: Observable {}
+
 /// One pairing, from a scanned or pasted code to the host's answer. The connection it makes is
 /// the host's channel once the host adds this device.
-@Observable
 final class PairingModel {
   enum Step {
     case scanning
@@ -17,20 +19,20 @@ final class PairingModel {
     case added(HostModel)
   }
 
-  private(set) var step = Step.scanning
+  @KettuTracked private(set) var step = Step.scanning
   /// The last text read was no pairing code.
-  private(set) var notACode = false
+  @KettuTracked private(set) var notACode = false
   /// The local network note, shown once before the first direct connection.
-  var showsLocalNetworkNote = false
+  @KettuTracked var showsLocalNetworkNote = false
   /// Goes up whenever scanning starts over, so a code still in view is read again.
-  private(set) var scans = 0
+  @KettuTracked private(set) var scans = 0
 
-  @ObservationIgnored let app: AppModel
+  let app: AppModel
   /// The code being paired with, kept for trying it again.
-  private(set) var code: PairingCode?
+  @KettuTracked private(set) var code: PairingCode? = nil
   /// A pending 8-character short code kept so Retry can re-attempt redemption after network errors.
-  private var pendingShortCode: String?
-  @ObservationIgnored private var task: Task<Void, Never>?
+  @KettuTracked private var pendingShortCode: String? = nil
+  private var task: Task<Void, Never>?
 
   init(app: AppModel) {
     self.app = app
@@ -126,14 +128,14 @@ final class PairingModel {
   }
 
   /// Signs in to Kettu, as a code with relays alone needs, then pairs again with the same code.
-  func signIn(using session: WebAuthenticationSession) {
+  func signIn(using session: KettuWebAuthenticationSession) {
     Task {
       if await app.account.signIn(using: session).account != nil { connect() }
     }
   }
 
   /// Signs out of this account and in to the computer's, then pairs again with the same code.
-  func switchAccount(using session: WebAuthenticationSession) {
+  func switchAccount(using session: KettuWebAuthenticationSession) {
     Task {
       await app.account.signOut()
       if await app.account.signIn(using: session).account != nil { connect() }

@@ -20,7 +20,7 @@ struct ProjectSessionRow: View, Equatable {
   let request: OpenRequest?
   /// Under its Bot's row, which says whose it is.
   var underBot = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.host === rhs.host && lhs.summary == rhs.summary && lhs.part == rhs.part && lhs.line == rhs.line
@@ -30,6 +30,10 @@ struct ProjectSessionRow: View, Equatable {
   private var ending: RowEnding? { part == .rest ? RowEnding(summary) : nil }
 
   var body: some View {
+    observingProperties([host.$state, host.$info]) { sessionRow }
+  }
+
+  @ViewBuilder private var sessionRow: some View {
     HomeSessionRow(host: host, summary: summary) {
       Row(
         title: Text(verbatim: summary.shownTitle), clock: clock,
@@ -48,7 +52,7 @@ struct ProjectSessionRow: View, Equatable {
           case .running: doing
           case .rest: SessionFacts(host: host, summary: summary, ending: ending?.line, inProject: true)
           }
-          if part != .rest, let bot = summary.bot { fromBot(bot) }
+          if part != .rest, let bot = summary.bot { observingReads { fromBot(bot) } }
         }
       }
     }
@@ -137,9 +141,13 @@ struct ProjectBotWorkRow: View {
   let row: HomeRow
   let open: Bool
   let toggle: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { botRow }
+  }
+
+  @ViewBuilder private var botRow: some View {
     if let ref = row.botRef {
       let updated = row.nodes.first?.updatedAt ?? 0
       Button(action: toggle) {
@@ -199,6 +207,10 @@ struct ProjectTaskRow: View {
   let part: ProjectPart
 
   var body: some View {
+    observingProperties([host.$state]) { taskRow }
+  }
+
+  @ViewBuilder private var taskRow: some View {
     HomeTaskRow(host: host, task: task) {
       Row(
         title: Text(verbatim: task.title),

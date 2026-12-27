@@ -14,7 +14,7 @@ struct RequestDock: View {
   let computer: String
   /// The session's folder, which files are named within.
   var folder: String?
-  let drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   /// Which request this is of how many wait, for the pager.
   var page: (index: Int, count: Int)?
   /// Moves to the request before or after.
@@ -65,7 +65,7 @@ struct RequestDock: View {
       }
     }
     .disabled(!connected)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .gesture(swipe, including: (page?.count ?? 0) > 1 ? .all : .subviews)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(Text("Request"))
@@ -174,7 +174,7 @@ extension OpenRequest {
     let isPart = words[1].allSatisfy { $0.isLetter || $0 == "-" }
     let name = isPart ? "\(first) \(words[1])" : String(first)
     return Text(
-      "Run \(Text(verbatim: name).font(Typography.mono(14.5, relativeTo: .subheadline)).foregroundStyle(Palette.ink))")
+      "Run \(Text(verbatim: name).font(Typography.mono(14.5, relativeTo: .subheadline)).kettuTextColor(Palette.ink))")
   }
 }
 
@@ -261,7 +261,7 @@ struct StepDots: View {
 /// The field for a question's answer in the user's own words: white on the control tint, ringed in
 /// the control blue; dots for a secret.
 struct AnswerField: View {
-  @Bindable var draft: QuestionDraft
+  @ObservedObject var draft: QuestionDraft
   var secret = false
   var focused: FocusState<Bool>.Binding
 
@@ -271,7 +271,7 @@ struct AnswerField: View {
       if secret {
         SecureField("Your answer", text: text)
       } else {
-        TextField("Your answer", text: text, axis: .vertical).lineLimit(1...5)
+        KettuMultilineField(Text("Your answer"), text: text, lines: 1...5)
       }
     }
     .font(Typography.scaled(16, relativeTo: .callout))
@@ -308,7 +308,7 @@ struct DockCountdown: View {
 /// into a field over the keyboard, and Skip or Back beside Next, or Submit on the last.
 private struct QuestionDock<Pager: View>: View {
   let tool: ToolEntry
-  @Bindable var draft: QuestionDraft
+  @ObservedObject var draft: QuestionDraft
   let answerer: RequestAnswerer
   @ViewBuilder let pager: Pager
   @Binding var answered: Int
@@ -405,8 +405,8 @@ private struct QuestionDock<Pager: View>: View {
         .disabled(draft.isLast && draft.givenCount == 0)
       }
     }
-    .sensoryFeedback(.selection, trigger: picked)
-    .onChange(of: draft.writing) { _, writing in focused = writing }
+    .kettuSensoryFeedback(.selection, trigger: picked)
+    .kettuOnChange(of: draft.writing) { _, writing in focused = writing }
   }
 
   private var hint: Text {
@@ -417,7 +417,7 @@ private struct QuestionDock<Pager: View>: View {
   }
 
   private func options(_ question: PendingQuestion) -> some View {
-    ScrollView {
+    FittingScrollView {
       VStack(spacing: 6) {
         ForEach(Array(question.options.enumerated()), id: \.offset) { offset, choice in
           let selected = draft.choices[draft.current, default: []].contains(offset)
@@ -471,7 +471,6 @@ private struct QuestionDock<Pager: View>: View {
         }
       }
     }
-    .scrollBounceBehavior(.basedOnSize)
     .frame(maxHeight: 330)
     .fixedSize(horizontal: false, vertical: true)
   }
@@ -501,7 +500,7 @@ private struct QuestionDock<Pager: View>: View {
 /// building, and Keep planning…, which turns the dock into a field for what should change.
 private struct PlanDock<Pager: View>: View {
   let tool: ToolEntry
-  @Bindable var drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   let answerer: RequestAnswerer
   let agentName: String
   @ViewBuilder let pager: Pager
@@ -541,8 +540,7 @@ private struct PlanDock<Pager: View>: View {
       }
     } content: {
       if writing {
-        TextField("What should change?", text: note, axis: .vertical)
-          .lineLimit(1...5)
+        KettuMultilineField(Text("What should change?"), text: note, lines: 1...5)
           .font(Typography.scaled(16, relativeTo: .callout))
           .foregroundStyle(Palette.ink)
           .focused($focused)

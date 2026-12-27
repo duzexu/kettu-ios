@@ -43,7 +43,7 @@ public enum ArtifactPaths {
       decoded.hasPrefix(versionPrefix)
     else { return nil }
     let after = decoded.dropFirst(versionPrefix.count)
-    guard let slash = after.firstIndex(of: "/"), after[..<slash].wholeMatch(of: /[1-9][0-9]{0,8}/) != nil,
+    guard let slash = after.firstIndex(of: "/"), after[..<slash].kettuWholeMatch(of: #"[1-9][0-9]{0,8}"#) != nil,
       let version = Int(after[..<slash])
     else { return nil }
     let rest = String(after[after.index(after: slash)...])
@@ -53,8 +53,8 @@ public enum ArtifactPaths {
     let pages = query.filter { $0.name == "page" }
     guard pages.count <= 1 else { return nil }
     if let raw = pages.first?.value {
-      guard path == entry, let match = raw.wholeMatch(of: /(0|[1-9][0-9]{0,3})\.([1-9][0-9]{0,3})/),
-        let group = Int(match.1), let index = Int(match.2)
+      guard path == entry, let match = raw.kettuWholeMatch(of: #"(0|[1-9][0-9]{0,3})\.([1-9][0-9]{0,3})"#),
+        let group = Int(match[1]), let index = Int(match[2])
       else { return nil }
       served.page = Served.Page(group: group, index: index)
     }

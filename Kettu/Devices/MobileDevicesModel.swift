@@ -1,18 +1,17 @@
+import Combine
 import KettuKit
-import Observation
 import SwiftUI
 
 /// A host's mobile devices while the host is on the device: what the host can run, its devices
 /// and which session holds each, and the stream of the one on screen. It outlives the device
 /// view, so the channel's one stream of device events is read once.
-@Observable
 final class MobileDevicesModel {
   private struct Entry {
     weak var host: HostModel?
     let model: MobileDevicesModel
   }
 
-  @ObservationIgnored private static var models: [ObjectIdentifier: Entry] = [:]
+  private static var models: [ObjectIdentifier: Entry] = [:]
 
   /// The host's model, made the first time; it asks the host what it can run once connected.
   static func of(_ host: HostModel) -> MobileDevicesModel {
@@ -26,24 +25,28 @@ final class MobileDevicesModel {
 
   let client: MobileDeviceClient
   let listWatcher: MobileDeviceListWatcher
-  private(set) var environment: MobileDeviceEnvironment?
+  @KettuTracked private(set) var environment: MobileDeviceEnvironment? = nil
   /// Every device on the host, as it last listed them.
-  private(set) var devices: [MobileDevice] = []
+  @KettuTracked private(set) var devices: [MobileDevice] = []
   /// Whether the host lets this device use its mobile devices: nil until it answers, false for a
   /// host without a device host or one that does not let devices use it.
-  private(set) var offered: Bool?
-  private(set) var connection: ConnectionState = .connecting
+  @KettuTracked private(set) var offered: Bool? = nil
+  @KettuTracked private(set) var connection: ConnectionState = .connecting
   /// The device each session is opening, booting it first when it is off.
-  private(set) var opening: [String: String] = [:]
-  var error: String?
+  @KettuTracked private(set) var opening: [String: String] = [:]
+  @KettuTracked var error: String? = nil
   /// The device each session shows.
-  private var selection: [String: String] = [:]
+  @KettuTracked private var selection: [String: String] = [:]
   /// The stream on screen, at most one.
-  private(set) var stream: DeviceStream?
+  @KettuTracked private(set) var stream: DeviceStream? = nil
 
-  @ObservationIgnored private var task: Task<Void, Never>?
-  @ObservationIgnored private var resuming = false
-  @ObservationIgnored private var loading = false
+  var displayChanges: [ObservableObjectPublisher?] {
+    [$environment, $devices, $offered, $connection, $opening, $error, $selection, $stream]
+  }
+
+  private var task: Task<Void, Never>?
+  private var resuming = false
+  private var loading = false
 
   private init(
     channel: any HostChannel, messages: AsyncStream<ChannelMessage>, listWatcher: MobileDeviceListWatcher

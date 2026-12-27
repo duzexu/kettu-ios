@@ -21,7 +21,7 @@ struct RailSlot<Mark: View>: View {
       .frame(width: Self.width, height: 44)
       .overlay(alignment: .leading) {
         if using {
-          UnevenRoundedRectangle(bottomTrailingRadius: 2, topTrailingRadius: 2).fill(Palette.control)
+          KettuUnevenRoundedRectangle(bottomTrailingRadius: 2, topTrailingRadius: 2).fill(Palette.control)
             .frame(width: 3, height: 18)
         }
       }
@@ -52,13 +52,11 @@ struct ComputerRail<Slots: View>: View {
 
   var body: some View {
     ScrollViewReader { reader in
-      ScrollView {
+      FittingScrollView(showsIndicators: false) {
         VStack(spacing: 3) { slots }
           .padding(.top, 16)
           .padding(.bottom, 10)
       }
-      .scrollIndicators(.hidden)
-      .scrollBounceBehavior(.basedOnSize)
       .onAppear { if let start { reader.scrollTo(start) } }
     }
     .frame(width: RailSlot<EmptyView>.width)

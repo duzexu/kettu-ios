@@ -181,10 +181,10 @@ extension HostClient {
       }
     }
     let safeName = name.isEmpty ? FilePath.name(path) : name
-    let folder = FileManager.default.temporaryDirectory.appending(
+    let folder = FileManager.default.temporaryDirectory.kettuAppendingLocal(
       path: "kettu-dl-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let fileURL = folder.appending(path: safeName)
+    let fileURL = folder.kettuAppendingLocal(path: safeName)
     FileManager.default.createFile(atPath: fileURL.path, contents: nil)
     let handle = try FileHandle(forWritingTo: fileURL)
     defer { try? handle.close() }

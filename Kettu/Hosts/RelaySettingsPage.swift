@@ -6,7 +6,7 @@ import SwiftUI
 /// its relays to itself; the regions, and how fast each is, are its owner's to choose from here.
 struct RelaySettingsPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var ownForm: OwnRelayForm?
   @State private var confirm: Confirmation?
   @State private var failure: String?
@@ -29,6 +29,10 @@ struct RelaySettingsPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$state, admin.$details, admin.$settings]) { observingReads { relayContent } }
+  }
+
+  @ViewBuilder private var relayContent: some View {
     Form {
       if let settings = admin.settings, let status = admin.remote {
         Section {
@@ -60,21 +64,19 @@ struct RelaySettingsPage: View {
       }
     }
     .formPage(Text("Relay"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if admin.details?.relayMeasure == true, admin.settings?.remote.kettuRelayEnabled == true {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            measure()
-          } label: {
-            if measuring { DotMatrix(phase: .fetch, size: 15, tint: Palette.ink) } else { Image(icon: .refresh) }
-          }
-          .disabled(measuring || !host.state.isConnected)
-          .accessibilityLabel("Measure again")
+        Button {
+          measure()
+        } label: {
+          if measuring { DotMatrix(phase: .fetch, size: 15, tint: Palette.ink) } else { Image(icon: .refresh) }
         }
+        .disabled(measuring || !host.state.isConnected)
+        .accessibilityLabel("Measure again")
       }
     }
     .sheet(item: $ownForm) { form in
-      NavigationStack { OwnRelayPage(host: host, form: form) }
+      KettuNavigationStack { OwnRelayPage(host: host, form: form) }
     }
     .confirmation($confirm)
     .failureAlert($failure)

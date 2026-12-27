@@ -8,6 +8,10 @@ struct BotSettingsPage: View {
   let page: BotSettingsRoute.Tab
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if let bot = host.bot(botId) {
       switch page {
       case .about: BotAboutView(host: host, botId: botId)
@@ -60,6 +64,10 @@ struct BotIdentityPage: View {
   private var changed: Bool { trimmedName != bot.name || handle != bot.handle || summary != bot.description }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         Button {
@@ -95,7 +103,7 @@ struct BotIdentityPage: View {
         )
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .onChange(of: handle) { _, next in
+        .kettuOnChange(of: handle) { _, next in
           let clean = BotDisplay.sanitizeHandleInput(next)
           if clean != next { handle = clean }
         }
@@ -107,7 +115,9 @@ struct BotIdentityPage: View {
         HStack {
           Text("Role")
           Spacer()
-          NavigationLink(value: AppRoute.botSettings(BotSettingsRoute(hostId: host.id, botId: bot.id, tab: .role))) {
+          KettuRouteLink(
+            value: AppRoute.botSettings(BotSettingsRoute(hostId: host.id, botId: bot.id, tab: .role)), indicator: false
+          ) {
             Text(bot.roleMarkdown.isEmpty ? "Write" : "Edit").fontWeight(.regular).foregroundStyle(Palette.primaryInk)
           }
           .buttonStyle(.plain)
@@ -119,7 +129,7 @@ struct BotIdentityPage: View {
       }
     }
     .botPage(Text("Identity"), bot: bot, on: host)
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
         Button("Save", action: save).disabled(!changed || trimmedName.isEmpty || saving || !online)
@@ -136,8 +146,7 @@ struct BotIdentityPage: View {
     HStack(spacing: 0) {
       Text(title).foregroundStyle(Palette.ink)
       Spacer(minLength: 16)
-      TextField(title, text: text, prompt: Text(verbatim: ""), axis: .vertical)
-        .lineLimit(1...3)
+      KettuMultilineField(Text(title), text: text, prompt: Text(verbatim: ""), lines: 1...3)
         .multilineTextAlignment(.trailing)
         .focused($typing)
         .font(Typography.scaled(15, relativeTo: .subheadline))
@@ -213,6 +222,10 @@ struct BotRolePage: View {
   let bot: BotView
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     BotRoleEditor(name: bot.name, role: bot.roleMarkdown, online: host.state.isConnected) { text in
       do {
         _ = try await host.updateBot(bot.id, changes: BotChanges(roleMarkdown: text))
@@ -261,7 +274,7 @@ struct BotRoleEditor: View {
           TextEditor(text: $text)
             .font(Typography.mono(14.5, relativeTo: .callout))
             .foregroundStyle(Palette.ink)
-            .scrollContentBackground(.hidden)
+            .kettuEditorBackground()
             .focused($typing)
             .padding(.horizontal, 11)
             .padding(.vertical, 8)
@@ -315,6 +328,10 @@ struct BotAgentPage: View {
   private var entry: AgentOptions? { host.agentOptions.first { $0.agentId == bot.agentId } }
 
   var body: some View {
+    observingProperties([host.$agentOptions, host.$agents, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let models = entry?.config.first { $0.category == .model && !$0.isBoolean }
     let model = (bot.model?.isEmpty == false ? bot.model : nil) ?? models?.stringValue
     let effort = entry?.effortOption(for: model)
@@ -453,6 +470,10 @@ struct BotOthersPage: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let partners = partners
     let others = host.bots.filter { $0.id != bot.id }
     Form {
@@ -541,6 +562,10 @@ struct BotGuardrailsPage: View {
   let bot: BotView
 
   var body: some View {
+    observingProperties([host.$botChannels]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section("How far each caller goes") {
         rule("You", "Its chats, your phone and linked direct messages", .user, value: String(localized: "By grants"))
@@ -582,7 +607,7 @@ struct BotGuardrailsPage: View {
   private func rule(
     _ title: LocalizedStringKey, _ note: LocalizedStringKey?, _ icon: ImageResource, value: String? = nil
   ) -> some View {
-    LabeledContent {
+    KettuLabeledContent {
       if let value { Text(verbatim: value).fixedSize() }
     } label: {
       TwoLineLabel(title: Text(title), note: note.map { Text($0) }, icon: icon)
@@ -598,6 +623,10 @@ struct BotNotificationsPage: View {
   let bot: BotView
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         row(
@@ -634,6 +663,10 @@ struct BotLimitsPage: View {
   let bot: BotView
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section { BotLead(text: Text("All unlimited until you set one.")) }
       Section {
@@ -696,6 +729,10 @@ struct BotHomePage: View {
   private var others: [BotHostTarget] { host.botTargets.filter { !$0.isSelf && $0.hostId != nil } }
 
   var body: some View {
+    observingProperties([host.$botRequests, host.$botTargets, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         HStack(spacing: 12) {
@@ -765,7 +802,7 @@ struct BotLifecyclePage: View {
   let host: HostModel
   let bot: BotView
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var exporting = false
   @State private var exported: SharedFileItem?
   @State private var deleting = false
@@ -774,6 +811,10 @@ struct BotLifecyclePage: View {
   private var online: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         Toggle(isOn: Binding(get: { bot.paused }, set: { host.setBotPaused(bot.id, paused: $0) })) {
@@ -786,7 +827,7 @@ struct BotLifecyclePage: View {
             turnedAway = true
           } label: {
             ChevronRow {
-              LabeledContent {
+              KettuLabeledContent {
                 Text(calls, format: .number)
               } label: {
                 Label("Turned away while paused", image: .history)
@@ -798,7 +839,7 @@ struct BotLifecyclePage: View {
         Button(action: export) {
           ChevronRow {
             TwoLineLabel(
-              title: Text(exporting ? "Exporting…" : "Export…").foregroundStyle(Palette.ink),
+              title: Text(exporting ? "Exporting…" : "Export…").kettuTextColor(Palette.ink),
               note: Text("Chats, memory, role and workspace as a .zip"), icon: .download)
           }
         }
@@ -811,7 +852,7 @@ struct BotLifecyclePage: View {
           HStack(spacing: 12) {
             Image(icon: .trash).font(Typography.icon(19)).foregroundStyle(Palette.iconInk).frame(width: 22)
             BotRowText(
-              Text("Delete \(bot.name)…").foregroundStyle(Palette.danger),
+              Text("Delete \(bot.name)…").kettuTextColor(Palette.danger),
               note: Text(
                 "Its chats, memory and workspace go with it. Sessions it opened stay in their projects."))
           }

@@ -5,6 +5,7 @@ import SwiftUI
 /// pin, read state, rename and notifications, fork and New sub-session, its pull request and the
 /// resume command, the archives and Delete last.
 struct HomeSessionMenu: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   let host: HostModel
   let summary: SessionSummary
   /// Sessions hang under it: Archive all and Archive only this session stand side by side.
@@ -12,11 +13,15 @@ struct HomeSessionMenu: View {
   let rename: () -> Void
   let archive: () -> Void
   let delete: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @Environment(\.openURL) private var openURL
 
   var body: some View {
+    observingReads { menuItems }
+  }
+
+  @ViewBuilder private var menuItems: some View {
     if summary.isBotWork, let botRef = summary.bot, let resolved = app.resolveBot(for: botRef, fallbackHost: host) {
       Section {
         Button {
@@ -63,7 +68,7 @@ struct HomeSessionMenu: View {
           Label("Rename…", image: .edit)
         }
       }
-      if let muted = NotificationsModel.shared.states[host.id]?.choices.muted.contains(summary.id) {
+      if let muted = notificationModel.states[host.id]?.choices.muted.contains(summary.id) {
         Button {
           Task { try? await NotificationsModel.shared.setMuted(!muted, session: summary.id, on: host) }
         } label: {
@@ -130,7 +135,7 @@ struct HomeSessionMenu: View {
           }
         }
       }
-      Button("Delete…", image: .trash, role: .destructive, action: delete)
+      Button("Delete…", image: .trash, role: .destructive) { delete() }
         .destructiveMenuIcon()
     }
   }
@@ -216,19 +221,18 @@ private struct RenameSessionAlert: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .alert("Rename session", isPresented: $isPresented) {
-        TextField("Title", text: $title)
-        Button("Cancel", role: .cancel) {}
-        Button("Rename") {
-          let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
-          Task {
-            do { try await host.client.rename(summary.id, title: text.isEmpty ? nil : text) } catch {
-              host.actionError = host.words(for: error)
-            }
+      .kettuNameAlert(
+        "Rename session", isPresented: $isPresented, text: $title, placeholder: "Title",
+        confirm: "Rename", verbatimInput: false
+      ) {
+        let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+          do { try await host.client.rename(summary.id, title: text.isEmpty ? nil : text) } catch {
+            host.actionError = host.words(for: error)
           }
         }
       }
-      .onChange(of: isPresented) { _, now in if now { title = summary.title ?? "" } }
+      .kettuOnChange(of: isPresented) { _, now in if now { title = summary.title ?? "" } }
   }
 }
 
@@ -245,7 +249,7 @@ struct ArchiveAsk: Identifiable {
 /// Cancel.
 struct ArchiveSheet: View {
   let ask: ArchiveAsk
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var work: [String: RunningWork] = [:]
 
@@ -303,7 +307,7 @@ struct ArchiveSheet: View {
       .padding(.top, 16)
       Spacer(minLength: 0)
     }
-    .presentationDetents([.medium, .large])
+    .kettuSheetSizes(includesMedium: true)
     .kettuSheet()
     .task {
       let ids = ask.kids.map(\.id)

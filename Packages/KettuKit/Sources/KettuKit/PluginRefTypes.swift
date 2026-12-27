@@ -329,10 +329,10 @@ public enum PluginMention {
 
   /// A mention word: letters and digits with `.`, `_`, `#`, `/` and `-` between them, so that it
   /// ends where a sentence's punctuation begins.
-  private static var valid: Regex<Substring> { /[\p{L}\p{N}](?:[\p{L}\p{N}._#\/-]*[\p{L}\p{N}])?/ }
+  private static var valid: StaticString { #"[\p{L}\p{N}](?:[\p{L}\p{N}._#\/-]*[\p{L}\p{N}])?"# }
 
   private static func isWord(_ text: String) -> Bool {
-    text.count <= wordLimit && text.wholeMatch(of: valid) != nil
+    text.count <= wordLimit && text.kettuWholeMatch(of: valid) != nil
   }
 
   /// The word an item is written as: its own when it is one, else made of its id, else its title.
@@ -341,8 +341,8 @@ public enum PluginMention {
       if let candidate, isWord(candidate) { return candidate }
     }
     let made = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-      .replacing(/[^\p{L}\p{N}._#\/-]+/, with: "-")
-    let cut = String(made.prefix(wordLimit)).replacing(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/, with: "")
+      .kettuReplacing(#"[^\p{L}\p{N}._#\/-]+"#, with: "-")
+    let cut = String(made.prefix(wordLimit)).kettuReplacing(#"^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$"#, with: "")
     return isWord(cut) ? cut : "item"
   }
 }
@@ -361,18 +361,18 @@ public struct PluginLinkPattern: Hashable, Sendable {
   let segments: [Segment]
   let rest: Bool
 
-  private static var hostName: Regex<Substring> { /(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/ }
-  private static var literal: Regex<Substring> { /[A-Za-z0-9._~%:@!$&'()+,;=-]+/ }
-  private static var captureName: Regex<Substring> { /[a-z][a-zA-Z0-9_]{0,31}/ }
+  private static var hostName: StaticString { #"(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"# }
+  private static var literal: StaticString { #"[A-Za-z0-9._~%:@!$&'()+,;=-]+"# }
+  private static var captureName: StaticString { #"[a-z][a-zA-Z0-9_]{0,31}"# }
 
   /// Reads a pattern; nil when it is not one.
   public init?(_ text: String) {
     guard text.count <= 200, text.hasPrefix("https://") else { return nil }
     let tail = String(text.dropFirst("https://".count))
-    guard tail.firstMatch(of: /[?#\s\\]/) == nil else { return nil }
+    guard tail.kettuFirstMatch(of: #"[?#\s\\]"#) == nil else { return nil }
     let slash = tail.firstIndex(of: "/")
     let host = (slash.map { String(tail[..<$0]) } ?? tail).lowercased()
-    guard host.wholeMatch(of: Self.hostName) != nil else { return nil }
+    guard host.kettuWholeMatch(of: Self.hostName) != nil else { return nil }
     let path = slash.map { String(tail[tail.index(after: $0)...]) } ?? ""
     var parts = path.isEmpty ? [] : path.components(separatedBy: "/")
     if parts.count > 1, parts.last == "" { parts.removeLast() }
@@ -388,11 +388,13 @@ public struct PluginLinkPattern: Hashable, Sendable {
         segments.append(.any)
       } else if part.hasPrefix("{"), part.hasSuffix("}") {
         let name = String(part.dropFirst().dropLast())
-        guard name.wholeMatch(of: Self.captureName) != nil, names.insert(name).inserted, names.count <= 8 else {
+        guard name.kettuWholeMatch(of: Self.captureName) != nil, names.insert(name).inserted, names.count <= 8 else {
           return nil
         }
         segments.append(.capture(name))
-      } else if !part.isEmpty, part != ".", part != "..", part.count <= 100, part.wholeMatch(of: Self.literal) != nil {
+      } else if !part.isEmpty, part != ".", part != "..", part.count <= 100,
+        part.kettuWholeMatch(of: Self.literal) != nil
+      {
         segments.append(.literal(part))
       } else {
         return nil
@@ -449,14 +451,14 @@ public struct PluginToolName: Hashable, Sendable {
   /// The tool's own name as words: "Summary".
   public let tool: String
 
-  private static var shape: Regex<(Substring, Substring, Substring)> {
-    /([a-z0-9_]{1,24})__([a-z][a-z0-9_]{0,23})/
+  private static var shape: StaticString {
+    #"([a-z0-9_]{1,24})__([a-z][a-z0-9_]{0,23})"#
   }
 
   public init?(_ name: String) {
-    guard let match = name.wholeMatch(of: Self.shape) else { return nil }
-    plugin = Self.words(String(match.1))
-    tool = Self.words(String(match.2))
+    guard let match = name.kettuWholeMatch(of: Self.shape) else { return nil }
+    plugin = Self.words(String(match[1]))
+    tool = Self.words(String(match[2]))
   }
 
   private static func words(_ name: String) -> String {

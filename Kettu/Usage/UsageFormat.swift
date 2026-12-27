@@ -30,8 +30,13 @@ nonisolated enum UsageFormat {
       return safe == safe.rounded() && safe < 100
         ? safe.formatted(.currency(code: "USD").presentation(.narrow).precision(.fractionLength(0))) : usd(safe)
     }
-    let sign = 0.formatted(.currency(code: "USD").presentation(.narrow).precision(.fractionLength(0))).replacing(
-      "0", with: "")
+    let zero = 0.formatted(.currency(code: "USD").presentation(.narrow).precision(.fractionLength(0)))
+    let sign: String
+    if #available(iOS 16.0, *) {
+      sign = zero.replacing("0", with: "")
+    } else {
+      sign = zero.replacingOccurrences(of: "0", with: "")
+    }
     return sign.trimmingCharacters(in: .whitespaces) + figure(safe)
   }
 
@@ -84,8 +89,7 @@ nonisolated enum UsageFormat {
   /// Time left in its two largest units: "42 min", "2 hr, 40 min", "1 day, 5 hr".
   static func timeLeft(_ ms: Double) -> String {
     let seconds = max(60, GeometrySafety.nonNegativeFinite(ms) / 1000)
-    return Duration.seconds(seconds).formatted(
-      .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
+    return KettuTimeText.units(seconds, allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
   }
 
   /// "Oct 21", with the year when it is not this one.
@@ -161,15 +165,16 @@ nonisolated enum UsageFormat {
 
   /// Time left in its two largest units, as short as a card's line: "4d 23h", "2h 14m", "24m".
   static func left(_ ms: Double) -> String {
-    Duration.seconds(max(60, GeometrySafety.nonNegativeFinite(ms) / 1000)).formatted(
-      .units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2))
+    KettuTimeText.units(
+      max(60, GeometrySafety.nonNegativeFinite(ms) / 1000), allowed: [.days, .hours, .minutes], width: .narrow,
+      maximumUnitCount: 2)
   }
 
   /// Time until a reset credit runs out: whole days from a day on, "21 days", else `left`.
   static func daysLeft(_ ms: Double) -> String {
     let safe = GeometrySafety.nonNegativeFinite(ms)
     guard safe >= 86_400_000 else { return left(safe) }
-    return Duration.seconds(safe / 1000).formatted(.units(allowed: [.days], width: .wide, fractionalPart: .hide))
+    return KettuTimeText.units(safe / 1000, allowed: [.days], width: .wide)
   }
 
   /// "Dec 12, 14:05".
@@ -356,10 +361,10 @@ extension UsageFormat {
 
 extension PlanLimitDisplayMode {
   /// Short segmented-control label matching desktop's `planView.used` and `planView.left`.
-  var shortLabel: LocalizedStringResource {
+  var shortLabel: Text {
     switch self {
-    case .used: LocalizedStringResource("Plan limit display: Used", defaultValue: "Used")
-    case .left: LocalizedStringResource("Plan limit display: Left", defaultValue: "Left")
+    case .used: Text.usageLabel("Plan limit display: Used", defaultValue: "Used")
+    case .left: Text.usageLabel("Plan limit display: Left", defaultValue: "Left")
     }
   }
 

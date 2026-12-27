@@ -4,7 +4,7 @@ import SwiftUI
 /// Sessions the agents kept outside Kettu on a computer, by project, to bring in several at once.
 struct ImportSessionsPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var found: [FoundSession]?
   @State private var cursor: String?
   @State private var readingMore = false
@@ -27,6 +27,10 @@ struct ImportSessionsPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$state, host.$projects, host.$agents]) { importContent }
+  }
+
+  @ViewBuilder private var importContent: some View {
     Form {
       Section {
         Text("Sessions you started in a terminal. They go on here; the originals stay.")
@@ -80,8 +84,8 @@ struct ImportSessionsPage: View {
           .padding(.bottom, 24)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: notice) {
-            AccessibilityNotification.Announcement(notice).post()
-            try? await Task.sleep(for: .seconds(4))
+            kettuAnnounce(notice)
+            try? await Task.kettuSleep(for: .seconds(4))
             withAnimation { self.notice = nil }
           }
       }
@@ -95,7 +99,7 @@ struct ImportSessionsPage: View {
 
   private func chips(_ found: [FoundSession]) -> some View {
     let harnesses = Dictionary(grouping: found, by: \.harnessId).mapValues(\.count).sorted { $0.value > $1.value }
-    return ScrollView(.horizontal) {
+    return KettuHorizontalScroll(margin: 16) {
       HStack(spacing: 8) {
         FilterChip(title: Text("All \(max(total, found.count))"), on: filter == .all, large: true) {
           filter = .all
@@ -124,8 +128,6 @@ struct ImportSessionsPage: View {
       }
       .padding(.vertical, 2)
     }
-    .scrollIndicators(.hidden)
-    .contentMargins(.horizontal, 16, for: .scrollContent)
   }
 
   private func groups(_ found: [FoundSession]) -> [Group] {
@@ -200,7 +202,7 @@ struct ImportSessionsPage: View {
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(on ? .isSelected : [])
-    .sensoryFeedback(.selection, trigger: on)
+    .kettuSensoryFeedback(.selection, trigger: on)
   }
 
   private func title(_ session: FoundSession) -> String {

@@ -27,6 +27,7 @@ extension EnvironmentValues {
   @Entry var formWideIcons = false
 }
 
+@available(iOS 18.0, *)
 extension ContainerValues {
   @Entry var formBare = false
   @Entry var formRowInsets: EdgeInsets?
@@ -40,7 +41,11 @@ struct FormFootnoteMark<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) { content }.containerValue(\.formFootnote, true)
+    if #available(iOS 18.0, *) {
+      VStack(alignment: .leading, spacing: 4) { content }.containerValue(\.formFootnote, true)
+    } else {
+      FormFootnote { content }
+    }
   }
 }
 
@@ -56,7 +61,7 @@ private struct HeroTopEdge<Mark: View>: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .onScrollGeometryChange(for: [Bool].self) {
+      .kettuScrollGeometry(for: [Bool].self) {
         let y = $0.contentOffset.y + $0.contentInsets.top
         return [y > 6, y > 44]
       } action: { _, now in
@@ -111,12 +116,14 @@ extension View {
     _ title: Text, computer host: HostModel, density: FormDensity = .regular, wideIcons: Bool = false
   ) -> some View {
     formPage(title, density: density, wideIcons: wideIcons) {
-      HStack(spacing: 4) {
-        HostIcon(host.info, size: 11, relativeTo: .caption)
-        Text(verbatim: host.displayName).lineLimit(1)
+      observingReads {
+        HStack(spacing: 4) {
+          HostIcon(host.info, size: 11, relativeTo: .caption)
+          Text(verbatim: host.displayName).lineLimit(1)
+        }
+        .font(Typography.scaled(12.5, relativeTo: .caption))
+        .foregroundStyle(Palette.ink3)
       }
-      .font(Typography.scaled(12.5, relativeTo: .caption))
-      .foregroundStyle(Palette.ink3)
     }
   }
 
@@ -127,16 +134,26 @@ extension View {
 
   /// A `Form` drawn as the kit's groups on the gray ground.
   func deskForm(_ density: FormDensity = .regular, wideIcons: Bool = false) -> some View {
-    formStyle(DeskFormStyle())
-      .scrollContentBackground(.hidden)
-      .background {
-        Palette.desk.ignoresSafeArea()
-        ThemeBackgroundLayer(region: .window).ignoresSafeArea()
+    Group {
+      if #available(iOS 16.0, *) {
+        formStyle(DeskFormStyle())
+          .scrollContentBackground(.hidden)
+          .labeledContentStyle(FormValueStyle())
+      } else {
+        self.font(density.font)
+          .textCase(nil)
+          .kettuPlainListBackground()
+          .environment(\.defaultMinListRowHeight, density.minHeight)
+          .environment(\.kettuFormValues, true)
       }
-      .labelStyle(FormRowLabelStyle())
-      .labeledContentStyle(FormValueStyle())
-      .environment(\.formDensity, density)
-      .environment(\.formWideIcons, wideIcons)
+    }
+    .background {
+      SurfaceGround(desk: true).ignoresSafeArea()
+      ThemeBackgroundLayer(region: .window).ignoresSafeArea()
+    }
+    .labelStyle(FormRowLabelStyle())
+    .environment(\.formDensity, density)
+    .environment(\.formWideIcons, wideIcons)
   }
 
   /// A row drawn on the page itself, such as a page's centered head, within the cards' margins.
@@ -145,28 +162,75 @@ extension View {
       .listRowBackground(Color.clear)
       .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
       .listRowSeparator(.hidden)
-      .containerValue(\.formBare, true)
+      .kettuFormBare()
+  }
+
+  @ViewBuilder func kettuFormBare() -> some View {
+    if #available(iOS 18.0, *) {
+      containerValue(\.formBare, true)
+    } else {
+      self
+    }
   }
 
   /// A form row's own padding inside its card, in place of the density's.
-  func formRowInsets(_ insets: EdgeInsets) -> some View {
-    containerValue(\.formRowInsets, insets)
+  @ViewBuilder func formRowInsets(_ insets: EdgeInsets) -> some View {
+    if #available(iOS 18.0, *) {
+      containerValue(\.formRowInsets, insets)
+    } else {
+      listRowInsets(insets)
+    }
   }
 
   /// A form row's own ground inside its card, such as a tinted warning.
-  func formRowFill(_ fill: Color) -> some View {
-    containerValue(\.formRowFill, fill)
+  @ViewBuilder func formRowFill(_ fill: Color) -> some View {
+    if #available(iOS 18.0, *) {
+      containerValue(\.formRowFill, fill)
+    } else {
+      listRowBackground(Palette.card.overlay(fill))
+    }
   }
 }
 
 /// A `Form` as the kit's groups. Each section becomes its label, a card of its rows and its
 /// footnote, as rows of a plain list, so the cards take the kit's radius and ring.
+@available(iOS 16.0, *)
 struct DeskFormStyle: FormStyle {
   func makeBody(configuration: Configuration) -> some View {
-    DeskFormList(content: configuration.content)
+    if #available(iOS 18.0, *) {
+      DeskFormList(content: configuration.content)
+    } else {
+      GroupedDeskForm(content: configuration.content)
+    }
   }
 }
 
+// Section and row enumeration arrived in iOS 18. Preserve the original List
+// hierarchy on 16 and 17 so links, pickers, swipes and editable rows stay native.
+@available(iOS 16.0, *)
+private struct GroupedDeskForm<Content: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
+  let content: Content
+  @Environment(\.formDensity) private var density
+  @Environment(\.kettuAnchoredBottomBarHeight) private var anchoredBottomBarHeight
+
+  var body: some View {
+    let pad = density.padding
+    List {
+      content
+        .font(density.font)
+        .listRowInsets(EdgeInsets(top: pad, leading: 14, bottom: pad, trailing: 14))
+        .listRowBackground(surfaceColors.card)
+        .listRowSeparatorTint(surfaceColors.line)
+    }
+    .listStyle(.insetGrouped)
+    .textCase(nil)
+    .environment(\.defaultMinListRowHeight, density.minHeight)
+    .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: 28 + anchoredBottomBarHeight) }
+  }
+}
+
+@available(iOS 18.0, *)
 private struct DeskFormList<Content: View>: View {
   let content: Content
   @Environment(\.kettuAnchoredBottomBarHeight) private var anchoredBottomBarHeight
@@ -179,6 +243,7 @@ private struct DeskFormList<Content: View>: View {
             Color.clear.frame(height: index == 0 ? 10 : 22).formPlainRow(EdgeInsets())
           } else {
             FormSectionLabel { section.header }
+              .formPlainRow(EdgeInsets(top: 22, leading: 32, bottom: 8, trailing: 32))
           }
           FormCard(rows: section.content)
           if !section.footer.isEmpty {
@@ -193,6 +258,17 @@ private struct DeskFormList<Content: View>: View {
   }
 }
 
+extension Text {
+  /// Keep mixed-case product and device names inside the iOS 15 Form header.
+  @ViewBuilder func kettuFormHeading() -> some View {
+    if #available(iOS 16.0, *) {
+      self
+    } else {
+      FormSectionLabel { self.textCase(nil) }
+    }
+  }
+}
+
 /// A section's label (`.group-h`): 13.5 points, medium, in the tertiary gray.
 private struct FormSectionLabel<Content: View>: View {
   @ViewBuilder var content: Content
@@ -204,18 +280,18 @@ private struct FormSectionLabel<Content: View>: View {
       .textCase(nil)
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityAddTraits(.isHeader)
-      .formPlainRow(EdgeInsets(top: 22, leading: 32, bottom: 8, trailing: 32))
   }
 }
 
 /// A section's footnote (`.group-f`): 13 points in the tertiary gray, 8 points under the card.
 private struct FormFootnote<Content: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   @ViewBuilder var content: Content
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) { content }
       .font(Typography.scaled(13, relativeTo: .footnote))
-      .foregroundStyle(Palette.ink3)
+      .foregroundStyle(surfaceColors.ink3)
       .lineSpacing(2)
       .frame(maxWidth: .infinity, alignment: .leading)
       .formPlainRow(EdgeInsets(top: 8, leading: 32, bottom: 0, trailing: 32))
@@ -223,6 +299,7 @@ private struct FormFootnote<Content: View>: View {
 }
 
 /// A section's rows on one card; a bare row breaks the card around it.
+@available(iOS 18.0, *)
 private struct FormCard: View {
   let rows: SubviewsCollection
   @Environment(\.formDensity) private var density
@@ -256,6 +333,7 @@ private struct FormCard: View {
   }
 }
 
+@available(iOS 18.0, *)
 extension FormCard {
   fileprivate static func breaks(_ row: Subview) -> Bool {
     row.containerValues.formBare || row.containerValues.formFootnote
@@ -264,6 +342,7 @@ extension FormCard {
 
 /// One row's share of a card (`.group`): radius from the active theme (built-in 18) at the
 /// card's ends, the hairline ring with its soft shadow, and no edge where it meets the next row.
+@available(iOS 18.0, *)
 private struct FormCardSlice: View {
   let first: Bool
   let last: Bool
@@ -296,33 +375,96 @@ extension View {
 /// A form row's label (`.frow`): the icon in the icon gray at 20 points in its column, 12 points
 /// before the title; the divider under the row starts 2 points before the title.
 struct FormRowLabelStyle: LabelStyle {
+  @Environment(\.kettuPalette) private var surfaceColors
   @Environment(\.formWideIcons) private var wide
   @ScaledMetric(relativeTo: .callout) private var iconSize: CGFloat = 20
 
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 12) {
       configuration.icon
-        .foregroundStyle(Palette.iconInk)
+        .foregroundStyle(surfaceColors.iconInk)
         .font(.system(size: iconSize - 1))
         .frame(width: iconSize, height: iconSize)
         .padding(.horizontal, wide ? 5 : 1)
-      configuration.title
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] - (wide ? 0 : 2) }
+      if #available(iOS 16.0, *) {
+        configuration.title
+          .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] - (wide ? 0 : 2) }
+      } else {
+        configuration.title
+      }
     }
   }
 }
 
 /// A form row's value (`.frow .val`): 15 points in the secondary gray at the row's end.
+@available(iOS 16.0, *)
 struct FormValueStyle: LabeledContentStyle {
   func makeBody(configuration: Configuration) -> some View {
+    FormValueRow(label: configuration.label, content: configuration.content)
+  }
+}
+
+private extension EnvironmentValues {
+  @Entry var kettuFormValues = false
+}
+
+/// Share the exact same typography and spacing with FormValueStyle on iOS 15.
+private struct FormValueRow<Label: View, Content: View>: View {
+  let label: Label
+  let content: Content
+  @Environment(\.kettuPalette) private var surfaceColors
+
+  var body: some View {
     HStack(spacing: 0) {
-      configuration.label.layoutPriority(1)
+      label.layoutPriority(1)
       Spacer(minLength: 12)
-      configuration.content
+      content
         .font(Typography.scaled(15, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink2)
+        .foregroundStyle(surfaceColors.ink2)
         .lineLimit(1)
     }
+  }
+}
+
+/// LabeledContent requires iOS 16. Outside a styled form the value
+/// inherits the surrounding font and uses the secondary foreground.
+struct KettuLabeledContent<Content: View, Label: View>: View {
+  @ViewBuilder var content: Content
+  @ViewBuilder var label: Label
+  @Environment(\.kettuFormValues) private var formValues
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      LabeledContent {
+        content
+      } label: {
+        label
+      }
+    } else if formValues {
+      FormValueRow(label: label, content: content)
+    } else {
+      HStack {
+        label
+        Spacer()
+        content.foregroundStyle(.secondary)
+      }
+    }
+  }
+}
+
+extension KettuLabeledContent where Label == Text {
+  init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+    self.init(content: content, label: { Text(title) })
+  }
+
+  init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
+    self.init(content: content, label: { Text(verbatim: String(title)) })
+  }
+}
+
+extension KettuLabeledContent where Label == Text, Content == Text {
+  init(_ title: LocalizedStringKey, value: String) {
+    self.init(title) { Text(verbatim: value) }
   }
 }
 
@@ -330,11 +472,13 @@ struct FormValueStyle: LabeledContentStyle {
 struct CountedHeader: View {
   let title: Text
   let count: Int
+  var kerning: CGFloat = 0
 
   var body: some View {
     HStack(spacing: 6) {
-      title
-      Text(count, format: .number).monospacedDigit().fontWeight(.regular).foregroundStyle(Palette.faint)
+      title.kerning(kerning)
+      Text(count, format: .number).kerning(kerning).monospacedDigit().fontWeight(.regular).foregroundStyle(
+        Palette.faint)
     }
     .accessibilityElement(children: .combine)
   }
@@ -365,7 +509,7 @@ struct OutLink: View {
 
   var body: some View {
     Link(destination: url) {
-      LabeledContent {
+      KettuLabeledContent {
         HStack(spacing: 6) {
           if let value { value }
           Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
@@ -425,12 +569,13 @@ struct MenuValue: View {
 
 /// A destructive action alone in its section, centered in red.
 struct DestructiveRow: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let title: Text
   let action: () -> Void
 
   var body: some View {
     Button(role: .destructive, action: action) {
-      title.foregroundStyle(Palette.dangerStrong).frame(maxWidth: .infinity)
+      title.foregroundStyle(surfaceColors.dangerStrong).frame(maxWidth: .infinity)
     }
   }
 }
@@ -455,8 +600,9 @@ struct TwoLineLabel: View {
 
 /// A row that stands in while its section reads from a computer or the account.
 struct FormLoadingRow: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var body: some View {
-    DotMatrix(phase: .chase, size: 18, tint: Palette.ink3)
+    DotMatrix(phase: .chase, size: 18, tint: surfaceColors.ink3)
       .frame(maxWidth: .infinity)
       .accessibilityLabel(Text("Loading"))
   }

@@ -1,5 +1,6 @@
 import KettuKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A drawn block in a reply: the picture bare on the thread, centered, with quiet bare icon
 /// actions at its top right (no floating card or drop shadow).
@@ -103,7 +104,7 @@ private struct DiagramFailureView: View {
           UIPasteboard.general.string = code
           copied = true
         }
-        .sensoryFeedback(.selection, trigger: copied)
+        .kettuSensoryFeedback(.selection, trigger: copied)
       }
       .padding(.leading, 12)
       .padding(.trailing, 4)
@@ -294,10 +295,14 @@ struct MermaidBlockView: View {
       UIPasteboard.general.string = code
       copied = true
     }
-    .sensoryFeedback(.selection, trigger: copied)
+    .kettuSensoryFeedback(.selection, trigger: copied)
   }
 
   var body: some View {
+    observingReads { renderedBlock }
+  }
+
+  @ViewBuilder private var renderedBlock: some View {
     let drawn = BlockRenderer.shared.drawn[key]
     let failed: String? = if case .failed(let message, _) = drawn { message } else { nil }
     Group {
@@ -335,7 +340,7 @@ struct MermaidBlockView: View {
     .task(id: key) { await BlockRenderer.shared.keepAlive(key) }
     .fullScreenCover(isPresented: $viewing) {
       if case .image(let image, _, _, _) = drawn {
-        DiagramViewer(image: image, code: code, title: Text("Diagram"))
+        DiagramViewer(image: image, code: code, title: String(localized: "Diagram"))
       }
     }
   }
@@ -346,7 +351,7 @@ struct MermaidBlockView: View {
 private struct DiagramViewer: View {
   let image: UIImage
   let code: String
-  let title: Text
+  let title: String
   var paperBackdrop = false
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -360,7 +365,7 @@ private struct DiagramViewer: View {
   @State private var saveError: String?
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       Group {
         if source {
           ScrollView([.horizontal, .vertical]) {
@@ -393,6 +398,7 @@ private struct DiagramViewer: View {
           ) {
             source.toggle()
           }
+          .kettuBarIcon()
           if !source {
             Button {
               Task { await saveToPhotos() }
@@ -408,8 +414,9 @@ private struct DiagramViewer: View {
             }
             .disabled(saving)
             .accessibilityLabel(saved ? Text("Saved to Photos") : Text("Save to Photos"))
+            .kettuBarIcon()
           }
-          ShareLink(item: Image(uiImage: image), preview: SharePreview(title, image: Image(uiImage: image)))
+          KettuImageShareLink(image: image, title: title).kettuBarIcon()
         }
       }
       .overlay(alignment: .bottom) {
@@ -451,7 +458,11 @@ private struct DiagramViewer: View {
       photoToast = MarketToast(text: String(localized: "Saved to Photos"), ok: true)
       savedResetTask?.cancel()
       savedResetTask = Task {
-        try? await Task.sleep(for: .seconds(1.8))
+        if #available(iOS 16.0, *) {
+          try? await Task.sleep(for: .seconds(1.8))
+        } else {
+          try? await Task.sleep(nanoseconds: 1_800_000_000)
+        }
         guard !Task.isCancelled else { return }
         saved = false
       }
@@ -489,6 +500,10 @@ struct MathBlockView: View {
   }
 
   var body: some View {
+    observingReads { renderedBlock }
+  }
+
+  @ViewBuilder private var renderedBlock: some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     Group {
       switch BlockRenderer.shared.drawn[key] {
@@ -496,8 +511,9 @@ struct MathBlockView: View {
         let formula = Image(uiImage: image).resizable().frame(width: size.width, height: size.height)
           .padding(.horizontal, 36)
         // Centered when it fits; a wider one scrolls sideways.
-        ViewThatFits(in: .horizontal) {
+        KettuHorizontalFit {
           formula
+        } narrow: {
           ScrollView(.horizontal, showsIndicators: false) { formula }
         }
         .frame(maxWidth: .infinity)
@@ -539,7 +555,7 @@ struct MathSource: View {
 
   var body: some View {
     let (fine, wrong) = Self.split(tex, at: start)
-    Text("\(Text(verbatim: fine))\(Text(verbatim: wrong).foregroundStyle(Palette.dangerStrong))")
+    Text("\(Text(verbatim: fine))\(Text(verbatim: wrong).kettuTextColor(Palette.dangerStrong))")
       .font(Typography.mono(13, relativeTo: .footnote))
       .foregroundStyle(Palette.ink)
   }
@@ -571,6 +587,10 @@ struct SvgBlockView: View {
   }
 
   var body: some View {
+    observingReads { renderedBlock }
+  }
+
+  @ViewBuilder private var renderedBlock: some View {
     let drawn = BlockRenderer.shared.drawn[key]
     Group {
       if case .failed(let message, _) = drawn {
@@ -626,7 +646,7 @@ struct SvgBlockView: View {
         DiagramViewer(
           image: image,
           code: code,
-          title: title.map { Text(verbatim: $0) } ?? Text("SVG image"),
+          title: title ?? String(localized: "SVG image"),
           paperBackdrop: usePaper
         )
       }
@@ -634,7 +654,7 @@ struct SvgBlockView: View {
   }
 
   private func share(_ drawn: BlockRenderer.Drawn?, tint: Color) -> some View {
-    ShareLink(item: SvgFile(code: code, name: fileName(drawn)), preview: SharePreview(fileName(drawn))) {
+    KettuFileShareLink(item: SvgFile(code: code, name: fileName(drawn)), preview: fileName(drawn)) {
       Image(icon: .share).font(Typography.icon(15))
         .foregroundStyle(tint)
         .frame(width: 30, height: 30)
@@ -657,14 +677,14 @@ struct SvgBlockView: View {
 }
 
 /// An SVG block's text, shared as a file of its own.
-private struct SvgFile: Transferable {
+private nonisolated struct SvgFile: KettuFileExport {
   let code: String
   let name: String
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .svg) { file in
-      SentTransferredFile(try TemporaryFiles.write(Data(file.code.utf8), name: file.name))
-    }
+  static let contentType: UTType = .svg
+
+  func file() async throws -> URL {
+    try TemporaryFiles.write(Data(code.utf8), name: name)
   }
 }
 
@@ -682,10 +702,10 @@ enum InlineMath {
         .accessibilityLabel(Text(verbatim: tex))
     case .failed(_, let start):
       let (fine, wrong) = MathSource.split(tex, at: start)
-      return Text("\(Text(verbatim: fine))\(Text(verbatim: wrong).foregroundStyle(Palette.dangerStrong))")
+      return Text("\(Text(verbatim: fine))\(Text(verbatim: wrong).kettuTextColor(Palette.dangerStrong))")
         .font(Typography.mono(13.5, relativeTo: .callout))
     case nil:
-      return Text(verbatim: tex).font(Typography.mono(13.5, relativeTo: .callout)).foregroundStyle(Palette.ink3)
+      return Text(verbatim: tex).font(Typography.mono(13.5, relativeTo: .callout)).kettuTextColor(Palette.ink3)
     }
   }
 

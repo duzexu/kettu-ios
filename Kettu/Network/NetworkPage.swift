@@ -1,15 +1,20 @@
+import Combine
 import KettuKit
 import SwiftUI
 
 /// How this device reaches every computer: a live picture of the routes, then each computer with
 /// the ways it is reached in order, and the relays.
 struct NetworkPage: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var timing = RouteTiming()
 
   private var model: String { UIDevice.current.model }
 
   var body: some View {
+    observingProperties([timing.$measuring, timing.timeChanges]) { observingReads { networkContent } }
+  }
+
+  @ViewBuilder private var networkContent: some View {
     let hosts = app.hosts
     Form {
       if hosts.isEmpty {
@@ -27,22 +32,24 @@ struct NetworkPage: View {
         }
         Section {
           ForEach(hosts) { host in
-            NavigationLink(value: AppRoute.manage(host.id, .connection)) {
-              LabeledContent {
-                if host.isAway || host.wasRemoved {
-                  Text("Offline")
-                } else if let time = timing.text(host, app) {
-                  Text(verbatim: time).monospacedDigit()
-                }
-              } label: {
-                Label {
-                  VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: host.displayName).lineLimit(1)
-                    Text(verbatim: host.routesInOrder(app)).font(Typography.facts).foregroundStyle(Palette.ink3)
-                      .lineLimit(2)
+            KettuRouteLink(value: AppRoute.manage(host.id, .connection)) {
+              observingReads {
+                KettuLabeledContent {
+                  if host.isAway || host.wasRemoved {
+                    Text("Offline")
+                  } else if let time = timing.text(host, app) {
+                    Text(verbatim: time).monospacedDigit()
                   }
-                } icon: {
-                  HostIcon(host.info, size: 20)
+                } label: {
+                  Label {
+                    VStack(alignment: .leading, spacing: 1) {
+                      Text(verbatim: host.displayName).lineLimit(1)
+                      Text(verbatim: host.routesInOrder(app)).font(Typography.facts).foregroundStyle(Palette.ink3)
+                        .lineLimit(2)
+                    }
+                  } icon: {
+                    HostIcon(host.info, size: 20)
+                  }
                 }
               }
             }
@@ -52,9 +59,9 @@ struct NetworkPage: View {
         }
       }
       Section {
-        NavigationLink(value: AppRoute.you(.connection)) {
-          LabeledContent {
-            if let relays { relays }
+        KettuRouteLink(value: AppRoute.you(.connection)) {
+          KettuLabeledContent {
+            observingReads { if let relays { relays } }
           } label: {
             Label("Relays", image: .relay)
           }
@@ -63,7 +70,7 @@ struct NetworkPage: View {
     }
     .formPage(Text("Network"), subtitle: subtitle)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button {
           Task { await timing.measure(hosts) }
         } label: {
@@ -105,10 +112,11 @@ struct NetworkPage: View {
 }
 
 /// How long each computer takes to answer this device, measured when the page opens and on asking.
-@MainActor @Observable
+@MainActor
 final class RouteTiming {
-  private(set) var measuring = false
-  private var times: [String: Int] = [:]
+  @KettuTracked private(set) var measuring = false
+  @KettuTracked private var times: [String: Int] = [:]
+  var timeChanges: ObservableObjectPublisher? { $times }
 
   /// The best of three small requests to each connected computer.
   func measure(_ hosts: [HostModel]) async {
@@ -122,7 +130,7 @@ final class RouteTiming {
         group.addTask {
           var best: Int?
           for _ in 0..<3 {
-            let clock = ContinuousClock()
+            let clock = KettuClock()
             let start = clock.now
             guard (try? await client.hostDetails()) != nil else { break }
             let took = clock.now - start
@@ -254,7 +262,7 @@ private struct NetworkMap: View {
 
   let hosts: [HostModel]
   let timing: RouteTiming
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @ScaledMetric(relativeTo: .caption) private var boxHeight: CGFloat = 52
   @State private var width: CGFloat = 370
 
@@ -270,6 +278,10 @@ private struct NetworkMap: View {
   }
 
   var body: some View {
+    observingProperties([timing.timeChanges]) { observingReads { mapContent } }
+  }
+
+  @ViewBuilder private var mapContent: some View {
     let plan = plan()
     ZStack(alignment: .topLeading) {
       ForEach(plan.lines) { line in
@@ -282,12 +294,14 @@ private struct NetworkMap: View {
         label(line)
       }
       ForEach(plan.relays) { box(relay: $0.stop).frame(width: $0.width).position($0.center) }
-      ForEach(plan.computers) { box(host: $0.host).frame(width: $0.width).position($0.center) }
+      ForEach(plan.computers) { computer in
+        observingReads { box(host: computer.host) }.frame(width: computer.width).position(computer.center)
+      }
       device.frame(width: plan.deviceWidth).position(plan.device)
     }
     .frame(height: plan.height)
     .frame(maxWidth: .infinity)
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.size.width
     } action: {
       width = $0

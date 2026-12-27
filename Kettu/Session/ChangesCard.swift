@@ -11,6 +11,10 @@ struct ChangesCard: View {
   @State private var all = false
 
   var body: some View {
+    observingProperties([model.$folder, model.$wholeFailed]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let ranked = files.sorted { $0.added + $0.removed > $1.added + $1.removed }
     let shown = all ? ranked : Array(ranked.prefix(3))
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -97,7 +101,7 @@ struct ChangesCard: View {
     } label: {
       HStack(spacing: 8) {
         Image(icon: .file).font(Typography.icon(15)).foregroundStyle(Palette.iconInk).accessibilityHidden(true)
-        Text("\(Text(verbatim: folder).foregroundStyle(Palette.threadMuted))\(Text(verbatim: name))")
+        Text("\(Text(verbatim: folder).kettuTextColor(Palette.threadMuted))\(Text(verbatim: name))")
           .font(Typography.mono(13, relativeTo: .footnote))
           .tracking(-0.26)
           .foregroundStyle(Palette.threadInk)
@@ -226,7 +230,7 @@ struct CompactDiff: View {
       }
       .font(Typography.mono(12, relativeTo: .caption))
     }
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.size.width
     } action: { next in
       if abs(next - width) > 0.5 { width = next }

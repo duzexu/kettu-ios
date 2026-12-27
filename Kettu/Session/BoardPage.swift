@@ -8,6 +8,10 @@ struct BoardPage: View {
   let session: SessionModel
 
   var body: some View {
+    observingReads { board }
+  }
+
+  @ViewBuilder private var board: some View {
     BoardList(session: session)
       .panelPage(Text("Board"), subtitle: Self.summary(session.host, session: session))
   }
@@ -38,6 +42,10 @@ struct BoardDrawer: View {
   @State private var task: String?
 
   var body: some View {
+    observingReads { drawerContent }
+  }
+
+  @ViewBuilder private var drawerContent: some View {
     VStack(spacing: 0) {
       if let task {
         DrawerHead(title: Text("Background command"), back: { self.task = nil })
@@ -57,7 +65,7 @@ struct BoardList: View {
   let session: SessionModel
   /// Shows a command's page in the drawer; pushed when there is none.
   var openTask: ((String) -> Void)?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var details = SubSessionDetails()
   @State private var asks = PendingAsks()
@@ -71,6 +79,12 @@ struct BoardList: View {
   private var tasks: [KettuKit.BackgroundTask] { session.session?.background ?? [] }
 
   var body: some View {
+    observingProperties(
+      asks.changes + [details.$details, host.$summaries, host.$state, host.$info, session.$session]
+    ) { requestContent }
+  }
+
+  @ViewBuilder private var requestContent: some View {
     let agents = host.subagents(of: session.id)
     let waiting = agents.filter(\.needsAnswer)
     let running = agents.filter { !$0.needsAnswer && $0.isLive }
@@ -117,7 +131,7 @@ struct BoardList: View {
       }
       .padding(.bottom, 24)
     }
-    .scrollDisabled(!pulledUp)
+    .kettuScrollEnabled(pulledUp)
     .task(id: SubSessionDetails.key(host, running)) { await details.refresh(host, running) }
     .task(id: asks.key(waiting.map { AskSource(host: host, sessionId: $0.id, changedAt: $0.updatedAt) })) {
       await asks.refresh(waiting.map { AskSource(host: host, sessionId: $0.id, changedAt: $0.updatedAt) })
@@ -230,7 +244,7 @@ struct BoardList: View {
   private func groupHead(icon: ImageResource, _ title: Text, count: Int, failed: Int) -> some View {
     HStack(spacing: 8) {
       Image(icon: icon).font(Typography.icon(16)).foregroundStyle(Palette.iconInk)
-      Text("\(title)  \(Text(count, format: .number).foregroundStyle(Palette.faint).fontWeight(.regular))")
+      Text("\(title)  \(Text(count, format: .number).kettuTextColor(Palette.faint).fontWeight(.regular))")
         .font(Typography.scaled(14.5, .medium, relativeTo: .subheadline))
         .foregroundStyle(Palette.ink)
       Spacer(minLength: 0)
@@ -375,6 +389,10 @@ private struct StopTask: View {
   @State private var stopping = false
 
   var body: some View {
+    observingProperties([session.host.$state]) { stopButton }
+  }
+
+  @ViewBuilder private var stopButton: some View {
     DangerStop {
       stopping = true
       Task {
@@ -406,11 +424,17 @@ struct BackgroundTaskPage: View {
   private var task: KettuKit.BackgroundTask? { session.session?.background?.first { $0.id == taskId } }
 
   var body: some View {
+    observingProperties([
+      session.$session, session.$folder, session.$summary, session.$agentId, session.host.$agents, session.host.$state,
+    ]) { taskContent }
+  }
+
+  @ViewBuilder private var taskContent: some View {
     Group {
       if let task {
         content(task)
       } else {
-        ContentUnavailableView("This command is gone", image: .terminal)
+        KettuUnavailableView("This command is gone", image: .terminal)
       }
     }
     .task(id: task?.status == .running) {
@@ -424,7 +448,7 @@ struct BackgroundTaskPage: View {
           self.error = error.localizedDescription
         }
         guard task?.status == .running else { return }
-        try? await Task.sleep(for: .seconds(2))
+        try? await Task.kettuSleep(for: .seconds(2))
       } while !Task.isCancelled
     }
   }
@@ -490,17 +514,15 @@ struct BackgroundTaskPage: View {
       }
       .padding(.bottom, 96)
     }
-    .scrollDisabled(!pulledUp)
-    .defaultScrollAnchor(.top, for: .alignment)
-    .defaultScrollAnchor(live ? .bottom : .top, for: .initialOffset)
-    .defaultScrollAnchor(live ? .bottom : nil, for: .sizeChanges)
+    .kettuScrollEnabled(pulledUp)
+    .kettuScrollAnchors(initial: live ? .bottom : .top, changes: live ? .bottom : nil, alignment: .top)
     .overlay(alignment: .bottom) {
       HStack(spacing: 8) {
         Button {
           UIPasteboard.general.string = output
           copied = true
           Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.kettuSleep(for: .seconds(1.5))
             copied = false
           }
         } label: {
@@ -619,8 +641,8 @@ extension KettuKit.BackgroundTask {
       return agent.map { String(localized: "Started by \($0)") }
     case .stopped: return String(localized: "Stopped")
     default:
-      if let match = (summary ?? "").firstMatch(of: /\(exit code (-?\d+)\)/) {
-        return String(localized: "Exit \(String(match.1))")
+      if let match = (summary ?? "").kettuFirstMatch(of: #"\(exit code (-?\d+)\)"#) {
+        return String(localized: "Exit \(String(match[1]))")
       }
       return status == .failed ? summary ?? String(localized: "Failed") : nil
     }

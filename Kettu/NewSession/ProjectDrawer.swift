@@ -23,7 +23,7 @@ struct ProjectDrawer: View {
   @State private var searching = false
   @State private var query = ""
   @FocusState private var typing: Bool
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   /// Cuts the last row in half, which shows that a longer list goes on.
   @ScaledMetric(relativeTo: .callout) private var height: CGFloat = 516
@@ -40,6 +40,10 @@ struct ProjectDrawer: View {
   private var inset: CGFloat { several ? 13 : 20 }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 0) {
       if several {
         rail
@@ -56,7 +60,7 @@ struct ProjectDrawer: View {
       .frame(maxWidth: .infinity)
     }
     .drawerHeight(.half(height), fill: Palette.panel)
-    .sensoryFeedback(.selection, trigger: place)
+    .kettuSensoryFeedback(.selection, trigger: place)
   }
 
   // MARK: The column
@@ -64,14 +68,17 @@ struct ProjectDrawer: View {
   private var rail: some View {
     ComputerRail(start: selectedHost) {
       ForEach(hosts) { host in
-        ComputerSlot(
-          info: host.info, name: host.displayName, color: colors[host.id], looked: !searching && host.id == viewed?.id,
-          using: host.id == selectedHost, away: host.state.isConnected ? nil : host.pickerConnection(),
-          warning: short(host)
-        ) {
-          withAnimation(.snappy(duration: 0.24)) {
-            place = host.id
-            endSearch()
+        observingReads {
+          ComputerSlot(
+            info: host.info, name: host.displayName, color: colors[host.id],
+            looked: !searching && host.id == viewed?.id,
+            using: host.id == selectedHost, away: host.state.isConnected ? nil : host.pickerConnection(),
+            warning: short(host)
+          ) {
+            withAnimation(.snappy(duration: 0.24)) {
+              place = host.id
+              endSearch()
+            }
           }
         }
         .followsLoad(host)
@@ -91,7 +98,7 @@ struct ProjectDrawer: View {
   @ViewBuilder private func page(_ host: HostModel) -> some View {
     let online = host.state.isConnected
     let projects = recent(host)
-    head(host)
+    observingReads { head(host) }
     if !online {
       notice(host)
     } else if projects.isEmpty {
@@ -106,14 +113,16 @@ struct ProjectDrawer: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       ScrollViewReader { reader in
-        ScrollView {
-          LazyVStack(spacing: 0) { rows(projects, on: host) }
-            .padding(.bottom, 6)
-        }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .onAppear {
-          if host.id == selectedHost, let selectedPath { reader.scrollTo(Placed.ID(host: host.id, path: selectedPath)) }
+        observingReads {
+          FittingScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 0) { rows(projects, on: host) }
+              .padding(.bottom, 6)
+          }
+          .onAppear {
+            if host.id == selectedHost, let selectedPath {
+              reader.scrollTo(Placed.ID(host: host.id, path: selectedPath))
+            }
+          }
         }
       }
       // Each computer's list starts at its top.
@@ -147,8 +156,10 @@ struct ProjectDrawer: View {
           LoadWords(load: live.load)
         } else {
           TimelineView(.periodic(from: .now, by: 30)) { context in
-            Text(verbatim: host.pickerConnection(at: context.date))
-              .foregroundStyle(host.needsKettuUpdate ? Palette.warning : Palette.ink3)
+            observingReads {
+              Text(verbatim: host.pickerConnection(at: context.date))
+                .foregroundStyle(host.needsKettuUpdate ? Palette.warning : Palette.ink3)
+            }
           }
           .font(Typography.scaled(12, relativeTo: .caption))
         }
@@ -249,24 +260,25 @@ struct ProjectDrawer: View {
     .padding(.leading, inset - 1)
     .padding(.trailing, inset - 9)
     .padding(.bottom, 4)
-    ScrollView {
+    ScrollView(showsIndicators: false) {
       LazyVStack(alignment: .leading, spacing: 0) {
         if groups.isEmpty {
           Text("No projects match").font(Typography.facts).foregroundStyle(Palette.ink3)
             .frame(maxWidth: .infinity).padding(.vertical, 24)
         }
         ForEach(groups, id: \.host.id) { group in
-          if several {
-            ComputerGroupHead(info: group.host.info, name: group.host.displayName, color: colors[group.host.id])
-              .padding(.horizontal, inset)
+          observingReads {
+            if several {
+              ComputerGroupHead(info: group.host.info, name: group.host.displayName, color: colors[group.host.id])
+                .padding(.horizontal, inset)
+            }
+            rows(group.projects, on: group.host)
           }
-          rows(group.projects, on: group.host)
         }
       }
       .padding(.bottom, 6)
     }
-    .scrollIndicators(.hidden)
-    .scrollDismissesKeyboard(.immediately)
+    .kettuScrollKeyboardDismissal(immediately: true)
   }
 
   private func endSearch() {
@@ -352,8 +364,9 @@ private struct LoadWords: View {
 
   var body: some View {
     // One under the other at the largest text sizes.
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(spacing: 12) { stats }
+    } narrow: {
       VStack(alignment: .leading, spacing: 0) { stats }
     }
     .font(Typography.scaled(12, relativeTo: .caption))
@@ -365,11 +378,11 @@ private struct LoadWords: View {
   @ViewBuilder private var stats: some View {
     stat("CPU", LoadText.percent(load.cpu.percent), ink: nil)
     stat(
-      LocalizedStringResource("Computer memory", defaultValue: "Memory"), LoadText.percent(load.memory.percent),
+      KettuTextResource("Computer memory", defaultValue: "Memory"), LoadText.percent(load.memory.percent),
       ink: load.memory.level.ink)
   }
 
-  private func stat(_ name: LocalizedStringResource, _ value: String, ink: Color?) -> some View {
+  private func stat(_ name: KettuTextResource, _ value: String, ink: Color?) -> some View {
     HStack(spacing: 4) {
       Text(name).foregroundStyle(Palette.ink3)
       Text(verbatim: value).fontWeight(.medium).foregroundStyle(ink ?? Palette.ink2)

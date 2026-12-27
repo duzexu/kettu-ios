@@ -19,6 +19,10 @@ struct ViewersDrawer: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 12) {
       DrawerHead(title: Text("Open on \(viewers.count + 1) devices")).padding(.bottom, -12)
       DrawerCard {
@@ -112,9 +116,8 @@ struct OutlineRow: Identifiable, Hashable {
 
 /// The session's own messages for the outline: the host's list, which reaches pages not read yet,
 /// or the messages read so far from a host without it.
-@Observable
 final class SessionOutline {
-  private(set) var rows: [OutlineRow] = []
+  @KettuTracked private(set) var rows: [OutlineRow] = []
 
   func refresh(_ model: SessionModel) async {
     if let entries = try? await model.host.client.outlineDetailed(model.id) {
@@ -155,22 +158,21 @@ final class SessionOutline {
 
 /// Where the thread is scrolled and where the user's messages sit in it, for the outline's bar. An
 /// object of its own, so scrolling redraws the bar and not the session screen.
-@Observable
 final class OutlineTrack {
   /// High-frequency scroll and row geometry stay un-observed; visible bars read them through the
   /// throttled `tick` counter so scrolling never triggers 120 Hz observation churn when hidden.
-  @ObservationIgnored private var tracker = ThreadOutlineTracker()
+  private var tracker = ThreadOutlineTracker()
   /// The user is moving the thread: dragging it or letting it coast, not a jump the app makes.
-  private(set) var scrolling = false
+  @KettuTracked private(set) var scrolling = false
   /// Bumped when the outline bar is visible and the reading position or scroll offset changed.
-  private(set) var tick: UInt64 = 0
+  @KettuTracked private(set) var tick: UInt64 = 0
   /// Whether the outline bar is currently visible on screen.
-  @ObservationIgnored private var barVisible = false
+  private var barVisible = false
   /// Deferred tick dropped by throttling while scrolling, flushed when scrolling settles or the bar appears.
-  @ObservationIgnored private var hasPendingTick = false
-  @ObservationIgnored private var lastNotifiedOffset: Double = -.greatestFiniteMagnitude
-  @ObservationIgnored private var lastNotifiedIndex: Int?
-  @ObservationIgnored private var lastNotifyTime: CFTimeInterval = 0
+  private var hasPendingTick = false
+  private var lastNotifiedOffset: Double = -.greatestFiniteMagnitude
+  private var lastNotifiedIndex: Int?
+  private var lastNotifyTime: CFTimeInterval = 0
 
   /// Resets all tracked state when switching sessions.
   func reset() {
@@ -351,6 +353,10 @@ struct OutlineScrubber: View {
   private var visible: Bool { shown || pinned || finger != nil }
 
   var body: some View {
+    observingProperties([track.$scrolling, visible ? track.$tick : nil]) { scrubber }
+  }
+
+  @ViewBuilder private var scrubber: some View {
     GeometryReader { geometry in
       let width = GeometrySafety.nonNegativeFinite(geometry.size.width)
       let height = GeometrySafety.nonNegativeFinite(geometry.size.height)
@@ -406,16 +412,16 @@ struct OutlineScrubber: View {
       .opacity(visible ? 1 : 0)
       .animation(.easeOut(duration: visible ? 0.12 : 0.45), value: visible)
     }
-    .coordinateSpace(.named(Self.space))
-    .onGeometryChange(for: CGFloat?.self) {
+    .coordinateSpace(name: Self.space)
+    .kettuGeometry(for: CGFloat?.self) {
       let frame = $0.frame(in: .global)
       return GeometrySafety.isValidRect(frame) ? frame.minY : nil
     } action: {
       if let top = $0 { track.setViewTop(top) }
     }
-    .sensoryFeedback(.selection, trigger: picked) { old, new in old != nil && new != nil }
-    .sensoryFeedback(.impact(weight: .light), trigger: finger != nil) { _, now in now }
-    .onChange(of: visible, initial: true) { _, now in
+    .kettuSensoryFeedback(.selection, trigger: picked) { old, new in old != nil && new != nil }
+    .kettuSensoryFeedback(.lightImpact, trigger: finger != nil) { _, now in now }
+    .kettuOnChange(of: visible, initial: true) { _, now in
       track.setBarVisible(now)
       interactiveOff?.cancel()
       if now {
@@ -423,13 +429,13 @@ struct OutlineScrubber: View {
       } else {
         // Keep the touch strip active through most of the fade-out so tapping a visible bar never drops.
         interactiveOff = Task {
-          try? await Task.sleep(for: .milliseconds(350))
+          try? await Task.kettuSleep(for: .milliseconds(350))
           guard !Task.isCancelled, !visible else { return }
           interactive = false
         }
       }
     }
-    .onChange(of: track.scrolling) { _, now in
+    .kettuOnChange(of: track.scrolling) { _, now in
       if now {
         hide?.cancel()
         shown = true
@@ -437,7 +443,7 @@ struct OutlineScrubber: View {
         scheduleHide()
       }
     }
-    .onChange(of: gestureActive) { was, now in
+    .kettuOnChange(of: gestureActive) { was, now in
       guard was, !now else { return }
       // Defer one turn so normal `onEnded` runs first; if the system cancelled the gesture without
       // calling `onEnded`, clean up so `pressing` and `held` never get stuck.
@@ -515,7 +521,7 @@ struct OutlineScrubber: View {
           shown = true
           interactive = true
           press = Task {
-            try? await Task.sleep(for: .milliseconds(160))
+            try? await Task.kettuSleep(for: .milliseconds(160))
             if !Task.isCancelled, pressing, finger == nil { grab(at: lastY, bar) }
           }
         }
@@ -584,7 +590,7 @@ struct OutlineScrubber: View {
   private func scheduleHide() {
     hide?.cancel()
     hide = Task {
-      try? await Task.sleep(for: .seconds(1.2))
+      try? await Task.kettuSleep(for: .seconds(1.2))
       guard !Task.isCancelled, !pressing, finger == nil else { return }
       shown = false
     }
@@ -670,7 +676,7 @@ struct OutlineList: View {
 
   var body: some View {
     ScrollViewReader { proxy in
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 0) {
           ForEach(rows) { row in
             Button {
@@ -702,7 +708,6 @@ struct OutlineList: View {
         }
         .padding(Self.inset)
       }
-      .scrollBounceBehavior(.basedOnSize)
       .frame(maxHeight: maxHeight)
       .fixedSize(horizontal: false, vertical: true)
       .onAppear { if let reading { proxy.scrollTo(reading, anchor: .center) } }
@@ -720,10 +725,10 @@ struct ReadingMark: ViewModifier {
   func body(content: Content) -> some View {
     if case .user = item {
       content
-        .onScrollVisibilityChange(threshold: 0.3) { shown in track.show(item.id, shown) }
+        .kettuScrollVisibility(threshold: 0.3) { shown in track.show(item.id, shown) }
         // In the window: the scroll view's own space does not follow a List's rows as they scroll.
         // Quantize to an 8 pt grid (only on user rows, written un-observed) for crisp tracking without churn.
-        .onGeometryChange(for: Int?.self) {
+        .kettuGeometry(for: Int?.self) {
           let frame = $0.frame(in: .global)
           guard GeometrySafety.isValidRect(frame) else { return nil }
           return GeometrySafety.quantizedBucket(frame.minY, step: 8)

@@ -1,12 +1,13 @@
 import KettuKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A computer's agents: one row for each with its plan and how much of it is used, the accounts of
 /// one agent together; then what new sessions start with, what happens when a plan runs out, and
 /// how many sessions agents may start.
 struct AgentsPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var lightAgents: [LightAgent]?
   @State private var commands: Int?
   @State private var signingIn: AgentStatus?
@@ -17,6 +18,15 @@ struct AgentsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties(
+      [
+        admin.$settings, host.$agentOptions, host.$agentProviders, host.$agents, host.$info, host.$providers,
+        host.$state,
+      ]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let groups = groups
     Form {
       Section {
@@ -27,11 +37,12 @@ struct AgentsPage: View {
         }
         ForEach(groups) { group in
           row(group)
-            .draggable(group.id)
-            .dropDestination(for: String.self) { dropped, _ in
-              guard let id = dropped.first else { return false }
-              return move(id, to: group.id, in: groups)
-            }
+            .modifier(
+              AgentReorder(id: group.id) { dropped in
+                guard let id = dropped.first else { return false }
+                return move(id, to: group.id, in: groups)
+              }
+            )
             .contextMenu { menu(group, in: groups) }
         }
       } header: {
@@ -51,12 +62,10 @@ struct AgentsPage: View {
       }
     }
     .formPage(Text("Agents"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if canAdd {
-        ToolbarItem(placement: .topBarTrailing) {
-          NavigationLink(value: AppRoute.manage(host.id, .addAgent)) { Image(icon: .plus) }
-            .accessibilityLabel("Add agent")
-        }
+        KettuRouteLink(value: AppRoute.manage(host.id, .addAgent), indicator: false) { Image(icon: .plus) }
+          .accessibilityLabel("Add agent")
       }
     }
     .drawer(item: $signingIn) { AgentSignInDrawer(host: host, agent: $0) }
@@ -67,7 +76,7 @@ struct AgentsPage: View {
       lightAgents = try? await host.client.lightAgents()
       commands = (try? await host.client.kettuCommands())?.count
     }
-    .onChange(of: admin.settings?.agentOrder) { moved = nil }
+    .kettuOnChange(of: admin.settings?.agentOrder) { moved = nil }
   }
 
   private var groups: [AgentGroup] {
@@ -305,6 +314,10 @@ struct AgentQuota: View {
   @AppStorage(PlanLimitDisplayMode.storageKey) private var mode = PlanLimitDisplayMode.used
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let now = Date.now.timeIntervalSince1970 * 1000
     if let window = host.planLimits(of: agent).tightest(now: now) {
       SetMeter(
@@ -331,6 +344,10 @@ private struct StartedSessionsSection: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$settings, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let idle = admin.settings?.idleSessions
     if admin.settings?.startedSessions != nil || idle != nil {
       Section {
@@ -424,12 +441,12 @@ private struct StartedSessionsSection: View {
   }
 
   private static func minutes(_ minutes: Int) -> String {
-    Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    KettuTimeText.units(Double(minutes * 60), allowed: [.hours, .minutes], width: .abbreviated)
   }
 
   private static func duration(_ minutes: Double) -> String {
     let whole = Int(minutes.rounded())
-    return Duration.seconds(whole * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+    return KettuTimeText.units(Double(whole * 60), allowed: [.hours, .minutes], width: .wide)
   }
 
   /// "Memory is plentiful: released 30 minutes after leaving view or after 2 hours idle in view."
@@ -468,6 +485,10 @@ private struct WorkflowSettingsSection: View {
   @State private var failure: String?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Section {
       if let settings {
         SetSwitch(
@@ -538,6 +559,10 @@ struct HostCommandsPage: View {
   @State private var failed: String?
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let commands {
         let own = commands.filter { $0.origin == .user }
@@ -596,6 +621,10 @@ private struct AutoPickPage: View {
   @State private var resetting = false
 
   var body: some View {
+    observingProperties([host.$agents, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let settings {
         Section {
@@ -749,6 +778,10 @@ struct AddAgentPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let chosen {
         Section {
@@ -854,7 +887,7 @@ struct AddAgentPage: View {
       if harness.isEmpty, let first = harnesses.first { harness = AgentMark.harness(first.id) }
       if canUseCurrent { config = .current }
     }
-    .onChange(of: harness) {
+    .kettuOnChange(of: harness) {
       config = canUseCurrent ? .current : .new
       if chosen?.apiKey == nil { withKey = false }
     }
@@ -894,6 +927,28 @@ struct AddAgentPage: View {
       } catch {
         failure = error.localizedDescription
       }
+    }
+  }
+}
+
+private struct AgentReorder: ViewModifier {
+  let id: String
+  let accept: ([String]) -> Bool
+
+  func body(content: Content) -> some View {
+    if #available(iOS 16.0, *) {
+      content.draggable(id).dropDestination(for: String.self) { items, _ in accept(items) }
+    } else {
+      content
+        .onDrag { NSItemProvider(object: id as NSString) }
+        .onDrop(of: [.plainText], isTargeted: nil) { providers in
+          guard let first = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
+          _ = first.loadObject(ofClass: NSString.self) { value, _ in
+            guard let text = value as? String else { return }
+            DispatchQueue.main.async { _ = accept([text]) }
+          }
+          return true
+        }
     }
   }
 }

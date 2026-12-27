@@ -48,7 +48,7 @@ private struct FolderRequestCard: View {
     }
     .requestCard()
     .waitingCard(answersInDock && !calm)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(label)
   }
@@ -73,6 +73,10 @@ struct ProjectMcpCard: View {
   @Environment(\.answersInDock) private var answersInDock
 
   var body: some View {
+    observingProperties([model.$agentId, model.host.$info, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if answersInDock {
       HStack(alignment: .top, spacing: 9) {
         Image(icon: entry.whole ? .folder : .mcp).font(Typography.icon(19)).foregroundStyle(Palette.ink2)
@@ -115,10 +119,10 @@ struct ProjectMcpCard: View {
 
   /// "Codex wants to use this project's own settings", or to start MCP servers on an older host.
   private var heading: Text {
-    let agent = Text(verbatim: agentName).fontWeight(.semibold).foregroundStyle(Palette.ink)
+    let agent = Text(verbatim: agentName).fontWeight(.semibold).kettuTextColor(Palette.ink)
     let what =
       entry.whole ? Text("use this project’s own settings") : Text("start MCP servers")
-    return Text("\(agent) wants to \(what.fontWeight(.semibold).foregroundStyle(Palette.ink))")
+    return Text("\(agent) wants to \(what.fontWeight(.semibold).kettuTextColor(Palette.ink))")
   }
 }
 
@@ -134,7 +138,7 @@ struct ProjectMcpNotice: View {
         .frame(width: Typography.iconSpace(14))
         .accessibilityHidden(true)
       Text(
-        "\(Text(verbatim: agentName).fontWeight(.medium).foregroundStyle(Palette.threadText)) runs this project’s \(names) with its first message; nothing holds them back. From \(files)."
+        "\(Text(verbatim: agentName).fontWeight(.medium).kettuTextColor(Palette.threadText)) runs this project’s \(names) with its first message; nothing holds them back. From \(files)."
       )
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -160,6 +164,10 @@ struct ProjectHooksCard: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.$agentId, model.host.$info, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     FolderRequestCard(
       agentId: model.agentId ?? "",
       heading: Text(
@@ -187,6 +195,10 @@ struct ProjectMcpLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(
       allowed ? .ok : .no, entry.decision?.title ?? "",
       subject: entry.whole ? names : String(localized: "MCP servers \(names)"),
@@ -203,6 +215,10 @@ struct ProjectHooksLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(
       allowed ? .ok : .no, entry.decision?.title ?? "", subject: String(localized: "Hooks \(events)"),
       device: model.otherDevice(entry.device))

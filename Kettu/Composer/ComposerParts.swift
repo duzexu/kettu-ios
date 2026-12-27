@@ -21,10 +21,24 @@ struct LimitGauge: View {
       if compactOnly {
         percentText(presentation.formattedPercent).fixedSize()
       } else {
-        ViewThatFits(in: .horizontal) {
-          label(short, percent: presentation.formattedPercent)
-          percentText(presentation.formattedPercent).fixedSize()
-          percentText(presentation.formattedPercent)
+        let percent = percentText(presentation.formattedPercent)
+        let named = label(short, percent: presentation.formattedPercent)
+        if #available(iOS 16.0, *) {
+          ViewThatFits(in: .horizontal) {
+            named
+            percent.fixedSize()
+            percent
+          }
+        } else {
+          KettuHorizontalFit {
+            named
+          } narrow: {
+            KettuHorizontalFit {
+              percent.fixedSize()
+            } narrow: {
+              percent
+            }
+          }
         }
       }
     }
@@ -35,7 +49,7 @@ struct LimitGauge: View {
   }
 
   private func label(_ name: String, percent: String) -> some View {
-    Text("\(Text(verbatim: name).foregroundStyle(.tertiary)) \(Text(verbatim: percent))")
+    Text("\(Text(verbatim: name).kettuTertiaryText()) \(Text(verbatim: percent))")
       .monospacedDigit()
       .fixedSize()
   }
@@ -171,8 +185,18 @@ private final class ShimmerLightView: UIView {
     band.endPoint = CGPoint(x: 1, y: 0.5)
     layer.addSublayer(band)
     paint()
-    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: ShimmerLightView, _: UITraitCollection) in
-      view.paint()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: ShimmerLightView, _: UITraitCollection) in
+        view.paint()
+      }
+    }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      paint()
     }
   }
 
@@ -246,7 +270,7 @@ struct MenuCardRowStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .background(
-        configuration.isPressed || lifted ? Palette.selected : .clear,
+        configuration.kettuRowPressed || lifted ? Palette.selected : .clear,
         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
       )
       .opacity(isEnabled ? 1 : 0.45)
@@ -301,28 +325,29 @@ struct ModelChipLabel: View {
     let speed = suppressOfficial ? nil : ComposerOptions.activeSpeed(options)
     let ultra = suppressOfficial ? false : ComposerOptions.ultracodeOn(options)
     let resolvedModel = modelOverride ?? model?.valueName ?? fallback
-    let modelText = Text(verbatim: resolvedModel).fontWeight(.medium).foregroundStyle(Palette.ink)
+    let modelText = Text(verbatim: resolvedModel).fontWeight(.medium).kettuTextColor(Palette.ink)
     let withProvider: Text =
       if let providerName, !providerName.isEmpty {
         Text(
-          "\(modelText)\(Text(verbatim: " \u{00B7} \(providerName)").foregroundStyle(Palette.threadMuted))"
+          "\(modelText)\(Text(verbatim: " \u{00B7} \(providerName)").kettuTextColor(Palette.threadMuted))"
         )
       } else {
         modelText
       }
     let modelName =
       role.map {
-        Text("\(Text(verbatim: $0).fontWeight(.medium).foregroundStyle(Palette.ink)) \u{00B7} \(withProvider)")
+        Text("\(Text(verbatim: $0).fontWeight(.medium).kettuTextColor(Palette.ink)) \u{00B7} \(withProvider)")
       } ?? withProvider
     HStack(spacing: 6) {
       AgentMark(agentId, size: 16).opacity(online ? 1 : 0.45)
       if let speed, speed.isSelect, providerName == nil {
-        ViewThatFits(in: .horizontal) {
+        KettuHorizontalFit {
           selectRow(modelName: modelName, speed: speed, effortName: effortName, ultra: ultra, compact: false)
+        } narrow: {
           selectRow(modelName: modelName, speed: speed, effortName: effortName, ultra: ultra, compact: true)
         }
       } else {
-        let bolt = Text(Image(icon: .bolt)).font(Typography.icon(14)).foregroundStyle(Palette.control)
+        let bolt = Text(Image(icon: .bolt)).font(Typography.icon(14)).kettuTextColor(Palette.control)
         let name = (speed != nil && providerName == nil) ? Text("\(modelName) \(bolt)") : modelName
         if ultra {
           name
@@ -330,7 +355,7 @@ struct ModelChipLabel: View {
             .lineLimit(1)
             .layoutPriority(1)
         } else if let effortName {
-          Text("\(name) \(Text(verbatim: effortName).foregroundStyle(Palette.threadMuted))")
+          Text("\(name) \(Text(verbatim: effortName).kettuTextColor(Palette.threadMuted))")
         } else {
           name
         }

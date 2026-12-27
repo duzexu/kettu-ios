@@ -13,7 +13,7 @@ struct TaskDocumentScreen: View {
   @State private var failure: String?
   @State private var showingComments = false
   @State private var comparing = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   let roundId: String
 
@@ -38,6 +38,14 @@ struct TaskDocumentScreen: View {
   private var threads: [CommentThread] { (artifact?.threads ?? []).filter { !$0.isResolved } }
 
   var body: some View {
+    observingProperties([
+      model.$view, model.$removed, model.$failure, model.$actionError, model.host.$agents, artifact?.$threads,
+    ]) {
+      documentPage
+    }
+  }
+
+  @ViewBuilder private var documentPage: some View {
     Group {
       if let view = model.view, let round, let document = round.document {
         page(view, round, document)
@@ -46,17 +54,17 @@ struct TaskDocumentScreen: View {
       {
         notePage(view, round)
       } else if model.removed {
-        ContentUnavailableView("This task is gone", image: .flowchart)
+        KettuUnavailableView("This task is gone", image: .flowchart)
       } else if let failure = model.failure ?? failure {
-        ContentUnavailableView(
+        KettuUnavailableView(
           "Couldn't open this document", image: .alert, description: Text(failure))
       } else if model.view != nil {
-        ContentUnavailableView("No document", image: .doc)
+        KettuUnavailableView("No document", image: .doc)
       } else {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
     .task { await model.start() }
     .task(id: round?.document) {
       guard let document = round?.document else { return }
@@ -81,7 +89,7 @@ struct TaskDocumentScreen: View {
   @ViewBuilder
   private func notePage(_ view: TaskView, _ round: RoundView) -> some View {
     let agent = round.by.map { model.host.agentName($0.agentId) } ?? String(localized: "You")
-    let outcome = Text(round.outcome ?? String(localized: "Done")).fontWeight(.medium).foregroundStyle(Palette.ink)
+    let outcome = Text(round.outcome ?? String(localized: "Done")).fontWeight(.medium).kettuTextColor(Palette.ink)
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
         Text(verbatim: TaskWords.step(view, round.stepId))
@@ -150,27 +158,25 @@ struct TaskDocumentScreen: View {
           )
           .kettuNavigationTitle(Text(verbatim: step), subtitle: subtitle)
           .navigationBarTitleDisplayMode(.inline)
-          .toolbar {
+          .kettuTrailingItems {
             if document.version > 1 {
-              ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                  comparing = true
-                } label: {
-                  Image(icon: .history)
-                }
-                .accessibilityLabel(Text("Compare with version \(document.version - 1)"))
-              }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
               Button {
-                showingComments = true
+                comparing = true
               } label: {
-                Image(icon: .message)
+                Image(icon: .history)
               }
-              .accessibilityLabel(Text("Comments"))
-              .badge(threads.count)
-              .disabled(artifact?.threads == nil)
+              .accessibilityLabel(Text("Compare with version \(document.version - 1)"))
+              .kettuBarIcon()
             }
+          } last: {
+            Button {
+              showingComments = true
+            } label: {
+              Image(icon: .message)
+            }
+            .accessibilityLabel(Text("Comments"))
+            .badge(threads.count)
+            .disabled(artifact?.threads == nil)
           }
         } else {
           ArtifactViewer(host: model.host, id: document.artifactId)
@@ -361,7 +367,7 @@ private struct TaskCommentCard: View {
   let number: Int
   let thread: CommentThread
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -369,7 +375,7 @@ private struct TaskCommentCard: View {
       ForEach(Array(thread.comments.enumerated()), id: \.offset) { _, comment in
         VStack(alignment: .leading, spacing: 4) {
           HStack(spacing: 7) {
-            author(comment)
+            observingReads { author(comment) }
             Text(Date(timeIntervalSince1970: comment.createdAt / 1000), format: .relative(presentation: .named))
               .foregroundStyle(Palette.threadMuted)
           }
@@ -420,13 +426,18 @@ private struct TaskReviewBar: View {
   private var agent: String { round.by.map { model.host.agentName($0.agentId) } ?? String(localized: "the agent") }
 
   var body: some View {
+    observingProperties([model.$busy, model.host.$agents]) { reviewActions }
+  }
+
+  @ViewBuilder private var reviewActions: some View {
     let outer = RoundedRectangle(cornerRadius: 28, style: .continuous)
     VStack(spacing: 10) {
-      ViewThatFits(in: .horizontal) {
+      KettuHorizontalFit {
         HStack(spacing: 8) {
           goesBack
           addNote
         }
+      } narrow: {
         VStack(spacing: 4) {
           goesBack
           addNote
@@ -503,11 +514,12 @@ private struct TaskReviewBar: View {
 
   @ViewBuilder private var addNote: some View {
     if !noting {
-      Button("Add a note") {
+      Button {
         noting = true
         focused = true
+      } label: {
+        Text("Add a note").fontWeight(.medium)
       }
-      .fontWeight(.medium)
       .foregroundStyle(Palette.control)
       .fixedSize()
     }
@@ -522,7 +534,7 @@ private struct TaskDocumentCompare: View {
   @State private var failure: String?
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       Group {
         if let diff {
           ScrollView {
@@ -541,7 +553,7 @@ private struct TaskDocumentCompare: View {
             .padding(.vertical, 8)
           }
         } else if let failure {
-          ContentUnavailableView(
+          KettuUnavailableView(
             "Couldn't compare the versions", image: .alert, description: Text(failure))
         } else {
           ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -569,9 +581,9 @@ private struct TaskDocumentCompare: View {
 
   private func row(_ line: DiffLine) -> some View {
     Text(verbatim: line.text.isEmpty ? " " : line.text)
+      .strikethrough(line.kind == .removed, color: Palette.ink3)
       .font(.system(size: 14.5))
       .foregroundStyle(line.kind == .removed ? Palette.ink2 : Palette.ink)
-      .strikethrough(line.kind == .removed, color: Palette.ink3)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.leading, 16)
       .padding(.trailing, 12)
@@ -617,6 +629,12 @@ private struct TaskCommentsSheet: View {
   private var pending: [CommentThread] { open.filter(\.isPending) }
 
   var body: some View {
+    observingProperties(
+      model.versionChanges + [model.$threads, model.$sessions, host.$state, host.$agents, host.$summaries]
+    ) { commentList }
+  }
+
+  @ViewBuilder private var commentList: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
       ScrollView {
@@ -647,13 +665,13 @@ private struct TaskCommentsSheet: View {
         }
         .padding(.bottom, 10)
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
       if !hideSendFooter, !pending.isEmpty, let session = targetSession {
         footer(session)
       }
     }
     .drawerHeight(.half(520, tall: 900), pulledUp: $pulledUp, fill: Palette.card)
-    .onChange(of: field) { _, active in
+    .kettuOnChange(of: field) { _, active in
       if active != nil { withAnimation(.spring(duration: 0.36, bounce: 0.1)) { pulledUp = true } }
     }
   }
@@ -775,10 +793,9 @@ private struct TaskCommentsSheet: View {
 
   private func input(text: Binding<String>, prompt: Text, focus: Field, send: @escaping () -> Void) -> some View {
     HStack(alignment: .bottom, spacing: 6) {
-      TextField("Comment", text: text, prompt: prompt.foregroundStyle(Palette.faint), axis: .vertical)
+      KettuMultilineField(Text("Comment"), text: text, prompt: prompt.kettuTextColor(Palette.faint), lines: 1...4)
         .font(Typography.scaled(15, relativeTo: .subheadline))
         .foregroundStyle(Palette.ink)
-        .lineLimit(1...4)
         .focused($field, equals: focus)
         .padding(.vertical, 9)
       let ready = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

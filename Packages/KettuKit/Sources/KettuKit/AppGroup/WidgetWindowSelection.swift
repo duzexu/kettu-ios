@@ -88,7 +88,7 @@ public struct WidgetWindowSelection: Hashable, Sendable, Identifiable {
     scope
       .split(whereSeparator: \.isWhitespace)
       .joined(separator: " ")
-      .replacing(#/(?i)\s+and\s+/#, with: " & ")
+      .kettuReplacing(#"(?i)\s+and\s+"#, with: " & ")
   }
 
   /// Compact pool name for narrow multi-pool card columns (e.g. "Claude and GPT" -> "Claude/GPT").
@@ -96,7 +96,7 @@ public struct WidgetWindowSelection: Hashable, Sendable, Identifiable {
     scope
       .split(whereSeparator: \.isWhitespace)
       .joined(separator: " ")
-      .replacing(#/(?i)\s+(?:and|&)\s+/#, with: "/")
+      .kettuReplacing(#"(?i)\s+(?:and|&)\s+"#, with: "/")
   }
 }
 

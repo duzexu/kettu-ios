@@ -17,6 +17,16 @@ struct RemoteDesktopToolbar: View {
   @State private var imeFocused = false
 
   var body: some View {
+    observingProperties(
+      [
+        stream.$mode, stream.$touchLocked, stream.$viewerId, stream.$connectionState, stream.$displays,
+        stream.$activeDisplayIndex, stream.$isSwitchingDisplay, stream.$stickyModifiers, stream.host.$info,
+        stream.host.adminIfCreated?.$details,
+      ]
+    ) { toolbarKeys }
+  }
+
+  @ViewBuilder private var toolbarKeys: some View {
     VStack(spacing: 8) {
       if imeBarVisible && stream.canControl {
         VStack(spacing: 8) {
@@ -33,10 +43,10 @@ struct RemoteDesktopToolbar: View {
     .padding(.bottom, 8)
     .animation(.snappy(duration: 0.24), value: imeBarVisible)
     .animation(.snappy(duration: 0.24), value: imeFocused)
-    .onChange(of: stream.canControl) { _, canControl in
+    .kettuOnChange(of: stream.canControl) { _, canControl in
       if !canControl { hideKeyboard() }
     }
-    .onChange(of: imeBarVisible) { _, shown in
+    .kettuOnChange(of: imeBarVisible) { _, shown in
       if !shown { imeFocused = false }
     }
   }
@@ -113,7 +123,7 @@ struct RemoteDesktopToolbar: View {
   // MARK: - Keys
 
   private var keysStrip: some View {
-    ScrollView(.horizontal) {
+    KettuHorizontalScroll {
       HStack(spacing: 6) {
         ForEach(Self.orderedModifiers(macOS: stream.hostIsMacOS), id: \.self) { mod in
           modifierButton(mod)
@@ -135,7 +145,6 @@ struct RemoteDesktopToolbar: View {
       }
       .padding(.horizontal, 2)
     }
-    .scrollIndicators(.hidden)
   }
 
   private func modifierButton(_ modifier: RemoteDesktopModifier) -> some View {
@@ -193,7 +202,7 @@ struct RemoteDesktopToolbar: View {
     repeats: Bool = false
   ) -> some View {
     let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    return Button {
+    return KettuRepeatingButton(repeats: repeats) {
       UIDevice.current.playInputClick()
       stream.sendKey(code: code, action: .press)
     } label: {
@@ -206,7 +215,6 @@ struct RemoteDesktopToolbar: View {
         .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
     }
     .buttonStyle(.plain)
-    .buttonRepeatBehavior(repeats ? .enabled : .disabled)
     .accessibilityLabel(accessibility)
   }
 
@@ -216,7 +224,7 @@ struct RemoteDesktopToolbar: View {
     accessibility: LocalizedStringKey
   ) -> some View {
     let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    return Button {
+    return KettuRepeatingButton {
       UIDevice.current.playInputClick()
       stream.sendKey(code: code, action: .press)
     } label: {
@@ -228,7 +236,6 @@ struct RemoteDesktopToolbar: View {
         .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
     }
     .buttonStyle(.plain)
-    .buttonRepeatBehavior(.enabled)
     .accessibilityLabel(accessibility)
   }
 

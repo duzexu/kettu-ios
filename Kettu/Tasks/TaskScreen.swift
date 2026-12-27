@@ -17,7 +17,7 @@ struct TaskActions {
 /// the task, which moves nothing; an ended task says how it ended there instead.
 struct TaskScreen: View {
   @State private var model: TaskPageModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var chart = true
@@ -45,17 +45,26 @@ struct TaskScreen: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties(
+      panelSummary.badgeChanges + [
+        model.$view, model.$failure, model.$removed, model.$actionError, host.$tasks,
+        host.$state, host.$loaded, host.$agents,
+      ]
+    ) { taskContent }
+  }
+
+  @ViewBuilder private var taskContent: some View {
     Group {
       if let view = model.view {
         page(view)
       } else if model.removed {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("This task is gone", image: .flowchart)
         } description: {
           Text("It was deleted, or its computer no longer lists it.")
         }
       } else if let failure = model.failure {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Couldn't open this task", image: .alert)
         } description: {
           Text(failure)
@@ -63,7 +72,7 @@ struct TaskScreen: View {
           Button("Try again") { Task { await model.read() } }.buttonStyle(.primary)
         }
       } else if !host.state.isConnected && host.loaded {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Couldn't open this task", image: .wifiOff)
         } description: {
           Text("Its computer isn't connected. It shows again once it is.")
@@ -73,19 +82,19 @@ struct TaskScreen: View {
       }
     }
     .background(Palette.app)
-    .toolbarVisibility(.hidden, for: .tabBar)
-    .toolbarVisibility(.visible, for: .navigationBar)
-    .toolbar {
-      if let summary = model.summary {
-        ToolbarItem(placement: .principal) { titleButton(summary) }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            toggle(.panel)
-          } label: {
-            PanelButtonLabel(dot: panelSummary.hasNew)
-          }
-          .accessibilityLabel("Task panel")
+    .kettuHiddenTabBar()
+    .kettuNavigationBarHidden(false)
+    .kettuToolbarItem(placement: .principal) {
+      if let summary = model.summary { titleButton(summary) }
+    }
+    .kettuTrailingIcon {
+      if model.summary != nil {
+        Button {
+          toggle(.panel)
+        } label: {
+          PanelButtonLabel(dot: panelSummary.hasNew)
         }
+        .accessibilityLabel("Task panel")
       }
     }
     .navigationBarTitleDisplayMode(.inline)
@@ -113,14 +122,14 @@ struct TaskScreen: View {
         .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
       }
     }
-    .navigationDestination(item: $panel) { item in
+    .kettuNavigationDestination(item: $panel) { item in
       TaskPanelPage(panel: item, model: model, session: stepSession)
     }
-    .navigationDestination(item: $stepOpened) { opened in
+    .kettuNavigationDestination(item: $stepOpened) { opened in
       SessionScreen(model: host.session(opened.id)).environment(\.taskBelow, model.taskId)
     }
-    .onChange(of: panel) { _, next in if next != nil { menu = nil } }
-    .onChange(of: stepOpened) { _, next in if next != nil { menu = nil } }
+    .kettuOnChange(of: panel) { _, next in if next != nil { menu = nil } }
+    .kettuOnChange(of: stepOpened) { _, next in if next != nil { menu = nil } }
     .onDisappear { menu = nil }
     .drawer(item: $picking) { target in pickSheet(target) }
     .task { await model.start() }
@@ -128,13 +137,13 @@ struct TaskScreen: View {
       guard let worktree, let sessionId = stepSession?.id else { return }
       await panelSummary.follow(host, projectPath: worktree, sessionId: sessionId)
     }
-    .onChange(of: model.summary?.unread, initial: true) { _, unread in
+    .kettuOnChange(of: model.summary?.unread, initial: true) { _, unread in
       // Shown, it counts as read; marked unread here, it stays so.
       guard unread == true, !markedRead else { return }
       markedRead = true
       Task { await model.update(unread: false) }
     }
-    .onChange(of: model.removed) { _, removed in
+    .kettuOnChange(of: model.removed) { _, removed in
       if removed && model.view != nil { dismiss() }
     }
     .textAlert(
@@ -254,7 +263,7 @@ struct TaskScreen: View {
     .onAppear {
       if !met { (met, docked) = (true, !needs.isEmpty) }
     }
-    .onChange(of: needs.isEmpty) { _, empty in
+    .kettuOnChange(of: needs.isEmpty) { _, empty in
       if empty { docked = false }
     }
   }
@@ -461,6 +470,10 @@ private struct TaskComposer: View {
   private var canSend: Bool { connected && !sending && draft.noteValue != nil }
 
   var body: some View {
+    observingProperties([model.host.$state, model.host.$info]) { taskComposer }
+  }
+
+  @ViewBuilder private var taskComposer: some View {
     ComposerTray(dimmed: !connected) {
       VStack(alignment: .leading, spacing: 8) {
         Group {
@@ -471,9 +484,9 @@ private struct TaskComposer: View {
               returnToSend: returnToSend, canSubmit: canSend, onSubmit: send)
           } else {
             Text("You can add when \(model.host.displayName) is back")
+              .kettuReservedLines(2)
               .font(.callout)
               .foregroundStyle(Palette.faint)
-              .lineLimit(2, reservesSpace: true)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
@@ -530,7 +543,9 @@ private struct TaskEndedBar: View {
     HStack(spacing: 8) {
       Image(icon: done ? .checkCircle : .stopCircle).font(Typography.icon(18))
         .foregroundStyle(done ? Palette.ok : Palette.ink3)
-      line.lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
+      observingReads {
+        line.lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
+      }
     }
     .font(.system(size: 15))
     .foregroundStyle(Palette.ink2)
@@ -548,7 +563,7 @@ private struct TaskEndedBar: View {
       case .cancelled: Text("Task cancelled")
       default: Text("Task ended as \(TaskWords.ended(view.status))")
       }
-    let head = title.fontWeight(.medium).foregroundStyle(Palette.ink)
+    let head = title.fontWeight(.medium).kettuTextColor(Palette.ink)
     guard let branch = view.branch else { return head }
     let name = Text(verbatim: branch).font(Typography.mono(15, relativeTo: .callout))
     return merged ? Text("\(head) · \(name) merged") : Text("\(head) · \(name)")

@@ -60,7 +60,7 @@ public actor RemoteChannel: HostChannel {
     /// it. Without them, the relays a welcome names in their order.
     public var regions: RelayRegionService?
     /// How long a relay has to join before the next one is asked too.
-    public var stagger: Duration = Relay.stagger
+    public var stagger: KettuDuration = Relay.stagger
     /// Whether this device may use the relay now; off, it reaches hosts directly alone, as on
     /// the user's own network or VPN.
     public var allowed: @Sendable () -> Bool
@@ -118,54 +118,54 @@ public actor RemoteChannel: HostChannel {
   public struct Timing: Sendable {
     /// How long one round may take, from trying the addresses to the host's welcome. While
     /// pairing it covers only the handshake, since the host's owner may take a while to answer.
-    public var attempt: Duration = .seconds(10)
+    public var attempt: KettuDuration = .seconds(10)
     /// How long pairing keeps trying the code's addresses before no handshake means unreachable.
-    public var pairing: Duration = .seconds(15)
+    public var pairing: KettuDuration = .seconds(15)
     /// How long a dropped connection shows as reconnecting before it shows as unreachable.
-    public var reconnecting: Duration = .seconds(5)
+    public var reconnecting: KettuDuration = .seconds(5)
     /// The wait after the first failed round, doubled after each one up to `maxBackoff`.
-    public var backoff: Duration = .seconds(1)
-    public var maxBackoff: Duration = .seconds(30)
+    public var backoff: KettuDuration = .seconds(1)
+    public var maxBackoff: KettuDuration = .seconds(30)
     /// How long a host of version 2 keeps the device session after its connection drops.
-    public var resume: Duration = .seconds(60)
+    public var resume: KettuDuration = .seconds(60)
     /// The same for a drop while the app is in the background, as the hosts keep it from then on.
-    public var backgroundResume: Duration = .seconds(300)
+    public var backgroundResume: KettuDuration = .seconds(300)
     /// How long an acknowledgement waits for more messages to cover.
-    public var ack: Duration = .milliseconds(20)
+    public var ack: KettuDuration = .milliseconds(20)
     /// How long a connection to a host of version 3 hears nothing before the channel pings.
-    public var quiet: Duration = .seconds(10)
+    public var quiet: KettuDuration = .seconds(10)
     /// How long the channel then waits for anything before it ends the connection.
-    public var answer: Duration = .seconds(5)
+    public var answer: KettuDuration = .seconds(5)
     /// The same two while a request waits for its answer on a direct path, so a connection that
     /// stalled under it is noticed within seconds.
-    public var waitingQuiet: Duration = .seconds(2)
-    public var waitingAnswer: Duration = .seconds(3)
+    public var waitingQuiet: KettuDuration = .seconds(2)
+    public var waitingAnswer: KettuDuration = .seconds(3)
     /// Two-tier waiting-for-request-answer keepalive on relay sessions: ping after 3s quiet,
     /// trigger a non-destructive background path compare at +2s (5s total), and hard disconnect at
     /// +6s (9s total).
-    public var relayWaitingQuiet: Duration = .seconds(3)
-    public var relayWaitingEarlyCompare: Duration = .seconds(2)
-    public var relayWaitingAnswer: Duration = .seconds(6)
+    public var relayWaitingQuiet: KettuDuration = .seconds(3)
+    public var relayWaitingEarlyCompare: KettuDuration = .seconds(2)
+    public var relayWaitingAnswer: KettuDuration = .seconds(6)
     /// How long a host of version 3 hears nothing from the device before it gives the connection
     /// up: its quiet spell, 15 s, and the answer it then waits for.
-    public var hostSilence: Duration = .seconds(20)
+    public var hostSilence: KettuDuration = .seconds(20)
     /// How long after a welcome on the relay, or the host's new addresses or regions, the paths are
     /// compared.
-    public var compareAfter: Duration = .seconds(3)
+    public var compareAfter: KettuDuration = .seconds(3)
     /// 仅因单次慢 ping 触发路径比较时距离上次比较的最小间隔（默认 2 分钟，见 ios#330）。
-    public var slowCompareGap: Duration = CompareSchedule.slowCompareGap
+    public var slowCompareGap: KettuDuration = CompareSchedule.slowCompareGap
     /// How long a path tried beside the session's has to finish its handshake.
-    public var probe: Duration = .seconds(4)
+    public var probe: KettuDuration = .seconds(4)
     /// How long the standby has to answer its promotion with a welcome.
-    public var promote: Duration = .seconds(5)
+    public var promote: KettuDuration = .seconds(5)
     /// How long after a standby ended another is joined.
-    public var rejoin: Duration = .seconds(10)
+    public var rejoin: KettuDuration = .seconds(10)
     /// How long a drop after coming back to the foreground, or one in the background, stays out of
     /// sight while the session resumes, counted from the later of the two.
-    public var returning: Duration = .seconds(2)
+    public var returning: KettuDuration = .seconds(2)
     /// Anti-flap cooldown before failing back to a recovered higher-priority relay tier in
     /// priority routing mode (default 60 seconds).
-    public var failbackCooldown: Duration = .seconds(60)
+    public var failbackCooldown: KettuDuration = .seconds(60)
 
     public init() {}
   }
@@ -180,7 +180,7 @@ public actor RemoteChannel: HostChannel {
     /// What the welcome offers.
     var features: Set<String> = []
     /// How long its handshake took, for a connection a round opened.
-    var handshake: Duration?
+    var handshake: KettuDuration?
 
     /// The address this connection reached the host at, when it is a direct one.
     var address: DirectAddress? {
@@ -222,7 +222,7 @@ public actor RemoteChannel: HostChannel {
     let addresses: [DirectAddress]
     /// The code's relay, kept for the host when its welcome names none.
     let relay: HostRelay?
-    var deadline: ContinuousClock.Instant?
+    var deadline: KettuClock.Instant?
     var waiter: CheckedContinuation<KnownHost, any Error>?
     var confirming: (@Sendable (String) -> Void)?
   }
@@ -240,7 +240,7 @@ public actor RemoteChannel: HostChannel {
     let ciphers: NoiseTransportCiphers
     let handshakeHash: Data
     let reach: HostReach
-    let rtt: Duration
+    let rtt: KettuDuration
   }
 
   /// A path to try beside the session's.
@@ -309,7 +309,7 @@ public actor RemoteChannel: HostChannel {
   /// Stream bytes received before they are acknowledged at once.
   static let ackBytes = 256 * 1024
   /// How often a host that only turned this account away is tried again, as the desktop does.
-  static let refusedRetry = Duration.seconds(10 * 60)
+  static let refusedRetry = KettuDuration.seconds(10 * 60)
 
   private typealias Pending = CheckedContinuation<JSONValue, any Error>
 
@@ -353,7 +353,7 @@ public actor RemoteChannel: HostChannel {
   private var unackedBytes = 0
   private var ackTimer: Task<Void, Never>?
   /// When the host stops keeping the session, while the channel cannot reach it.
-  private var keptUntil: ContinuousClock.Instant?
+  private var keptUntil: KettuClock.Instant?
   private var keptTimer: Task<Void, Never>?
   /// A round is under way; its welcome says whether a kept session went on.
   private var attempting = false
@@ -365,28 +365,28 @@ public actor RemoteChannel: HostChannel {
   /// 是否处于仅蜂窝网络（无 Wi-Fi/有线且无 VPN）；开启时跳过局域网私有 IPv4 与 ULA IPv6 直连地址。
   private var cellularOnly = false
   /// When the connection last carried anything from the host.
-  private var heardAt = ContinuousClock.now
+  private var heardAt = KettuClock.now
   /// When this side last sent anything on the connection, which the host last heard from it.
-  private var sentAt = ContinuousClock.now
+  private var sentAt = KettuClock.now
   /// When the app last came back to the foreground.
-  private var cameForwardAt: ContinuousClock.Instant?
+  private var cameForwardAt: KettuClock.Instant?
   /// A drop the screens are not shown yet, while the session resumes.
   private var quiet = false
   private var quietTimer: Task<Void, Never>?
   private var keepalive: Task<Void, Never>?
   /// When the keepalive next checks the connection.
-  private var aliveDue: ContinuousClock.Instant?
+  private var aliveDue: KettuClock.Instant?
   /// When the keepalive pinged, until anything is heard after it.
-  private var pingedAt: ContinuousClock.Instant?
+  private var pingedAt: KettuClock.Instant?
   /// How long the in-flight ping waits before closing the connection (tightened to `waitingAnswer`
   /// on quick network-change verification).
-  private var pingAnswerLimit: Duration?
+  private var pingAnswerLimit: KettuDuration?
   /// Optional delay after an in-flight waiting relay ping before running an early path compare.
-  private var pingEarlyCompareLimit: Duration?
+  private var pingEarlyCompareLimit: KettuDuration?
   /// Whether the in-flight ping already fired its one-shot early path compare.
   private var pingEarlyCompared = false
   /// When the current waiting-for-request-answer burst began.
-  private var waitingSince: ContinuousClock.Instant?
+  private var waitingSince: KettuClock.Instant?
   /// Connection id that requested an early path compare while a waiting relay ping was pending.
   private var earlyCompareConnection: Int?
   /// Requests until they settle, by an id of the channel's own; the queued ones wait to connect.
@@ -403,7 +403,7 @@ public actor RemoteChannel: HostChannel {
   private var sleeping: CheckedContinuation<Void, Never>?
   private var sleepTimer: Task<Void, Never>?
   /// When a host folded only for turning this account away was last tried.
-  private var refusedTriedAt: ContinuousClock.Instant?
+  private var refusedTriedAt: KettuClock.Instant?
   private var reconnectingTimer: Task<Void, Never>?
   private var pairing: Pairing?
   /// How pairing ended, for a `pair()` that comes after.
@@ -436,13 +436,13 @@ public actor RemoteChannel: HostChannel {
   private var compareSchedule: CompareSchedule
   private var comparing = false
   private var compareTimer: Task<Void, Never>?
-  private var compareAt: ContinuousClock.Instant?
+  private var compareAt: KettuClock.Instant?
   /// Timestamp of the latest connect or route move, for 60s anti-flap priority failback.
-  private var lastMoveAt: ContinuousClock.Instant = .now
+  private var lastMoveAt: KettuClock.Instant = .now
   /// Scheduled timer to probe higher-priority relay tiers once `timing.failbackCooldown` elapses.
   private var failbackTimer: Task<Void, Never>?
   /// When the last ping on the connection went, until its answer, which times the path.
-  private var pingSentAt: ContinuousClock.Instant?
+  private var pingSentAt: KettuClock.Instant?
   /// The relay connection a move left, until the host makes it the standby or it ends.
   private var aside: AsideConnection?
   /// The relay connection kept beside a session on a path without one, once the host took it.
@@ -593,7 +593,7 @@ public actor RemoteChannel: HostChannel {
     cameForwardAt = .now
     failures = 0
     p2pBackoff.reset()
-    if let session, session.version >= keepaliveVersion, ContinuousClock.now - sentAt >= timing.hostSilence {
+    if let session, session.version >= keepaliveVersion, KettuClock.now - sentAt >= timing.hostSilence {
       // The host gave the connection up while the app was away, whatever the socket says; the
       // session it keeps resumes on the next one.
       Logger.remote.info("Back after the host stopped waiting; reconnecting at once")
@@ -895,7 +895,7 @@ public actor RemoteChannel: HostChannel {
       Task { await self?.stop() }
     }
     continuation.yield(.state(.connecting))
-    if pairing != nil { pairing?.deadline = ContinuousClock.now + timing.pairing }
+    if pairing != nil { pairing?.deadline = KettuClock.now + timing.pairing }
     runner = Task { await run() }
     if let regions = relay?.regions {
       let changes = regions.changes()
@@ -1130,8 +1130,8 @@ public actor RemoteChannel: HostChannel {
 
   // MARK: Pairing
 
-  private var pairingTimeLeft: Duration {
-    pairing?.deadline.map { $0 - ContinuousClock.now } ?? timing.pairing
+  private var pairingTimeLeft: KettuDuration {
+    pairing?.deadline.map { $0 - KettuClock.now } ?? timing.pairing
   }
 
   /// What a round that ends pairing says, or nil when it goes on. A code that reaches its host
@@ -1190,7 +1190,7 @@ public actor RemoteChannel: HostChannel {
     return client
   }
 
-  private func backoff() -> Duration {
+  private func backoff() -> KettuDuration {
     let doubled = timing.backoff * (1 << min(failures - 1, 16))
     return min(doubled, timing.maxBackoff)
   }
@@ -1212,8 +1212,8 @@ public actor RemoteChannel: HostChannel {
     guard !addresses.isEmpty || relay != nil else { return .failed(relay: nil) }
     let pairing = pairing.map { (secret: $0.secret, device: $0.device) }
     let limit = pairing == nil ? timing.attempt : min(timing.attempt, pairingTimeLeft)
-    let handshaken = OSAllocatedUnfairLock(initialState: false)
-    let joinedRelayOrigin = OSAllocatedUnfairLock<String?>(initialState: nil)
+    let handshaken = KettuUnfairLock(initialState: false)
+    let joinedRelayOrigin = KettuUnfairLock<String?>(initialState: nil)
     let confirming: @Sendable (String) async -> Void = { [weak self] code in
       await self?.confirmingStarted(verificationCode: code)
     }
@@ -1258,7 +1258,7 @@ public actor RemoteChannel: HostChannel {
     if pairing == nil { activeAttempt = work }
     defer { if activeAttempt == work { activeAttempt = nil } }
     let deadline = Task {
-      guard (try? await Task.sleep(for: limit)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: limit)) != nil else { return }
       // Once paired, the host's owner answers in their own time.
       if pairing != nil && handshaken.withLock({ $0 }) { return }
       work.cancel()
@@ -1341,7 +1341,7 @@ public actor RemoteChannel: HostChannel {
 
       let sortFallback: @Sendable ([RelayEndpoint]) -> [RelayEndpoint] = { list in
         guard list.count > 1 else { return list }
-        let at = ContinuousClock.now
+        let at = KettuClock.now
         return list.enumerated().sorted { lhs, rhs in
           let leftKey = "relay \(lhs.element.origin)"
           let rightKey = "relay \(rhs.element.origin)"
@@ -1383,7 +1383,7 @@ public actor RemoteChannel: HostChannel {
         }
 
         // Propagate local `PathTimes` cooldown state into endpoint metadata for priority tiering.
-        let at = ContinuousClock.now
+        let at = KettuClock.now
         resolved = resolved.map { endpoint in
           var updated = endpoint
           if pathTimes.isCoolingDown("relay \(endpoint.origin)", at: at) {
@@ -1426,7 +1426,7 @@ public actor RemoteChannel: HostChannel {
 
       // Race all pairing relay candidates concurrently alongside direct LAN addresses;
       // use tiered staggered failover in priority mode and standard stagger in auto mode.
-      let dialStagger: Duration = isPairing ? .zero : access.stagger
+      let dialStagger: KettuDuration = isPairing ? .zero : access.stagger
       let dial: @Sendable ([RelayEndpoint], RelayRoutingMode, String?) async throws -> RelayDialResult = {
         relays, mode, token in
         let officialOrigins = Set(relays.filter(\.sendsToken).map(\.origin))
@@ -1582,7 +1582,7 @@ public actor RemoteChannel: HostChannel {
       : rawOwn.filter { own in !cloudEndpoints.contains(where: { $0.origin == own.origin }) }
     let combined = cloudEndpoints + includedOwn
     if effective.mode == .priority {
-      let at = ContinuousClock.now
+      let at = KettuClock.now
       let annotated = combined.enumerated().map { idx, ep -> (ep: RelayEndpoint, tier: Int, cooling: Bool, idx: Int) in
         let tier = fallbackSlotTier(origin: ep.origin, isOwn: !ep.sendsToken, main: main, order: effective.order)
         let cooling = pathTimes.isCoolingDown("relay \(ep.origin)", at: at)
@@ -1666,7 +1666,7 @@ public actor RemoteChannel: HostChannel {
       clearFailbackTimer()
       return
     }
-    let elapsed = ContinuousClock.now - lastMoveAt
+    let elapsed = KettuClock.now - lastMoveAt
     if elapsed >= timing.failbackCooldown {
       clearFailbackTimer()
       compareSoon(.zero)
@@ -1675,7 +1675,7 @@ public actor RemoteChannel: HostChannel {
     guard failbackTimer == nil else { return }
     let wait = timing.failbackCooldown - elapsed
     failbackTimer = Task { [weak self] in
-      guard (try? await Task.sleep(for: wait)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: wait)) != nil else { return }
       await self?.fireFailbackCheck()
     }
   }
@@ -1781,7 +1781,7 @@ public actor RemoteChannel: HostChannel {
     do {
       var handshake = try NoiseHandshake(
         pattern: psk == nil ? .ik : .ikpsk1, role: .initiator(remoteStaticKey: hostKey), staticKey: key, psk: psk)
-      let started = ContinuousClock.now
+      let started = KettuClock.now
       try transport.send(try handshake.writeMessage())
       let reply: Data
       do {
@@ -1791,7 +1791,7 @@ public actor RemoteChannel: HostChannel {
         if Task.isCancelled { throw error }
         throw Refused()
       }
-      let rtt = ContinuousClock.now - started
+      let rtt = KettuClock.now - started
       _ = try handshake.readMessage(reply)
       let handshakeHash = try handshake.handshakeHash
       return Opened(
@@ -1805,15 +1805,15 @@ public actor RemoteChannel: HostChannel {
   // MARK: Moving
 
   /// Compares the paths after `delay`, once, however often it is asked meanwhile, the soonest.
-  private func compareSoon(_ delay: Duration) {
+  private func compareSoon(_ delay: KettuDuration) {
     guard !stopped, !ended else { return }
-    let at = ContinuousClock.now + delay
+    let at = KettuClock.now + delay
     if compareTimer != nil, let compareAt, compareAt <= at { return }
     compareTimer?.cancel()
     clearFailbackTimer()
     compareAt = at
     compareTimer = Task { [weak self] in
-      guard (try? await Task.sleep(until: at)) != nil else { return }
+      guard (try? await Task.kettuSleep(until: at)) != nil else { return }
       await self?.compareNow()
     }
   }
@@ -1846,7 +1846,7 @@ public actor RemoteChannel: HostChannel {
     let knownOfficial = await relay?.regions?.officialOrigins() ?? []
     let currentOrigin: String? = if case .relay(let origin, _, _, _) = current { origin } else { nil }
     let (effectivePolicy, currentTier) = await effectivePolicyAndTier(for: currentOrigin)
-    let failbackReady = ContinuousClock.now - lastMoveAt >= timing.failbackCooldown
+    let failbackReady = KettuClock.now - lastMoveAt >= timing.failbackCooldown
     let lockedOnPreferred = !suspect && current.isRelay && preferredOrigin != nil && currentOrigin == preferredOrigin
     let preferOfficialOverOwn =
       !suspect && host.relayRoutePreference == .official && (relay?.allowed() ?? false)
@@ -1947,7 +1947,7 @@ public actor RemoteChannel: HostChannel {
     } else if !effectiveFailing, effectivePolicy.mode == .priority, let currentTier, current.isRelay {
       // Priority mode anti-flap auto-failback + same-tier RTT improvement without downgrading tiers.
       var picked: Int?
-      if currentTier > 0, ContinuousClock.now - lastMoveAt >= timing.failbackCooldown {
+      if currentTier > 0, KettuClock.now - lastMoveAt >= timing.failbackCooldown {
         var higherCandidates: [(index: Int, tier: Int, pathRef: PathRef)] = []
         for (idx, path) in opened.enumerated() {
           guard case .relay(let candOrigin, _, _, _) = path.reach,
@@ -2022,7 +2022,7 @@ public actor RemoteChannel: HostChannel {
 
   /// Opens every candidate at once and finishes its handshake without a hello, for its round trip.
   /// Returns once each opened or failed, or after `limit`, which fails the rest, in their order.
-  private static func probe(_ candidates: [Candidate], hostKey: Data, key: NoiseKeyPair, limit: Duration) async
+  private static func probe(_ candidates: [Candidate], hostKey: Data, key: NoiseKeyPair, limit: KettuDuration) async
     -> [ProbeResult]
   {
     await withTaskGroup(of: (Int, ProbeResult).self) { group in
@@ -2036,7 +2036,7 @@ public actor RemoteChannel: HostChannel {
         }
       }
       group.addTask {
-        try? await Task.sleep(for: limit)
+        try? await Task.kettuSleep(for: limit)
         return (-1, .failed(reach: nil))
       }
       var results = [ProbeResult](repeating: .failed(reach: nil), count: candidates.count)
@@ -2151,7 +2151,7 @@ public actor RemoteChannel: HostChannel {
     if !sendJSON(["type": "standby.promote", "received": .int(resume.received)]) { return }
     let current = connection
     Task { [weak self, limit = timing.promote] in
-      guard (try? await Task.sleep(for: limit)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: limit)) != nil else { return }
       await self?.reclaimTimedOut(current)
     }
   }
@@ -2219,7 +2219,7 @@ public actor RemoteChannel: HostChannel {
       return try await Self.shake(transport, reach, hostKey: hostKey, key: try deviceKey(), psk: nil)
     }
     let deadline = Task {
-      guard (try? await Task.sleep(for: limit)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: limit)) != nil else { return }
       work.cancel()
     }
     defer { deadline.cancel() }
@@ -2246,7 +2246,7 @@ public actor RemoteChannel: HostChannel {
   private func joinSoon() {
     guard !stopped, joinTimer == nil else { return }
     joinTimer = Task { [weak self, rejoin = timing.rejoin] in
-      guard (try? await Task.sleep(for: rejoin)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: rejoin)) != nil else { return }
       await self?.rejoin()
     }
   }
@@ -2299,7 +2299,7 @@ public actor RemoteChannel: HostChannel {
   /// connection ends, the host answers with anything else, or `limit` passes.
   private static func greet(
     _ transport: any Transport, _ ciphers: NoiseTransportCiphers, client: ClientInfo, resume: ResumeRequest?,
-    regions: Bool, standby: StandbyRequest? = nil, p2p: Bool = false, limit: Duration
+    regions: Bool, standby: StandbyRequest? = nil, p2p: Bool = false, limit: KettuDuration
   ) async -> (NoiseChannel, Welcome)? {
     var channel = NoiseChannel(ciphers: ciphers)
     do {
@@ -2314,11 +2314,11 @@ public actor RemoteChannel: HostChannel {
 
   /// The host's welcome on a connection, past its pings; nil when the connection ends, the host
   /// sends anything else or `limit` passes, which ends the connection.
-  private static func welcome(on transport: any Transport, _ channel: NoiseChannel, limit: Duration) async
+  private static func welcome(on transport: any Transport, _ channel: NoiseChannel, limit: KettuDuration) async
     -> (NoiseChannel, Welcome)?
   {
     let deadline = Task {
-      guard (try? await Task.sleep(for: limit)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: limit)) != nil else { return }
       transport.close()
     }
     defer { deadline.cancel() }
@@ -2626,7 +2626,7 @@ public actor RemoteChannel: HostChannel {
     if unacked >= Self.ackEvery || unackedBytes >= Self.ackBytes { return acknowledge() }
     guard ackTimer == nil else { return }
     ackTimer = Task { [weak self, timing] in
-      guard (try? await Task.sleep(for: timing.ack)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: timing.ack)) != nil else { return }
       await self?.acknowledge()
     }
   }
@@ -2646,22 +2646,24 @@ public actor RemoteChannel: HostChannel {
     return heardAt < pinged
   }
 
-  private func activeWaitingQuiet(for session: Session) -> Duration {
+  private func activeWaitingQuiet(for session: Session) -> KettuDuration {
     session.reach.isRelay ? timing.relayWaitingQuiet : timing.waitingQuiet
   }
 
-  private func activeWaitingAnswer(for session: Session) -> Duration {
+  private func activeWaitingAnswer(for session: Session) -> KettuDuration {
     session.reach.isRelay ? timing.relayWaitingAnswer : timing.waitingAnswer
   }
 
-  private func activeEarlyCompareLimit(for session: Session, waiting: Bool, answerLimit: Duration) -> Duration? {
+  private func activeEarlyCompareLimit(for session: Session, waiting: Bool, answerLimit: KettuDuration)
+    -> KettuDuration?
+  {
     guard waiting, session.reach.isRelay else { return nil }
     let early = timing.relayWaitingEarlyCompare
     guard early > .zero, early < answerLimit else { return nil }
     return early
   }
 
-  private func nextPingAt(for session: Session, waiting: Bool) -> ContinuousClock.Instant {
+  private func nextPingAt(for session: Session, waiting: Bool) -> KettuClock.Instant {
     let idleAt = heardAt + timing.quiet
     guard waiting else { return idleAt }
     let base = waitingSince.map { max(heardAt, $0) } ?? heardAt
@@ -2683,14 +2685,14 @@ public actor RemoteChannel: HostChannel {
   }
 
   /// Starts the keepalive's one timer over, to check the connection next at `due`.
-  private func scheduleAlive(_ connection: Int, at due: ContinuousClock.Instant) {
+  private func scheduleAlive(_ connection: Int, at due: KettuClock.Instant) {
     keepalive?.cancel()
     aliveDue = due
     keepalive = Task { [weak self, timing] in
       var due = due
       while true {
-        guard (try? await Task.sleep(until: due)) != nil, let self else { return }
-        let now = ContinuousClock.now
+        guard (try? await Task.kettuSleep(until: due)) != nil, let self else { return }
+        let now = KettuClock.now
         guard let next = await self.checkAlive(connection, at: now, late: now - due > timing.answer) else { return }
         due = next
       }
@@ -2698,12 +2700,12 @@ public actor RemoteChannel: HostChannel {
   }
 
   /// One check of `keepAlive(_:)`: nil once the connection ended, or the time of the next one.
-  private func checkAlive(_ connection: Int, at now: ContinuousClock.Instant, late: Bool) -> ContinuousClock.Instant? {
+  private func checkAlive(_ connection: Int, at now: KettuClock.Instant, late: Bool) -> KettuClock.Instant? {
     guard self.connection == connection, let session else { return nil }
     let waiting = awaitsAnswer
     if !waiting { waitingSince = nil }
     let answerIn = pingAnswerLimit ?? (waiting ? activeWaitingAnswer(for: session) : timing.answer)
-    let next: ContinuousClock.Instant
+    let next: KettuClock.Instant
     if let pinged = pingedAt, heardAt < pinged, !late {
       let elapsed = now - pinged
       if elapsed >= answerIn {
@@ -2751,7 +2753,7 @@ public actor RemoteChannel: HostChannel {
   /// change) tightens the wait to `timing.waitingAnswer` (3s) so dead sockets fail fast.
   private func pingNow(quick: Bool = false) {
     guard let session else { return }
-    let now = ContinuousClock.now
+    let now = KettuClock.now
     let waiting = awaitsAnswer
     let limit = quick ? timing.waitingAnswer : (waiting ? activeWaitingAnswer(for: session) : timing.answer)
     let early = quick ? nil : activeEarlyCompareLimit(for: session, waiting: waiting, answerLimit: limit)
@@ -2785,7 +2787,7 @@ public actor RemoteChannel: HostChannel {
   /// after the idle spell.
   private func expectAnswer() {
     guard let session, session.version >= keepaliveVersion, awaitsAnswer else { return }
-    let now = ContinuousClock.now
+    let now = KettuClock.now
     if waitingSince == nil { waitingSince = now }
     guard !isPingPending else { return }
     let due = nextPingAt(for: session, waiting: true)
@@ -2823,7 +2825,7 @@ public actor RemoteChannel: HostChannel {
   /// Gives up the session the host kept once it would keep it no longer, unless a round that
   /// names it is under way, whose welcome says.
   private func expireKept() {
-    guard resumeToken != nil, session == nil, !attempting, let keptUntil, ContinuousClock.now >= keptUntil else {
+    guard resumeToken != nil, session == nil, !attempting, let keptUntil, KettuClock.now >= keptUntil else {
       return
     }
     endSession()
@@ -3136,10 +3138,10 @@ public actor RemoteChannel: HostChannel {
     closeP2pConnections()
     guard keep else { return endSession() }
     let kept = foreground ? timing.resume : timing.backgroundResume
-    keptUntil = ContinuousClock.now + kept
+    keptUntil = KettuClock.now + kept
     keptTimer?.cancel()
     keptTimer = Task { [weak self] in
-      guard (try? await Task.sleep(for: kept)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: kept)) != nil else { return }
       await self?.expireKept()
     }
   }
@@ -3468,7 +3470,7 @@ public actor RemoteChannel: HostChannel {
     reconnectingTimer = nil
     if next == .reconnecting {
       reconnectingTimer = Task { [weak self, timing] in
-        guard (try? await Task.sleep(for: timing.reconnecting)) != nil else { return }
+        guard (try? await Task.kettuSleep(for: timing.reconnecting)) != nil else { return }
         await self?.reconnectingTimedOut()
       }
     }
@@ -3485,14 +3487,14 @@ public actor RemoteChannel: HostChannel {
 
   /// Whether the app came back to the foreground a moment ago.
   private var isReturning: Bool {
-    cameForwardAt.map { ContinuousClock.now - $0 < timing.returning } ?? false
+    cameForwardAt.map { KettuClock.now - $0 < timing.returning } ?? false
   }
 
   /// Shows the quiet drop as reconnecting unless the session is back within `returning`.
   private func showQuietDrop() {
     quietTimer?.cancel()
     quietTimer = Task { [weak self, timing] in
-      guard (try? await Task.sleep(for: timing.returning)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: timing.returning)) != nil else { return }
       await self?.endQuiet(showing: true)
     }
   }
@@ -3507,12 +3509,12 @@ public actor RemoteChannel: HostChannel {
   }
 
   /// Waits for `duration`, or until woken when nil; `wake()` ends it early.
-  private func sleep(_ duration: Duration?) async {
+  private func sleep(_ duration: KettuDuration?) async {
     await withCheckedContinuation { continuation in
       sleeping = continuation
       if let duration {
         sleepTimer = Task { [weak self] in
-          guard (try? await Task.sleep(for: duration)) != nil else { return }
+          guard (try? await Task.kettuSleep(for: duration)) != nil else { return }
           await self?.wake()
         }
       }

@@ -10,7 +10,7 @@ struct FullPlanPage: View {
   @State private var copied = false
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       ScrollView {
         MarkdownText(markdown: markdown, font: .system(size: 15))
           .padding(.horizontal, 22)
@@ -20,7 +20,7 @@ struct FullPlanPage: View {
       }
       .background(Palette.planPaper)
       .navigationBarTitleDisplayMode(.inline)
-      .toolbarBackground(Palette.planPaper, for: .navigationBar)
+      .kettuNavigationBarColor(Palette.planPaper)
       .toolbar {
         ToolbarItem(placement: .principal) {
           VStack(spacing: 1) {
@@ -31,25 +31,23 @@ struct FullPlanPage: View {
           }
           .lineLimit(1)
         }
-        ToolbarItem(placement: .topBarLeading) {
-          Button {
-            dismiss()
-          } label: {
-            Image(icon: .chevronLeft)
-          }
-          .accessibilityLabel("Back to the card")
+      }
+      .kettuToolbarItem(placement: .topBarLeading, hideBackground: true) {
+        Button {
+          dismiss()
+        } label: {
+          Image(icon: .chevronLeft)
         }
-        .kettuSharedBackgroundHidden()
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            UIPasteboard.general.string = markdown
-            copied = true
-          } label: {
-            Image(icon: copied ? .check : .copy)
-          }
-          .accessibilityLabel(copied ? "Copied" : "Copy the plan")
+        .accessibilityLabel("Back to the card")
+      }
+      .kettuToolbarItem(placement: .topBarTrailing, hideBackground: true) {
+        Button {
+          UIPasteboard.general.string = markdown
+          copied = true
+        } label: {
+          Image(icon: copied ? .check : .copy)
         }
-        .kettuSharedBackgroundHidden()
+        .accessibilityLabel(copied ? "Copied" : "Copy the plan")
       }
       .safeAreaInset(edge: .bottom) {
         HStack(spacing: 8) {

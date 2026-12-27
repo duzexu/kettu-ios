@@ -4,128 +4,130 @@ import SwiftUI
 import UIKit
 
 /// One host as the device sees it: its connection, its lists and the sessions open on screen.
-@Observable
+@available(iOS 17.0, *)
+extension HostModel: Observable {}
+
 final class HostModel: Identifiable {
   /// The host as the lists show it, its name, system and version as it last said.
-  private(set) var info: HostInfo
+  @KettuTracked private(set) var info: HostInfo
   let client: HostClient
   /// The connection to a real host, which follows the app into the background and back.
   let remote: RemoteChannel?
-  private(set) var state: ConnectionState = .connecting
+  @KettuTracked private(set) var state: ConnectionState = .connecting
   /// How the host is reached now, directly or through the relay and which, or why the last try
   /// reached it by no route; nil until the channel first says.
-  private(set) var reach: HostReach?
+  @KettuTracked private(set) var reach: HostReach? = nil
   /// The next round after one that reached the host by no route, until it connects.
-  private(set) var nextTry: (attempt: Int, until: Date)?
+  @KettuTracked private(set) var nextTry: (attempt: Int, until: Date)? = nil
   /// What the host offers beyond the base protocol, from its latest welcome.
-  private(set) var features: Set<String> = []
+  @KettuTracked private(set) var features: Set<String> = []
   /// Whether the host lets this device use its terminal, as its owner set it.
-  private(set) var terminalAllowed = false
+  @KettuTracked private(set) var terminalAllowed = false
   /// Whether Kettu's cloud services are turned on for this host, read from `settings.get` and kept
   /// current by `settings.changed`; defaults to `true` until a host reports otherwise.
-  private(set) var cloudEnabled = true
+  @KettuTracked private(set) var cloudEnabled = true
   /// Why the host last ended the connection, until it connects again.
-  private(set) var closing: ClosingReason?
+  @KettuTracked private(set) var closing: ClosingReason? = nil
   /// What the host calls this device.
-  private(set) var deviceName: String?
+  @KettuTracked private(set) var deviceName: String? = nil
   /// The Kettu account the host is signed in to, and the one it closed this device as not its
   /// own, as the channel last said; both nil for a host of no account.
-  private(set) var account: String?
-  private(set) var refusedAccount: String?
+  @KettuTracked private(set) var account: String? = nil
+  @KettuTracked private(set) var refusedAccount: String? = nil
   /// The host's lists as this device keeps them. Views read the copies of each list below, so a
   /// change to one session's summary redraws only what reads the summaries.
-  @ObservationIgnored private var cache = HostCache() {
+  private var cache = HostCache() {
     didSet { publish() }
   }
-  private(set) var summaries: [String: SessionSummary] = [:]
+  @KettuTracked private(set) var summaries: [String: SessionSummary] = [:]
   /// The same summaries, each observed on its own, for the rows that show one session's.
-  @ObservationIgnored private let summaryById = ObservedByKey<String, SessionSummary>()
+  private let summaryById = ObservedByKey<String, SessionSummary>()
   /// The host's workflow tasks; empty on a host from before them.
-  private(set) var tasks: [String: TaskSummary] = [:]
+  @KettuTracked private(set) var tasks: [String: TaskSummary] = [:]
   /// The host's Bots, dispatch requests, and installed plugin Bot channels; empty on older hosts.
-  private(set) var bots: [BotView] = []
+  @KettuTracked private(set) var bots: [BotView] = []
   /// Each Bot observed on its own so views reading `bot(_:)` redraw only when that Bot changes.
-  @ObservationIgnored private let botById = ObservedByKey<String, BotView>()
+  private let botById = ObservedByKey<String, BotView>()
   /// Last published Bot snapshot by id, used to diff changed Bots into `botById`.
-  @ObservationIgnored private var publishedBotsById: [String: BotView] = [:]
-  private(set) var botRequests: [BotRequest] = []
+  private var publishedBotsById: [String: BotView] = [:]
+  @KettuTracked private(set) var botRequests: [BotRequest] = []
   /// Each request by its id, and by the session that works on it, observed on its own for the
   /// references in a thread.
-  @ObservationIgnored private let botRequestById = ObservedByKey<String, BotRequest>()
-  @ObservationIgnored private let botRequestBySession = ObservedByKey<String, BotRequest>()
-  private(set) var botChannels: [BotChannelView] = []
+  private let botRequestById = ObservedByKey<String, BotRequest>()
+  private let botRequestBySession = ObservedByKey<String, BotRequest>()
+  @KettuTracked private(set) var botChannels: [BotChannelView] = []
   /// 按 Bot ID 索引的外部会话待确认记忆提议缓存。
-  private(set) var botMemoryProposals: [String: [BotMemoryProposal]] = [:]
+  @KettuTracked private(set) var botMemoryProposals: [String: [BotMemoryProposal]] = [:]
   /// 跨机目标主机与托管项目快照缓存（来自 `bots.listTargets`）。
-  private(set) var botTargets: [BotHostTarget] = []
+  @KettuTracked private(set) var botTargets: [BotHostTarget] = []
   /// 宿主机上托管的 SSH 服务器列表缓存（来自 `sshVault.get`）。
-  private(set) var sshServers: [ManagedSshServer] = []
+  @KettuTracked private(set) var sshServers: [ManagedSshServer] = []
   /// 宿主机当前活跃的托管 SSH 会话租约列表与 ID 集合（来自 `ssh.leases` 事件与 `ssh.listLeases` 按需拉取）。
-  private(set) var sshLeases: [SshAccessLease] = []
-  private(set) var activeSshLeaseIds: Set<String> = []
-  @ObservationIgnored private var hasLoadedHostSshLeases = false
-  @ObservationIgnored private var loadedSshLeaseSessions: Set<String> = []
-  @ObservationIgnored private var botAvatarImages: [String: UIImage] = [:]
-  @ObservationIgnored private var botAvatarTasks: [String: Task<UIImage?, Never>] = [:]
-  @ObservationIgnored private var botAvatarGenerations: [String: Int] = [:]
-  private(set) var botAvatarVersions: [String: Int] = [:]
+  @KettuTracked private(set) var sshLeases: [SshAccessLease] = []
+  @KettuTracked private(set) var activeSshLeaseIds: Set<String> = []
+  private var hasLoadedHostSshLeases = false
+  private var loadedSshLeaseSessions: Set<String> = []
+  private var botAvatarImages: [String: UIImage] = [:]
+  private var botAvatarTasks: [String: Task<UIImage?, Never>] = [:]
+  private var botAvatarGenerations: [String: Int] = [:]
+  @KettuTracked private(set) var botAvatarVersions: [String: Int] = [:]
   /// Home's tree, built whole when a session moves in it or the tasks change, and otherwise only
   /// the parents whose sessions changed are built again.
-  private(set) var cachedHomeTree: [HomeNode] = []
+  @KettuTracked private(set) var cachedHomeTree: [HomeNode] = []
   /// The same parents by Home's groups, in the order each shows.
-  private(set) var homeGroups = HomeGroups()
-  @ObservationIgnored var homeIndex = HomeTreeIndex()
-  @ObservationIgnored private var homeTotals = HomeTotals()
+  @KettuTracked private(set) var homeGroups = HomeGroups()
+  var homeIndex = HomeTreeIndex()
+  private var homeTotals = HomeTotals()
   /// The cache's revision of the summaries last published.
-  @ObservationIgnored private var summaryRevision = 0
+  private var summaryRevision = 0
   /// The requests Home's parents hold, as a scalar the notifications' tidying follows without
   /// reading every summary.
-  private(set) var cachedNeedsYouCount = 0
+  @KettuTracked private(set) var cachedNeedsYouCount = 0
   /// 等待权限审批的可见会话数，供会话返回键徽标读取而不订阅整个 summaries 字典。
-  private(set) var cachedPermissionCount = 0
+  @KettuTracked private(set) var cachedPermissionCount = 0
   /// 按项目维度统计的等待权限审批可见会话数（nil 表示无项目），供项目页返回键角标扣减本页计数。
-  private(set) var cachedPermissionCountByProject: [String?: Int] = [:]
-  private(set) var cachedOverviewBadge = 0
-  private(set) var cachedReadyCount = 0
-  private(set) var projects: [Project] = []
+  @KettuTracked private(set) var cachedPermissionCountByProject: [String?: Int] = [:]
+  @KettuTracked private(set) var cachedOverviewBadge = 0
+  @KettuTracked private(set) var cachedReadyCount = 0
+  @KettuTracked private(set) var projects: [Project] = []
   /// The No project group's orders; nil until a host that keeps them has said.
-  private(set) var noProject: NoProject?
-  private(set) var agents: [AgentStatus] = []
-  private(set) var agentOptions: [AgentOptions] = []
+  @KettuTracked private(set) var noProject: NoProject? = nil
+  @KettuTracked private(set) var agents: [AgentStatus] = []
+  @KettuTracked private(set) var agentOptions: [AgentOptions] = []
   /// Host model providers (`providers.list`), kept fresh on connect and `providers.changed`.
-  private(set) var providers: [HostModelProvider] = []
+  @KettuTracked private(set) var providers: [HostModelProvider] = []
   /// Per-agent model provider bindings and defaults (`agentProviders.listAll`).
-  private(set) var agentProviders: [String: AgentProvidersConfig] = [:]
+  @KettuTracked private(set) var agentProviders: [String: AgentProvidersConfig] = [:]
   /// This connection's prepared session, which New session shows the options of.
-  private(set) var prepared: SessionSummary?
+  @KettuTracked private(set) var prepared: SessionSummary? = nil
   /// The lists have been read at least once, from the host or from what this device saved of it.
-  private(set) var loaded = false
+  @KettuTracked private(set) var loaded = false
   /// When the lists shown were last current, while they are not live: the time they were saved,
   /// for lists drawn from this device's cache, or when the connection dropped. Nil once the host
   /// has sent them on this connection.
-  private(set) var cachedAt: Date?
+  @KettuTracked private(set) var cachedAt: Date? = nil
   /// The last request from the list that failed, for an alert.
-  var actionError: String?
+  @KettuTracked var actionError: String? = nil
   /// Whether its GitHub CLI can star Kettu's repository and whether it is starred; nil until asked.
-  var star: GitHubStarState?
+  @KettuTracked var star: GitHubStarState? = nil
   /// Latest remote desktop capability and runtime status reported by this host; nil until probed.
-  private(set) var remoteDesktopStatus: RemoteDesktopHostStatus?
+  @KettuTracked private(set) var remoteDesktopStatus: RemoteDesktopHostStatus? = nil
   /// True when the host responded that remote desktop is unsupported (older host or headless daemon).
-  private(set) var remoteDesktopUnsupported = false
+  @KettuTracked private(set) var remoteDesktopUnsupported = false
   /// The other clients that have a session this device watches in front, by session, as the host
   /// last said; the host's own window and other devices, never this one.
-  private(set) var viewers: [String: [SessionViewer]] = [:]
+  @KettuTracked private(set) var viewers: [String: [SessionViewer]] = [:]
   /// Open desktop browser tabs reported to the host for watched sessions.
-  @ObservationIgnored let browserTabs = SessionBrowserTabs()
-  @ObservationIgnored let screens: SessionScreens
+  let browserTabs = SessionBrowserTabs()
+  let screens: SessionScreens
   /// 按页面 token 管理前台 Bot 可见性声明与 `bots.show` 串行上报。
-  @ObservationIgnored let botScreens: BotScreens
+  let botScreens: BotScreens
   /// Ref-counts active device list views and syncs `devices.watchList` / `devices.unwatchList`.
-  @ObservationIgnored let deviceListWatcher: MobileDeviceListWatcher
+  let deviceListWatcher: MobileDeviceListWatcher
   /// The app it belongs to, for what the other computers know, such as an account's newest limits.
-  @ObservationIgnored weak var app: AppModel?
+  weak var app: AppModel?
   /// 已创建的管理模型缓存，用于在不触发懒初始化的前提下同步连接状态变更。
-  @ObservationIgnored private var createdAdmin: HostAdminModel?
+  private var createdAdmin: HostAdminModel?
   /// What the owner manages on the host, read once a page first asks.
   var admin: HostAdminModel {
     if let createdAdmin { return createdAdmin }
@@ -141,49 +143,49 @@ final class HostModel: Identifiable {
     return !admin.updateTracker.isRestartTimedOut()
   }
   /// The pull requests and issues its replies name.
-  @ObservationIgnored private(set) lazy var references = GitHubReferences(host: self)
+  private(set) lazy var references = GitHubReferences(host: self)
   /// The sessions and Bot requests its threads can name.
-  @ObservationIgnored private(set) lazy var threadRefs = ThreadRefDirectory(host: self)
+  private(set) lazy var threadRefs = ThreadRefDirectory(host: self)
   /// Its load, while something on screen follows it.
-  @ObservationIgnored private(set) lazy var load = HostLoadModel(host: self)
+  private(set) lazy var load = HostLoadModel(host: self)
 
-  @ObservationIgnored private var sessionModels: [String: SessionModel] = [:]
+  private var sessionModels: [String: SessionModel] = [:]
   /// The sessions whose screens were in front last, the latest last: their threads stay when no
   /// screen shows them, so going back to one draws it at once.
-  @ObservationIgnored private var recentSessions: [String] = []
+  private var recentSessions: [String] = []
   /// How many sessions keep their threads once left, besides those a screen holds.
   static let keptThreads = 5
   /// The host's summaries say when a running turn started and how far its plan got, so Home reads
   /// no session's thread for them.
-  private(set) var reportsRunState = false
-  @ObservationIgnored private var task: Task<Void, Never>?
+  @KettuTracked private(set) var reportsRunState = false
+  private var task: Task<Void, Never>?
   /// Active full reload triggered by a non-resumed connection; cancelled when a newer connect or disconnect occurs.
-  @ObservationIgnored private var reloadTask: Task<Void, Never>?
+  private var reloadTask: Task<Void, Never>?
   /// Coordinates displayed connection state, monotonic reload generations, and retry recovery.
-  @ObservationIgnored private var connectionRecovery = HostConnectionRecovery()
+  private var connectionRecovery = HostConnectionRecovery()
   /// Coalesces deferred off-screen thread release onto the next main-actor turn.
-  @ObservationIgnored private var pendingReleaseThreads = false
+  private var pendingReleaseThreads = false
   /// 存量未登录 daemon 后台静默补登任务与退避状态。
-  @ObservationIgnored private var daemonBackfillTask: Task<Void, Never>?
-  @ObservationIgnored private var daemonBackfillLimitHit = false
-  @ObservationIgnored private var listeners: [UUID: AsyncStream<JSONValue>.Continuation] = [:]
-  @ObservationIgnored private var followers: [UUID: AsyncStream<HostUpdate>.Continuation] = [:]
-  @ObservationIgnored private var terminalFeed: AsyncStream<ChannelMessage>.Continuation?
-  @ObservationIgnored private var deviceFeed: AsyncStream<ChannelMessage>.Continuation?
-  @ObservationIgnored private var remoteDesktopFeeds: [UUID: AsyncStream<ChannelMessage>.Continuation] = [:]
+  private var daemonBackfillTask: Task<Void, Never>?
+  private var daemonBackfillLimitHit = false
+  private var listeners: [UUID: AsyncStream<JSONValue>.Continuation] = [:]
+  private var followers: [UUID: AsyncStream<HostUpdate>.Continuation] = [:]
+  private var terminalFeed: AsyncStream<ChannelMessage>.Continuation?
+  private var deviceFeed: AsyncStream<ChannelMessage>.Continuation?
+  private var remoteDesktopFeeds: [UUID: AsyncStream<ChannelMessage>.Continuation] = [:]
   /// Where the lists and threads are saved; nil once the host is removed, so nothing is saved again.
-  @ObservationIgnored private(set) var deviceCache: DeviceCache?
+  private(set) var deviceCache: DeviceCache?
   /// Where its sessions' drafts are kept; nil once the host is removed, like the cache.
-  @ObservationIgnored private var drafts: DraftStore?
+  private var drafts: DraftStore?
   /// The lists went stale only because the connection dropped, so a resumed session makes them
   /// live again.
-  @ObservationIgnored private var listsDropped = false
+  private var listsDropped = false
   /// 本次运行周期是否已与主机完成至少一次在线会话列表同步（冷启动仅从磁盘恢复时为 false，确保首次传 since=0 拉全量基线）。
-  @ObservationIgnored private var hasLiveSessionSync = false
+  private var hasLiveSessionSync = false
   /// The host kept the session through the drop: the next connection reads nothing again.
-  @ObservationIgnored private var resuming = false
+  private var resuming = false
   /// Attachment records of messages dropped while the host was away, removed once it is back.
-  @ObservationIgnored private var unusedAttachments: [String] = []
+  private var unusedAttachments: [String] = []
 
   var id: String { info.id }
 
@@ -400,10 +402,10 @@ final class HostModel: Identifiable {
   }
 
   /// The start the prepared session held is for.
-  @ObservationIgnored private var preparedKey: String?
+  private var preparedKey: String?
   /// How many New session pages want a prepared session for each start. The host answers every
   /// request for the same start with the same session, so it goes only once no page wants it.
-  @ObservationIgnored private var preparedClaims: [String: Int] = [:]
+  private var preparedClaims: [String: Int] = [:]
 
   func claimPrepared(_ key: String) { preparedClaims[key, default: 0] += 1 }
 
@@ -471,8 +473,8 @@ final class HostModel: Identifiable {
   /// The thread this device saved of a session, to draw while the host is not connected.
   func cachedThread(_ sessionId: String) -> CachedThread? {
     #if DEBUG
-      let started = ContinuousClock.now
-      defer { SessionBench.savedReadMs = (ContinuousClock.now - started) / .milliseconds(1) }
+      let started = KettuClock.now
+      defer { SessionBench.savedReadMs = (KettuClock.now - started) / .milliseconds(1) }
     #endif
     return deviceCache?.thread(sessionId, on: id)
   }
@@ -567,13 +569,13 @@ final class HostModel: Identifiable {
   }
 
   /// The host's id on the relay, which a group's requests name it by.
-  private(set) var relayId: String?
+  @KettuTracked private(set) var relayId: String? = nil
   /// Last `HostRelay` remembered from `KnownHost`, classified dynamically against verified official origins.
-  private(set) var knownRelay: HostRelay?
+  @KettuTracked private(set) var knownRelay: HostRelay? = nil
   /// Per-host relay route override (`follow`, `auto`, `prefer:*`, or legacy `own`/`official`).
-  private(set) var relayRoutePreference: RelayRoutePreference = .follow
+  @KettuTracked private(set) var relayRoutePreference: RelayRoutePreference = .follow
   /// Direct LAN/VPN addresses last reported by this host.
-  private(set) var directAddresses: [DirectAddress] = []
+  @KettuTracked private(set) var directAddresses: [DirectAddress] = []
 
   /// All owner-hosted relay endpoints configured by this host in priority order.
   var ownRelayEndpoints: [OwnRelayEndpoint] {
@@ -805,7 +807,7 @@ final class HostModel: Identifiable {
         self.handle(arrived)
         // The host sends a session's patches every 16 ms; those that come meanwhile, of any
         // session, are applied together, so the screen redraws at most once a frame for them.
-        if arrived.contains(where: Self.carriesPatches) { try? await Task.sleep(for: .milliseconds(16)) }
+        if arrived.contains(where: Self.carriesPatches) { try? await Task.kettuSleep(for: .milliseconds(16)) }
       }
     }
   }
@@ -833,14 +835,14 @@ final class HostModel: Identifiable {
     guard daemonBackfillTask == nil else { return }
     daemonBackfillTask = Task { [weak self] in
       defer { self?.daemonBackfillTask = nil }
-      let backoffs: [Duration] = [.seconds(30), .seconds(120), .seconds(600), .seconds(3600)]
+      let backoffs: [KettuDuration] = [.seconds(30), .seconds(120), .seconds(600), .seconds(3600)]
       var attempt = 0
       while !Task.isCancelled {
         guard let self, let app = self.app, self.state == .connected, !self.daemonBackfillLimitHit else { return }
         guard let snapshot = await remote.latestAttachSnapshot, app.needsDaemonAccountAttach(snapshot) else { return }
         if attempt > 0 {
           let wait = backoffs[min(attempt - 1, backoffs.count - 1)]
-          try? await Task.sleep(for: wait)
+          try? await Task.kettuSleep(for: wait)
           if Task.isCancelled { return }
           guard self.state == .connected, !self.daemonBackfillLimitHit else { return }
         }

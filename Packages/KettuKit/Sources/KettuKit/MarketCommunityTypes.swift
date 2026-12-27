@@ -18,7 +18,7 @@ public enum CommunityIds {
   public static func listing(of id: String) -> String? {
     guard id.hasPrefix(prefix) else { return nil }
     let rest = String(id.dropFirst(prefix.count))
-    return rest.wholeMatch(of: /[a-z2-7]{10}/) != nil ? rest : nil
+    return rest.kettuWholeMatch(of: #"[a-z2-7]{10}"#) != nil ? rest : nil
   }
 }
 
@@ -511,11 +511,11 @@ public struct BundlePlan: Hashable, Sendable, Codable {
 public enum MarketVersion {
   private static func parts(_ version: String) -> (Int, Int, Int, String?)? {
     guard
-      let match = version.wholeMatch(
-        of: /(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?/),
-      let a = Int(match.1), let b = Int(match.2), let c = Int(match.3)
+      let match = version.kettuWholeMatch(
+        of: #"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"#),
+      let a = Int(match[1]), let b = Int(match[2]), let c = Int(match[3])
     else { return nil }
-    return (a, b, c, match.4.map { String($0.dropFirst()) })
+    return (a, b, c, match[optional: 4].map { String($0.dropFirst()) })
   }
 
   /// Below zero when `a` comes first; a pre-release comes before its release.

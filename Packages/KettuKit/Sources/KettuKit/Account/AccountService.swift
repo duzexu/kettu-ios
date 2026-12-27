@@ -96,7 +96,7 @@ public struct AccountService: Sendable {
     clientInfo: DaemonClientInfo,
     mode: DaemonDelegationMode = .new
   ) async throws -> DelegatedDaemon {
-    var request = URLRequest(url: base.appending(path: "api/v1/me/clients/daemon"))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: "api/v1/me/clients/daemon"))
     request.httpMethod = "POST"
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -128,7 +128,7 @@ public struct AccountService: Sendable {
   /// The account the access token belongs to, its plan and what it uses, the plan's name in
   /// `language`.
   public func me(_ accessToken: String, language: String) async throws -> AccountReading {
-    var request = URLRequest(url: base.appending(path: "api/v1/me"))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: "api/v1/me"))
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue(language, forHTTPHeaderField: "Accept-Language")
     guard let body = try await send(request, path: "/api/v1/me") else { throw unexpected("/api/v1/me") }
@@ -138,7 +138,7 @@ public struct AccountService: Sendable {
 
   /// The clients signed in to the account, the caller's own marked, most recently used first.
   public func clients(_ accessToken: String) async throws -> [AccountClient] {
-    var request = URLRequest(url: base.appending(path: "api/v1/me/clients"))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: "api/v1/me/clients"))
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     guard case .array(let list)? = try await send(request, path: "/api/v1/me/clients")?["clients"] else {
       throw unexpected("/api/v1/me/clients")
@@ -149,7 +149,8 @@ public struct AccountService: Sendable {
   /// Signs one of the account's clients out; its next refresh fails as signed out from the account
   /// page.
   public func signOutClient(_ id: String, accessToken: String) async throws {
-    var request = URLRequest(url: base.appending(path: "api/v1/me/clients").appending(component: id))
+    var request = URLRequest(
+      url: base.kettuAppendingRequest(path: "api/v1/me/clients").kettuAppendingRequest(component: id))
     request.httpMethod = "DELETE"
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     _ = try await send(request, path: "/api/v1/me/clients")
@@ -157,7 +158,7 @@ public struct AccountService: Sendable {
 
   /// Updates the current signed-in client's metadata (name, version, os, arch, deviceId) in place.
   public func updateCurrentClient(_ accessToken: String, client: AccountClientInfo) async throws {
-    var request = URLRequest(url: base.appending(path: "api/v1/me/clients/current"))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: "api/v1/me/clients/current"))
     request.httpMethod = "PATCH"
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -168,7 +169,7 @@ public struct AccountService: Sendable {
   /// A relay token for the access token: only the relays take it, and only for about an hour, so
   /// the relays never hold anything that can act on the account.
   public func relayToken(_ accessToken: String) async throws -> RelayToken {
-    var request = URLRequest(url: base.appending(path: "api/v1/relay/token"))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: "api/v1/relay/token"))
     request.httpMethod = "POST"
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     let body = try await send(request, path: "/api/v1/relay/token")
@@ -192,7 +193,7 @@ public struct AccountService: Sendable {
     _ accessToken: String, bundle: Data, description: String, version: String, platform: String
   ) async throws -> String {
     let boundary = "kettu-\(UUID().uuidString)"
-    var request = URLRequest(url: base.appending(path: "api/v1/reports"))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: "api/v1/reports"))
     request.httpMethod = "POST"
     request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -200,7 +201,7 @@ public struct AccountService: Sendable {
       boundary: boundary, fields: [("description", description), ("version", version), ("platform", platform)],
       file: (name: "bundle", filename: "report.zip", type: "application/zip", data: bundle))
     let body = try await send(request, path: "/api/v1/reports")
-    guard let id = body?["id"]?.stringValue, id.wholeMatch(of: /KR-[0-9A-HJKMNP-TV-Z]{6}/) != nil else {
+    guard let id = body?["id"]?.stringValue, id.kettuWholeMatch(of: #"KR-[0-9A-HJKMNP-TV-Z]{6}"#) != nil else {
       throw unexpected("/api/v1/reports")
     }
     return id
@@ -237,7 +238,7 @@ public struct AccountService: Sendable {
   }
 
   private func request(_ path: String, form: [String: String]) async throws -> JSONValue? {
-    var request = URLRequest(url: base.appending(path: String(path.dropFirst())))
+    var request = URLRequest(url: base.kettuAppendingRequest(path: String(path.dropFirst())))
     request.httpMethod = "POST"
     request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
     request.httpBody = Self.formBody(form)
@@ -422,5 +423,22 @@ public struct AccountClientInfo: Hashable, Sendable {
     if let version, !version.isEmpty { object["version"] = .string(version) }
     if let deviceId { object["deviceId"] = .string(deviceId) }
     return .object(object)
+  }
+}
+
+extension URL {
+  public func kettuAppendingRequest(path: String) -> URL {
+    if #available(iOS 16.0, *) { return appending(path: path) }
+    return appendingPathComponent(path, isDirectory: path.hasSuffix("/"))
+  }
+
+  fileprivate func kettuAppendingRequest(component: String) -> URL {
+    if #available(iOS 16.0, *) { return appending(component: component) }
+    // The client identifier is one component, even if it contains a slash or percent escape.
+    var parts = URLComponents(url: self, resolvingAgainstBaseURL: true)!
+    let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+    if !parts.percentEncodedPath.hasSuffix("/") { parts.percentEncodedPath += "/" }
+    parts.percentEncodedPath += component.addingPercentEncoding(withAllowedCharacters: allowed)!
+    return parts.url!
   }
 }

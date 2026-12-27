@@ -9,18 +9,18 @@ import WebKit
 
 enum InboxCopy {
   /// Localized tag label for a non-blocking `AgentInboxKind`.
-  static func messageTagLabel(_ kind: AgentInboxKind) -> LocalizedStringResource {
+  static func messageTagLabel(_ kind: AgentInboxKind) -> KettuTextResource {
     switch kind {
-    case .handOff: LocalizedStringResource("Inbox message kind: Your turn", defaultValue: "Your turn")
+    case .handOff: KettuTextResource("Inbox message kind: Your turn", defaultValue: "Your turn")
     case .defaultChosen:
-      LocalizedStringResource("Inbox message kind: Picked a default", defaultValue: "Picked a default")
-    case .report: LocalizedStringResource("Inbox message kind: Done", defaultValue: "Done")
-    case .failed: LocalizedStringResource("Inbox message kind: Failed", defaultValue: "Failed")
+      KettuTextResource("Inbox message kind: Picked a default", defaultValue: "Picked a default")
+    case .report: KettuTextResource("Inbox message kind: Done", defaultValue: "Done")
+    case .failed: KettuTextResource("Inbox message kind: Failed", defaultValue: "Failed")
     }
   }
 
   static func messageTagString(_ kind: AgentInboxKind) -> String {
-    String(localized: messageTagLabel(kind))
+    messageTagLabel(kind).string
   }
 
   /// Localized tag label and tone for a blocking `NeedItem`.
@@ -47,7 +47,7 @@ enum InboxCopy {
       return (String(localized: "Decision"), .wait)
     case .questions:
       return (
-        String(localized: LocalizedStringResource("Inbox request kind: Question", defaultValue: "Question")), .wait
+        KettuTextResource("Inbox request kind: Question", defaultValue: "Question").string, .wait
       )
     case .plan:
       return (String(localized: "Plan"), .wait)
@@ -375,13 +375,13 @@ enum InboxTaskCardStatus {
   case paused
   case failed
 
-  var label: LocalizedStringResource {
+  var label: KettuTextResource {
     switch self {
-    case .waitingOnYou: LocalizedStringResource("Waiting on you", defaultValue: "Waiting on you")
-    case .running: LocalizedStringResource("Running", defaultValue: "Running")
-    case .finished: LocalizedStringResource("Finished", defaultValue: "Finished")
-    case .paused: LocalizedStringResource("Paused", defaultValue: "Paused")
-    case .failed: LocalizedStringResource("Failed", defaultValue: "Failed")
+    case .waitingOnYou: KettuTextResource("Waiting on you", defaultValue: "Waiting on you")
+    case .running: KettuTextResource("Running", defaultValue: "Running")
+    case .finished: KettuTextResource("Finished", defaultValue: "Finished")
+    case .paused: KettuTextResource("Paused", defaultValue: "Paused")
+    case .failed: KettuTextResource("Failed", defaultValue: "Failed")
     }
   }
 
@@ -582,6 +582,7 @@ private struct InboxHTMLSnippetView: UIViewRepresentable {
 }
 
 /// Wrapping horizontal flow layout for quick-reply suggestion chips (`.ix-sugs`).
+@available(iOS 16.0, *)
 struct InboxFlowChips: Layout {
   var spacing: CGFloat = 8
   var lineSpacing: CGFloat = 8

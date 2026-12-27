@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import SwiftUI
 
@@ -151,37 +152,51 @@ struct ConnectFlow: Equatable {
   var phase: Phase
 }
 
+@available(iOS 17.0, *)
+extension MarketplaceModel: Observable {}
+
 /// One host's Marketplace: its catalogs, what Kettu and the agents keep, and the changes made from
 /// this iPhone, which go to the host as the desktop makes them.
-@Observable
 @MainActor
-final class MarketplaceModel {
+final class MarketplaceModel: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $catalog, $catalogError, $skills, $skillsError, $kept,
+        $keys, $connections, $status, $search, $searching,
+        $busy, $connecting, $toast, $query, $space,
+        $discoverFilter, $skillFilesCache, $skillUpdates, $keptRead, $communityPages,
+        $communityInstalled, $listings, $listingFlows, $account, $accountLoaded,
+        $published, $publishedError, $added, $addedForComputer,
+      ].compactMap { $0 })
+  }
+
   let host: HostModel
 
-  private(set) var catalog: MarketCatalog?
-  private(set) var catalogError: String?
-  private(set) var skills: MarketSkills?
-  private(set) var skillsError: String?
-  private(set) var kept: MarketSettings?
-  var keys: [String: [String]] = [:]
-  private(set) var connections: [String: MarketConnection] = [:]
-  private(set) var status: McpStatus?
-  private(set) var search: MarketSearch?
-  private(set) var searching = false
+  @KettuTracked private(set) var catalog: MarketCatalog? = nil
+  @KettuTracked private(set) var catalogError: String? = nil
+  @KettuTracked private(set) var skills: MarketSkills? = nil
+  @KettuTracked private(set) var skillsError: String? = nil
+  @KettuTracked private(set) var kept: MarketSettings? = nil
+  @KettuTracked var keys: [String: [String]] = [:]
+  @KettuTracked private(set) var connections: [String: MarketConnection] = [:]
+  @KettuTracked private(set) var status: McpStatus? = nil
+  @KettuTracked private(set) var search: MarketSearch? = nil
+  @KettuTracked private(set) var searching = false
   /// What is being installed or changed, by item id.
-  var busy: Set<String> = []
-  var connecting: ConnectFlow?
+  @KettuTracked var busy: Set<String> = []
+  @KettuTracked var connecting: ConnectFlow? = nil
   /// The latest change, for the page's toast.
-  var toast: MarketToast?
-  var query = ""
+  @KettuTracked var toast: MarketToast? = nil
+  @KettuTracked var query = ""
   /// Top-level Marketplace segment: Discover or Installed.
-  var space: MarketSpace = .discover
+  @KettuTracked var space: MarketSpace = .discover
   /// Discover type filter pill.
-  var discoverFilter: DiscoverFilter = .all
+  @KettuTracked var discoverFilter: DiscoverFilter = .all
   /// Cached `SKILL.md` and file lists read from the host, keyed by skill id or path.
-  var skillFilesCache: [String: SkillFilesResult] = [:]
+  @KettuTracked var skillFilesCache: [String: SkillFilesResult] = [:]
   /// Upstream skill update statuses checked on this host, keyed by installed skill id.
-  private(set) var skillUpdates: [String: SkillUpdateInfo] = [:]
+  @KettuTracked private(set) var skillUpdates: [String: SkillUpdateInfo] = [:]
 
   /// Applies an external route tab to the two-segment layout and sub-filter.
   func apply(_ routeTab: MarketTab) {
@@ -190,30 +205,30 @@ final class MarketplaceModel {
   }
 
   /// What is installed has been read at least once.
-  private(set) var keptRead = false
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var following: Task<Void, Never>?
+  @KettuTracked private(set) var keptRead = false
+  private var followers = 0
+  private var following: Task<Void, Never>?
 
   // The Kettu Marketplace and Published, read with the computer's own Kettu account.
 
   /// The directory's pages read, by kind and query.
-  var communityPages: [CommunityScope: CommunityPages] = [:]
+  @KettuTracked var communityPages: [CommunityScope: CommunityPages] = [:]
   /// Where each item installed from it stands.
-  var communityInstalled: CommunityInstalled?
+  @KettuTracked var communityInstalled: CommunityInstalled? = nil
   /// Listings' pages as last read, by listing id.
-  var listings: [String: ListingRead] = [:]
+  @KettuTracked var listings: [String: ListingRead] = [:]
   /// Workflow listings' flows as their current versions' files read, by listing id.
-  var listingFlows: [String: ListingFlow] = [:]
+  @KettuTracked var listingFlows: [String: ListingFlow] = [:]
   /// The computer's Kettu account; nil while it is signed out or its services are off.
-  var account: MarketAccount?
+  @KettuTracked var account: MarketAccount? = nil
   /// 是否已完成一次账号状态检查，避免未登录时在 Published 持续转圈。
-  var accountLoaded = false
-  var published: MarketPublished?
-  var publishedError: String?
+  @KettuTracked var accountLoaded = false
+  @KettuTracked var published: MarketPublished? = nil
+  @KettuTracked var publishedError: String? = nil
   /// A server added by hand and what its sign-in check found, for the sheet that follows Add.
-  var added: AddedServer?
+  @KettuTracked var added: AddedServer? = nil
   /// Servers added here whose browser sign-in finishes on the computer, by id.
-  var addedForComputer: [String] = []
+  @KettuTracked var addedForComputer: [String] = []
 
   init(host: HostModel) {
     self.host = host
@@ -282,7 +297,7 @@ final class MarketplaceModel {
       following = Task { [weak self] in await self?.runKept() }
     }
     // Held until the page goes, which cancels this task.
-    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     followers -= 1
     if followers == 0 {
       following?.cancel()
@@ -367,7 +382,7 @@ final class MarketplaceModel {
       search = nil
       return
     }
-    try? await Task.sleep(for: .milliseconds(300))
+    try? await Task.kettuSleep(for: .milliseconds(300))
     guard !Task.isCancelled else { return }
     searching = true
     defer { searching = false }
@@ -834,7 +849,7 @@ final class MarketplaceModel {
     }
     connecting?.phase = .waiting(start)
     // The sign-in ends in `market.connectionChanged`; past five minutes it is given up.
-    try? await Task.sleep(for: .seconds(300))
+    try? await Task.kettuSleep(for: .seconds(300))
     if case .waiting(let waiting)? = connecting?.phase, waiting.loginId == start.loginId {
       try? await host.client.cancelConnect(start.loginId)
       await fail(id, String(localized: "It timed out before the sign-in finished."))
@@ -1019,7 +1034,7 @@ enum MarketText {
 
   /// A name to show for a slug such as `code-review` (Code review); other names stay as they are.
   static func title(_ name: String) -> String {
-    guard name.wholeMatch(of: /[a-z0-9][a-z0-9._-]*/) != nil else { return name }
+    guard name.kettuWholeMatch(of: #"[a-z0-9][a-z0-9._-]*"#) != nil else { return name }
     let words = name.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
     return words.enumerated().map { index, word in
       cased[word] ?? (index == 0 ? word.prefix(1).uppercased() + word.dropFirst() : word)

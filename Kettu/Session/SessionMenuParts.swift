@@ -81,18 +81,17 @@ struct RemoveWorktreeSheet: View {
         .lineLimit(1)
       }
       // As tall as what it says, scrolling only past a long list of files.
-      ScrollView {
+      FittingScrollView {
         VStack(alignment: .leading, spacing: 12) { facts }
           .font(.system(size: 15))
           .foregroundStyle(Palette.ink.opacity(0.85))
           .frame(maxWidth: .infinity, alignment: .leading)
-          .onGeometryChange(for: CGFloat.self) {
+          .kettuGeometry(for: CGFloat.self) {
             $0.size.height
           } action: {
             factsHeight = $0
           }
       }
-      .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(factsHeight, 320))
       Text("The conversation stays. While the branch is kept, the next message makes the worktree again.")
         .font(.footnote)
@@ -132,7 +131,7 @@ struct RemoveWorktreeSheet: View {
             ? Text("1 uncommitted file") : Text("\(inspected.uncommitted) uncommitted files")
           fact(
             .alert, Palette.dangerStrong,
-            Text("\(lost.fontWeight(.semibold).foregroundStyle(Palette.ink)) will be lost."))
+            Text("\(lost.fontWeight(.semibold).kettuTextColor(Palette.ink)) will be lost."))
           if let files, !files.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
               ForEach(files.prefix(8)) { file in
@@ -148,7 +147,7 @@ struct RemoveWorktreeSheet: View {
         }
         if inspected.unpushed > 0 && !inspected.merged {
           let commits = (inspected.unpushed == 1 ? Text("1 commit") : Text("\(inspected.unpushed) commits"))
-            .fontWeight(.semibold).foregroundStyle(Palette.ink)
+            .fontWeight(.semibold).kettuTextColor(Palette.ink)
           fact(
             .upload, Palette.control,
             inspected.unpushed == 1

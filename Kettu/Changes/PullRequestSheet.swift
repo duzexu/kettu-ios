@@ -60,7 +60,7 @@ struct PullRequestSheet: View {
         }
         actions(reference: "\(issue.owner)/\(issue.repo)#\(issue.number)")
       } else if let failure {
-        unreadable(failure)
+        observingReads { unreadable(failure) }
       } else {
         ProgressView().frame(maxWidth: .infinity, minHeight: 160)
       }
@@ -102,7 +102,7 @@ struct PullRequestSheet: View {
         }
       }
       .buttonStyle(.secondary(.regular, fill: true))
-      .sensoryFeedback(.success, trigger: copied) { _, new in new }
+      .kettuSensoryFeedback(.success, trigger: copied) { _, new in new }
       Button {
         confirming = true
       } label: {
@@ -371,7 +371,7 @@ struct IssueCard: View {
             Image(icon: PullRequestLook.icon(closedBy.state.rawValue)).font(Typography.icon(13))
               .foregroundStyle(PullRequestLook.color(closedBy.state.rawValue))
               .accessibilityHidden(true)
-            Text(verbatim: "#\(closedBy.number)").foregroundStyle(Palette.ink).underline(color: Palette.lineStrong)
+            Text(verbatim: "#\(closedBy.number)").underline(color: Palette.lineStrong).foregroundStyle(Palette.ink)
           }
           .font(.system(size: 14.5))
           .foregroundStyle(Palette.ink2)
@@ -507,8 +507,7 @@ private struct CheckRow: View {
     case .failed: return String(localized: "failed")
     case .passed:
       guard let start = run.startedAt, let done = run.completedAt, done >= start else { return "" }
-      return Duration.seconds((done - start) / 1000).formatted(
-        .units(allowed: [.hours, .minutes, .seconds], width: .narrow))
+      return KettuTimeText.units((done - start) / 1000, allowed: [.hours, .minutes, .seconds], width: .narrow)
     }
   }
 }

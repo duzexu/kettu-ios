@@ -74,7 +74,9 @@ struct WorkflowSuggestionCard: View {
   var body: some View {
     let cards = SuggestionCards.of(model.host, session: model.id)
     if let id = SuggestionCards.cardId(of: tool) {
-      if let card = cards.card(id) { SuggestionCard(tool: tool, card: card, model: model, cards: cards) }
+      observingProperties([cards.$cards]) {
+        if let card = cards.card(id) { SuggestionCard(tool: tool, card: card, model: model, cards: cards) }
+      }
     } else if let suggestion = SuggestedWorkflowCall(tool) {
       LegacySuggestionCard(tool: tool, model: model, suggestion: suggestion)
     }
@@ -87,10 +89,14 @@ private struct LegacySuggestionCard: View {
   let tool: ToolEntry
   let model: SessionModel
   let suggestion: SuggestedWorkflowCall
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   private var answers: WorkflowCardAnswers { .shared }
 
   var body: some View {
+    observingReads { answerView }
+  }
+
+  @ViewBuilder private var answerView: some View {
     switch answers.answer(session: model.id, entry: tool.id) {
     case .started(let taskId):
       settled(Text("Started as a task"), icon: .checkCircle, suggestion, taskId: taskId)
@@ -122,7 +128,7 @@ private struct SuggestionPending: View {
   let tool: ToolEntry
   let model: SessionModel
   let suggestion: SuggestedWorkflowCall
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var workflowId: String
   @State private var text: String
   @State private var pace: Pace
@@ -155,6 +161,10 @@ private struct SuggestionPending: View {
   }
 
   var body: some View {
+    observingReads { pendingContent }
+  }
+
+  @ViewBuilder private var pendingContent: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Suggested by \(model.agentName)  ·  Waiting for you")
         .font(.footnote)
@@ -165,10 +175,9 @@ private struct SuggestionPending: View {
           CardHeading(title: Text("Start a task with a Workflow?"), note: description)
           workflowField
           CardField(label: Text("Task"), note: Text("Written by \(model.agentName), editable")) {
-            TextField("Task", text: $text, axis: .vertical)
+            KettuMultilineField(Text("Task"), text: $text, lines: 2...10)
               .threadFont(14.5, relativeTo: .subheadline)
               .foregroundStyle(Palette.ink)
-              .lineLimit(2...10)
               .padding(.horizontal, 11)
               .padding(.vertical, 9)
               .background(Palette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -212,7 +221,9 @@ private struct SuggestionPending: View {
     }
     .task { await library.follow() }
     .drawer(item: $picking) { choice in
-      if let workflow { pickSheet(choice, workflow: workflow) }
+      observingReads {
+        if let workflow { pickSheet(choice, workflow: workflow) }
+      }
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Workflow suggestion")
@@ -269,7 +280,7 @@ private struct SuggestionPending: View {
           .background(Palette.card, in: Capsule())
           .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 0.5))
         }
-        .menuOrder(.fixed)
+        .kettuFixedMenuOrder()
         .accessibilityLabel("Choose the workflow")
         Spacer(minLength: 0)
       }
@@ -294,10 +305,11 @@ private struct SuggestionPending: View {
 
   private func who(_ workflow: Workflow, entry: WorkflowEntry) -> some View {
     CardField(label: Text("Who does each step")) {
-      Button(editing ? "Done" : "Edit") {
+      Button {
         withAnimation(.snappy(duration: 0.25)) { editing.toggle() }
+      } label: {
+        Text(editing ? "Done" : "Edit").fontWeight(.medium)
       }
-      .fontWeight(.medium)
       .foregroundStyle(Palette.control)
       .buttonStyle(.plain)
     } content: {
@@ -381,7 +393,7 @@ private struct SuggestionPending: View {
 struct WorkflowCreatedCard: View {
   let tool: ToolEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var approving = false
   @State private var notice: String?
   @State private var viewingFile = false
@@ -390,6 +402,10 @@ struct WorkflowCreatedCard: View {
   private var library: WorkflowLibrary { WorkflowLibrary.of(host) }
 
   var body: some View {
+    observingReads { workflowContent }
+  }
+
+  @ViewBuilder private var workflowContent: some View {
     Group {
       switch SavedWorkflow(tool) {
       case .refused(let problems): refused(problems)
@@ -546,15 +562,16 @@ struct WorkflowCreatedCard: View {
               if !last { Rectangle().fill(Palette.line).frame(width: 1, height: 400).offset(y: 20) }
             }
           VStack(alignment: .leading, spacing: 2) {
-            WrapLayout(spacing: 5, lineSpacing: 4) {
+            KettuFlow(spacing: 5, lineSpacing: 4) {
               Text(verbatim: workflow.shownName(step.id)).fontWeight(.medium).foregroundStyle(Palette.ink)
+                .kettuFlowItem()
               if step.by == .you {
-                TaskChip(text: Text("You"), icon: .user, tone: .amber)
+                TaskChip(text: Text("You"), icon: .user, tone: .amber).kettuFlowItem()
               } else if step.youReview {
-                TaskChip(text: Text("You review"), tone: .amber)
+                TaskChip(text: Text("You review"), tone: .amber).kettuFlowItem()
               }
-              ForEach(step.tools.mcp, id: \.self) { TaskChip(text: Text(verbatim: $0), icon: .server) }
-              ForEach(step.tools.skills, id: \.self) { TaskChip(text: Text(verbatim: $0), icon: .book) }
+              ForEach(step.tools.mcp, id: \.self) { TaskChip(text: Text(verbatim: $0), icon: .server).kettuFlowItem() }
+              ForEach(step.tools.skills, id: \.self) { TaskChip(text: Text(verbatim: $0), icon: .book).kettuFlowItem() }
             }
             .threadFont(15, relativeTo: .callout)
             if let line = step.prompt.split(whereSeparator: \.isNewline).first {
@@ -590,7 +607,7 @@ struct WorkflowCreatedCard: View {
   private func fact(_ icon: ImageResource, _ lead: Text, _ what: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
       Image(icon: icon).font(Typography.icon(15)).foregroundStyle(.secondary).frame(width: Typography.iconSpace(18))
-      Text("\(lead.foregroundStyle(.secondary)) \(Text(verbatim: what).foregroundStyle(Palette.ink))")
+      Text("\(lead.kettuSecondaryText()) \(Text(verbatim: what).kettuTextColor(Palette.ink))")
     }
     .threadFont(13.5, relativeTo: .footnote)
   }

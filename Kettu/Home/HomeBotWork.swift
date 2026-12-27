@@ -58,9 +58,13 @@ struct BotWorkMark: View {
   let ref: BotSessionRef
   let host: HostModel
   var size: CGFloat = 20
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { mark }
+  }
+
+  @ViewBuilder private var mark: some View {
     if let found = app.resolveBot(for: ref, fallbackHost: host) {
       BotAvatarView(
         avatar: found.bot.avatar, size: size, host: found.host, botId: found.bot.id, fallbackName: found.bot.name,
@@ -79,9 +83,13 @@ struct HomeBotWorkRow: View {
   /// It is folded and one of its sessions is open beside the list.
   var selected = false
   let toggle: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { botRow }
+  }
+
+  @ViewBuilder private var botRow: some View {
     if let host = row.host, let ref = row.botRef {
       Button(action: toggle) {
         HStack(spacing: 9) {
@@ -128,9 +136,13 @@ extension View {
 private struct BotWorkMenu: View {
   let row: HomeRow
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { menuItems }
+  }
+
+  @ViewBuilder private var menuItems: some View {
     let live = host.state.isConnected
     if let ref = row.botRef, let found = app.resolveBot(for: ref, fallbackHost: host) {
       Section {

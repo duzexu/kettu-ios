@@ -31,7 +31,7 @@ struct BotAvatarPicker: View {
   @State private var preset: BotAvatarPreset
   @State private var palette: BotAvatarPalette
   @State private var monogramText: String
-  @State private var selectedPhotoItem: PhotosPickerItem?
+  @State private var selectedPhotoItem: KettuPhotoItem?
   @State private var photoPickerPresented = false
   @State private var uploadedAvatar: BotAvatar?
   @State private var keepingInitialPack: Bool
@@ -95,13 +95,18 @@ struct BotAvatarPicker: View {
   }
 
   var body: some View {
+    observingProperties([host?.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Picture")) {
-        Button("Done") {
+        Button {
           onPicked(previewAvatar)
           putAway()
+        } label: {
+          Text("Done").fontWeight(.semibold)
         }
-        .fontWeight(.semibold)
         .disabled(uploading)
       }
       ScrollView {
@@ -132,10 +137,10 @@ struct BotAvatarPicker: View {
       }
     }
     .drawerHeight(.half(560, tall: 700), fill: Palette.app)
-    .onChange(of: mode) { _, newMode in
+    .kettuOnChange(of: mode) { _, newMode in
       if newMode == .monogram { keepingInitialPack = false }
     }
-    .onChange(of: selectedPhotoItem) { _, item in
+    .kettuOnChange(of: selectedPhotoItem) { _, item in
       if let item { uploadPhoto(item) }
     }
     .failureAlert($failure)
@@ -220,7 +225,7 @@ struct BotAvatarPicker: View {
         .overlay {
           RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5)
         }
-        .onChange(of: monogramText) { _, val in
+        .kettuOnChange(of: monogramText) { _, val in
           let trimmed = String(val.prefix(2))
           if trimmed != val { monogramText = trimmed }
         }
@@ -252,7 +257,7 @@ struct BotAvatarPicker: View {
       .buttonStyle(.plain)
       .disabled(uploading)
       .padding(.horizontal, 20)
-      .photosPicker(isPresented: $photoPickerPresented, selection: $selectedPhotoItem, matching: .images)
+      .kettuPhotosPicker(isPresented: $photoPickerPresented, selection: $selectedPhotoItem, matching: .images)
 
       Text("Photos are cropped to a square and stored on \(host?.displayName ?? "the Bot's computer").")
         .font(Typography.scaled(12.5, relativeTo: .caption))
@@ -262,7 +267,7 @@ struct BotAvatarPicker: View {
     }
   }
 
-  private func uploadPhoto(_ item: PhotosPickerItem) {
+  private func uploadPhoto(_ item: KettuPhotoItem) {
     guard let host, let botId else { return }
     uploading = true
     Task {

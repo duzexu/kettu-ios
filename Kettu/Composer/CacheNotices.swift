@@ -19,7 +19,7 @@ struct PromptCacheClock<Content: View>: View {
           nowMs = current
           guard let waitMs = expiry.nextTickDelayMs(now: current) else { break }
           do {
-            try await Task.sleep(for: .milliseconds(Int64(waitMs.rounded(.up))))
+            try await Task.kettuSleep(for: .milliseconds(Int64(waitMs.rounded(.up))))
           } catch {
             break
           }
@@ -158,7 +158,7 @@ struct CacheExpiredPop: View {
           }
           Spacer(minLength: 6)
           Toggle("Summarize first", isOn: summarizeFirst)
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
             .toggleStyle(.soft)
         }
         .padding(.leading, 27)
@@ -223,9 +223,9 @@ struct FailurePop: View {
       text: Text(verbatim: failure.words), close: close
     )
     .task(id: failure.id) {
-      AccessibilityNotification.Announcement(
+      kettuAnnounce(
         failure.notSent ? String(localized: "Message not sent. \(failure.words)") : failure.words
-      ).post()
+      )
     }
   }
 }

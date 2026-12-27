@@ -1,35 +1,33 @@
 import KettuKit
-import Observation
 import SwiftUI
 import UIKit
 import WebKit
 
 /// 画布外层控制栏展示的状态与下发给画布的指令。
-@Observable
 final class CanvasControls {
   /// 画布总览模式下的缩放倍率。
-  var zoom = 1.0
+  @KettuTracked var zoom = 1.0
   /// 画布相机当前是否停留在全部适配的位置。
-  var fitted = true
+  @KettuTracked var fitted = true
   /// 单页聚焦模式下的实时缩放倍率。
-  var focusZoom = 1.0
+  @KettuTracked var focusZoom = 1.0
   /// 单页聚焦模式下是否停留在整页适配位置。
-  var focusAtFit = true
+  @KettuTracked var focusAtFit = true
   /// 当前聚焦画板是否适合提供“铺满高度”快捷缩放（通常为宽屏桌面稿）。
-  var canFillHeight = false
+  @KettuTracked var canFillHeight = false
   /// 单页聚焦模式下是否隐藏顶底控制栏以全屏浏览。
-  var chromeHidden = false
-  var selected = 0
-  var focused: Int?
-  var count = 0
+  @KettuTracked var chromeHidden = false
+  @KettuTracked var selected = 0
+  @KettuTracked var focused: Int? = nil
+  @KettuTracked var count = 0
   /// The page an agent is drawing now, which the viewer marks; its place on the screen follows.
-  @ObservationIgnored var drawing: Int? {
+  var drawing: Int? {
     didSet { if drawing != oldValue { view?.redraw() } }
   }
-  private(set) var drawingRect: CGRect?
+  @KettuTracked private(set) var drawingRect: CGRect? = nil
   /// How wide the drawn page's name is on its line, which the mark leaves free; 0 while hidden.
-  private(set) var drawingName: CGFloat = 0
-  @ObservationIgnored weak var view: CanvasUIView?
+  @KettuTracked private(set) var drawingName: CGFloat = 0
+  weak var view: CanvasUIView?
 
   /// 底部缩放栏当前应显示的倍率：聚焦态显示聚焦页实时倍率，总览态显示画布倍率。
   var displayZoom: Double { focused != nil ? focusZoom : zoom }
@@ -205,10 +203,24 @@ final class CanvasUIView: UIView, UIGestureRecognizerDelegate {
     sizeLabel.textAlignment = .right
     sizeLabel.isAccessibilityElement = false
     addSubview(sizeLabel)
-    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: CanvasUIView, _: UITraitCollection) in
-      view.notesView.draw()
-      view.draw()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: CanvasUIView, _: UITraitCollection) in
+        view.redrawForTraits()
+      }
     }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      redrawForTraits()
+    }
+  }
+
+  private func redrawForTraits() {
+    notesView.draw()
+    draw()
   }
 
   required init?(coder: NSCoder) { nil }
@@ -841,8 +853,18 @@ final class FocusedPageView: UIView, UIScrollViewDelegate, UIGestureRecognizerDe
     swipeRight.delegate = self
     [doubleTap, backgroundTap, swipeLeft, swipeRight].forEach(scrollView.addGestureRecognizer)
 
-    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: FocusedPageView, _: UITraitCollection) in
-      view.updateChromeStyle()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: FocusedPageView, _: UITraitCollection) in
+        view.updateChromeStyle()
+      }
+    }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      updateChromeStyle()
     }
   }
 

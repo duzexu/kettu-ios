@@ -6,7 +6,7 @@ import SwiftUI
 /// queue of its harnesses' updates. What holds for every computer is on Updates.
 struct HostUpdatesPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var confirm: Confirmation?
   @State private var failure: String?
   @State private var busy = false
@@ -20,6 +20,10 @@ struct HostUpdatesPage: View {
   private var deviceModel: String { UIDevice.current.model }
 
   var body: some View {
+    observingReads { updatesContent }
+  }
+
+  @ViewBuilder private var updatesContent: some View {
     Form {
       if admin.details?.updates == false {
         Section {
@@ -76,7 +80,7 @@ struct HostUpdatesPage: View {
       }
       programs
       Section {
-        LabeledContent {
+        KettuLabeledContent {
           if let checked = checkedAt {
             Text(
               "Checked \(Date(timeIntervalSince1970: checked / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
@@ -97,21 +101,23 @@ struct HostUpdatesPage: View {
     }
     .formPage(Text("Updates"), computer: host)
     .safeAreaInset(edge: .bottom) {
-      let offered = programRows.rows.filter { if case .offered = $0.state { true } else { false } }
-      if offered.count > 1 {
-        Button {
-          askUpdateAll(offered)
-        } label: {
-          Text("Update all").frame(maxWidth: .infinity)
+      observingReads {
+        let offered = programRows.rows.filter { if case .offered = $0.state { true } else { false } }
+        if offered.count > 1 {
+          Button {
+            askUpdateAll(offered)
+          } label: {
+            Text("Update all").frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.primary(.large, fill: true))
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
+          .disabled(actionBusy || !host.state.isConnected)
         }
-        .buttonStyle(.primary(.large, fill: true))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .disabled(actionBusy || !host.state.isConnected)
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
-    .navigationDestination(item: $log) { agentId in
+    .kettuNavigationDestination(item: $log) { agentId in
       HarnessLogPage(host: host, harnessId: agentId)
     }
     .confirmation($confirm)
@@ -141,29 +147,31 @@ struct HostUpdatesPage: View {
   /// 重启并安装更新时的跨断连展示卡片，避免主机退出安装时误示离线报错。
   private var restartingCard: some View {
     TimelineView(.periodic(from: .now, by: 5)) { context in
-      let session = admin.updateRestartSession
-      let target = session?.targetVersion ?? admin.updates?.targetVersion
-      let timedOut = admin.updateTracker.isRestartTimedOut(now: context.date)
-      let disconnected = !host.state.isConnected || session?.sawDisconnect == true
+      observingReads {
+        let session = admin.updateRestartSession
+        let target = session?.targetVersion ?? admin.updates?.targetVersion
+        let timedOut = admin.updateTracker.isRestartTimedOut(now: context.date)
+        let disconnected = !host.state.isConnected || session?.sawDisconnect == true
 
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 12) {
-          head(
-            target.map { Text("Updating to Kettu \($0)…") } ?? Text("Restarting Kettu…"),
-            disconnected
-              ? Text("\(host.displayName) is restarting to install the update. Reconnecting automatically…")
-              : Text("Stopping services and starting the installer on \(host.displayName)…"))
-          Spacer(minLength: 8)
-          if !timedOut { ProgressView().controlSize(.small) }
-        }
-        if timedOut {
-          Banner(tone: .warn, icon: .alert) {
-            VStack(alignment: .leading, spacing: 8) {
-              Text(
-                "Restarting is taking longer than usual. Check \(host.displayName) in case a system prompt or installer window is waiting."
-              )
-              HStack(spacing: 8) {
-                Button("Reconnect") { host.retry() }.buttonStyle(.secondary(.small))
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 12) {
+            head(
+              target.map { Text("Updating to Kettu \($0)…") } ?? Text("Restarting Kettu…"),
+              disconnected
+                ? Text("\(host.displayName) is restarting to install the update. Reconnecting automatically…")
+                : Text("Stopping services and starting the installer on \(host.displayName)…"))
+            Spacer(minLength: 8)
+            if !timedOut { ProgressView().controlSize(.small) }
+          }
+          if timedOut {
+            Banner(tone: .warn, icon: .alert) {
+              VStack(alignment: .leading, spacing: 8) {
+                Text(
+                  "Restarting is taking longer than usual. Check \(host.displayName) in case a system prompt or installer window is waiting."
+                )
+                HStack(spacing: 8) {
+                  Button("Reconnect") { host.retry() }.buttonStyle(.secondary(.small))
+                }
               }
             }
           }
@@ -697,7 +705,10 @@ struct HostUpdatesPage: View {
   }
 
   private var noteLanguage: String {
-    ShownLanguage.locale.language.languageCode?.identifier == "zh" ? "zh-CN" : "en"
+    let locale = ShownLanguage.locale
+    let code: String?
+    if #available(iOS 16.0, *) { code = locale.language.languageCode?.identifier } else { code = locale.languageCode }
+    return code == "zh" ? "zh-CN" : "en"
   }
 
   /// 新版主机直接走主机端完整检查与确认流程；旧版主机保留本地会话确认提示。
@@ -889,21 +900,21 @@ struct HostUpdatesPage: View {
     switch row.state {
     case .running:
       return Text(verbatim: [String(localized: "Updating…"), versions].compactMap { $0 }.joined(separator: " · "))
-        .foregroundStyle(Palette.ink3)
+        .kettuTextColor(Palette.ink3)
     case .failed(let error):
-      return Text(verbatim: [row.offer?.to, error].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(
+      return Text(verbatim: [row.offer?.to, error].compactMap { $0 }.joined(separator: " · ")).kettuTextColor(
         Palette.danger)
     case .waiting(let count):
       return count == 1
-        ? Text("After its running session ends").foregroundStyle(Palette.ink3)
-        : Text("After its \(count) running sessions end").foregroundStyle(Palette.ink3)
+        ? Text("After its running session ends").kettuTextColor(Palette.ink3)
+        : Text("After its \(count) running sessions end").kettuTextColor(Palette.ink3)
     case .skipped:
       return Text(
         verbatim: [String(localized: "Skipped this version"), row.offer?.to].compactMap { $0 }.joined(separator: " · ")
       )
-      .foregroundStyle(Palette.ink3)
+      .kettuTextColor(Palette.ink3)
     case .offered:
-      return Text(verbatim: versions ?? "").foregroundStyle(Palette.ink3)
+      return Text(verbatim: versions ?? "").kettuTextColor(Palette.ink3)
     }
   }
 

@@ -52,7 +52,7 @@ struct UsageBreakdownCard: View {
               Button {
                 withAnimation(.snappy(duration: 0.25)) { all = false }
               } label: {
-                Text("Show top \(top)").foregroundStyle(Palette.primaryInk)
+                Text("Show top \(top)").tracking(-0.21).foregroundStyle(Palette.primaryInk)
                   .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                   .overlay(alignment: .top) { hairline }
                   .contentShape(Rectangle())
@@ -63,11 +63,11 @@ struct UsageBreakdownCard: View {
             }
           }
         }
-        .font(Typography.scaled(14, relativeTo: .subheadline)).tracking(-0.21).monospacedDigit()
+        .font(Typography.scaled(14, relativeTo: .subheadline)).monospacedDigit()
         .padding(.bottom, -8)
       }
     }
-    .onChange(of: group) { all = false }
+    .kettuOnChange(of: group) { all = false }
   }
 
   private func name(_ group: UsageGroup) -> Text {
@@ -146,11 +146,12 @@ struct UsageBreakdownCard: View {
 
   private var header: some View {
     HStack(spacing: 9) {
-      name(group).frame(maxWidth: .infinity, alignment: .leading)
-      (kind == .requests ? Text("Requests") : kind == .turns ? Text("Turns") : Text("Tokens"))
+      name(group).tracking(-0.21).frame(maxWidth: .infinity, alignment: .leading)
+      (kind == .requests ? Text("Requests") : kind == .turns ? Text("Turns") : Text("Tokens")).tracking(-0.21)
         .frame(minWidth: amountWidth, alignment: .trailing).fixedSize()
-      if showsCost { Text("Cost").frame(width: amountWidth + 2, alignment: .trailing) }
-      Text(LocalizedStringResource("Usage share", defaultValue: "Share")).frame(width: shareWidth, alignment: .trailing)
+      if showsCost { Text("Cost").tracking(-0.21).frame(width: amountWidth + 2, alignment: .trailing) }
+      Text.usageLabel("Usage share", defaultValue: "Share").tracking(-0.21).frame(
+        width: shareWidth, alignment: .trailing)
     }
     .font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
     .lineLimit(1).minimumScaleFactor(0.7)
@@ -185,7 +186,7 @@ struct UsageBreakdownCard: View {
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(group == .type ? [] : row.on ? [.isButton, .isSelected] : .isButton)
     .accessibilityRemoveTraits(group == .type ? .isButton : [])
-    .sensoryFeedback(.selection, trigger: row.on)
+    .kettuSensoryFeedback(.selection, trigger: row.on)
   }
 
   private func others(_ rest: [UsageBoard.Row], total: Double) -> some View {
@@ -200,9 +201,9 @@ struct UsageBreakdownCard: View {
       ) {
         HStack(spacing: 4) {
           switch group {
-          case .model: Text("\(rest.count) other models")
-          case .project: Text("\(rest.count) other projects")
-          default: Text("\(rest.count) other agents")
+          case .model: Text("\(rest.count) other models").tracking(-0.21)
+          case .project: Text("\(rest.count) other projects").tracking(-0.21)
+          default: Text("\(rest.count) other agents").tracking(-0.21)
           }
           Image(icon: .chevronDown).font(Typography.icon(13, .medium)).foregroundStyle(Palette.faint)
         }
@@ -220,15 +221,15 @@ struct UsageBreakdownCard: View {
     return HStack(spacing: 9) {
       RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 9, height: 9)
       name().foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
-      Text(verbatim: UsageFormat.figure(Double(amount)))
+      Text(verbatim: UsageFormat.figure(Double(amount))).tracking(-0.21)
         .fontWeight(kind == .cost ? .regular : .medium).foregroundStyle(kind == .cost ? Palette.ink3 : Palette.ink)
         .frame(minWidth: amountWidth, alignment: .trailing).fixedSize()
       if showsCost {
-        Text(verbatim: cost.map(UsageFormat.usdShort) ?? "–")
+        Text(verbatim: cost.map(UsageFormat.usdShort) ?? "–").tracking(-0.21)
           .fontWeight(kind == .cost ? .medium : .regular).foregroundStyle(kind == .cost ? Palette.ink : Palette.ink3)
           .frame(width: amountWidth + 2, alignment: .trailing)
       }
-      Text(verbatim: UsageFormat.share(share)).foregroundStyle(Palette.ink3)
+      Text(verbatim: UsageFormat.share(share)).tracking(-0.21).foregroundStyle(Palette.ink3)
         .frame(width: shareWidth, alignment: .trailing)
     }
     .lineLimit(1).minimumScaleFactor(0.75)

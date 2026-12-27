@@ -4,13 +4,18 @@ import SwiftUI
 /// How this device reaches one computer: the route in use and those behind it, which relay it
 /// should prefer, and what the computer calls this device and tells it about.
 struct ConnectionPage: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var model: String { UIDevice.current.model }
   private var enabled: Bool { !host.isAway && !host.wasRemoved }
 
   var body: some View {
+    observingProperties([host.$deviceName]) { observingReads { connectionContent } }
+  }
+
+  @ViewBuilder private var connectionContent: some View {
     Form {
       if host.remote != nil || host.ownRelayName != nil {
         route
@@ -35,7 +40,7 @@ struct ConnectionPage: View {
         }
         .formBareRow()
       }
-      LabeledContent {
+      KettuLabeledContent {
         HStack(spacing: 6) {
           ConnectionMark(signal: host.signal, size: 7)
           Text(verbatim: host.isAway ? host.offlineWords : host.reachName(app) ?? host.statusLabel).lineLimit(1)
@@ -44,7 +49,7 @@ struct ConnectionPage: View {
         Text("Now")
       }
       if let time = host.reachRoundTrip(app) {
-        LabeledContent {
+        KettuLabeledContent {
           Text(verbatim: time).monospacedDigit()
         } label: {
           Text("To the relay and back")
@@ -57,7 +62,7 @@ struct ConnectionPage: View {
       }
       fact(Text("Screen goes over"), screenPath)
       if let address = directAddress {
-        LabeledContent {
+        KettuLabeledContent {
           Text(verbatim: "\(address.host):\(address.port)")
             .font(Typography.mono(13.5, relativeTo: .subheadline))
             .lineLimit(1)
@@ -67,7 +72,7 @@ struct ConnectionPage: View {
         }
       }
       if host.ownRelayName != nil && !host.usesKettuRelay {
-        LabeledContent {
+        KettuLabeledContent {
           Text("Not needed")
         } label: {
           Text("Kettu account")
@@ -81,7 +86,7 @@ struct ConnectionPage: View {
   }
 
   private func fact(_ title: Text, _ value: String) -> some View {
-    LabeledContent {
+    KettuLabeledContent {
       Text(verbatim: value).multilineTextAlignment(.trailing).lineLimit(3)
     } label: {
       title
@@ -172,14 +177,14 @@ struct ConnectionPage: View {
       NavigationLink {
         DeviceNameView(host: host)
       } label: {
-        LabeledContent {
+        KettuLabeledContent {
           if let name = host.deviceName { Text(verbatim: name).lineLimit(1) }
         } label: {
           Label("Name", image: UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone)
         }
       }
-      NavigationLink(value: AppRoute.manage(host.id, .notifications)) {
-        LabeledContent {
+      KettuRouteLink(value: AppRoute.manage(host.id, .notifications)) {
+        KettuLabeledContent {
           if let notifications { notifications }
         } label: {
           Label("Notifications", image: .bell)
@@ -197,7 +202,7 @@ struct ConnectionPage: View {
 
   /// "All on" when every kind the host sends is on, else how many.
   private var notifications: Text? {
-    NotificationsModel.shared.states[host.id].map { state in
+    notificationModel.states[host.id].map { state in
       let kinds = NotificationKind.offered(state.choices)
       let on = kinds.count { $0.isOn(in: state.choices) }
       return on == kinds.count ? Text("All on") : on == 0 ? Text("Off") : Text("\(on) of \(kinds.count)")

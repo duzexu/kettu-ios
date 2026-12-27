@@ -164,14 +164,13 @@ public enum ComposerSummarizeFirst {
 /// Coordinates the two-step expired-cache Summarize-first send (`/compact` + queued draft) for a
 /// single session, guarding against concurrent double-sends and preserving exact failure stage
 /// semantics so callers can restore the draft, report the error, and keep or clear the toggle.
-@Observable
 @MainActor
 public final class SummarizeFirstCoordinator {
   /// Whether a `/compact` + follow-up draft request sequence is currently in flight.
-  public private(set) var isInFlight = false
+  @KettuTracked public private(set) var isInFlight = false
 
-  @ObservationIgnored private var activeTask: Task<Void, Never>?
-  @ObservationIgnored private var generation = 0
+  private var activeTask: Task<Void, Never>?
+  private var generation = 0
 
   public init() {}
 
@@ -227,3 +226,6 @@ public final class SummarizeFirstCoordinator {
     return task
   }
 }
+
+@available(iOS 17.0, *)
+extension SummarizeFirstCoordinator: Observable {}

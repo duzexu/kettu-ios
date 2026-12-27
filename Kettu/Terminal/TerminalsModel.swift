@@ -1,20 +1,19 @@
+import Combine
 import KettuKit
 import KettuTerminal
-import Observation
 import SwiftUI
 import UIKit
 
 /// A host's terminals while the host is on the device. It outlives the sheet, so each terminal
 /// keeps its screen and scrollback, as the desktop keeps a terminal's view for its whole life, and
 /// the channel's one stream of events is read once.
-@Observable
 final class TerminalsModel {
   private struct Entry {
     weak var host: HostModel?
     let model: TerminalsModel
   }
 
-  @ObservationIgnored private static var models: [ObjectIdentifier: Entry] = [:]
+  private static var models: [ObjectIdentifier: Entry] = [:]
 
   /// The host's model, made the first time; nil when the host allows no terminals on devices.
   static func of(_ host: HostModel) -> TerminalsModel? {
@@ -27,36 +26,42 @@ final class TerminalsModel {
   }
 
   let client: TerminalClient
-  private var tabs = TerminalTabs()
+  @KettuTracked private var tabs = TerminalTabs()
   /// Every terminal on the host, oldest first.
   var terminals: [TerminalInfo] { tabs.terminals }
   /// Terminals that printed while their tab was not shown.
-  private(set) var activity: Set<String> = []
+  @KettuTracked private(set) var activity: Set<String> = []
   /// Terminals that ended under this device, as when the terminal host restarted; their output
   /// stays, with Restart.
   var stale: Set<String> { tabs.stale }
   /// The user's names for tabs, kept while the app runs.
-  private(set) var names: [String: String] = [:]
-  private(set) var connection: ConnectionState = .connecting
-  @ObservationIgnored private var everConnected = false
-  private(set) var loaded = false
-  private(set) var creating = false
-  var error: String?
+  @KettuTracked private(set) var names: [String: String] = [:]
+  @KettuTracked private(set) var connection: ConnectionState = .connecting
+  private var everConnected = false
+  @KettuTracked private(set) var loaded = false
+  @KettuTracked private(set) var creating = false
+  @KettuTracked var error: String? = nil
   /// A link a terminal's output asked to open, waiting for the user to confirm.
-  var link: URL?
+  @KettuTracked var link: URL? = nil
 
   /// The tab shown in each project, by the project's folder.
-  private var selection: [String: String] = [:]
-  @ObservationIgnored private var sessions: [String: TerminalSession] = [:]
-  @ObservationIgnored private var task: Task<Void, Never>?
+  @KettuTracked private var selection: [String: String] = [:]
+
+  var tabChanges: ObservableObjectPublisher? { $tabs }
+  var displayChanges: [ObservableObjectPublisher?] {
+    [$tabs, $selection, $activity, $names, $connection, $loaded, $creating, $error, $link]
+  }
+
+  private var sessions: [String: TerminalSession] = [:]
+  private var task: Task<Void, Never>?
   /// The terminal on screen, which gets the resizes; output to any other marks its tab.
-  @ObservationIgnored private(set) var shownId: String?
+  private(set) var shownId: String?
   /// Whether typing reaches the host: an offline host is read-only.
-  @ObservationIgnored var canType = true
+  var canType = true
   /// The device's port to the terminal host ended; the next action opens a new one.
-  @ObservationIgnored private var portEnded = false
+  private var portEnded = false
   /// The host kept the session through the drop, terminals and their output included.
-  @ObservationIgnored private var resuming = false
+  private var resuming = false
 
   private init(channel: any HostChannel, messages: AsyncStream<ChannelMessage>) {
     client = TerminalClient(channel: channel)
@@ -341,9 +346,11 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     view.inputAssistantItem.leadingBarButtonGroups = []
     view.inputAssistantItem.trailingBarButtonGroups = []
     TerminalPalette.apply(to: view)
-    view.registerForTraitChanges([UITraitUserInterfaceStyle.self, KettuThemeGenerationTrait.self]) {
-      (view: TerminalView, _: UITraitCollection) in
-      TerminalPalette.apply(to: view)
+    if #available(iOS 17.0, *) {
+      view.registerForTraitChanges([UITraitUserInterfaceStyle.self, KettuThemeGenerationTrait.self]) {
+        (view: TerminalView, _: UITraitCollection) in
+        TerminalPalette.apply(to: view)
+      }
     }
     observers.append(
       NotificationCenter.default.addObserver(
@@ -436,7 +443,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
       pendingOutput += data
       if flushTask == nil {
         flushTask = Task { [weak self] in
-          try? await Task.sleep(for: .milliseconds(16))
+          try? await Task.kettuSleep(for: .milliseconds(16))
           guard let self else { return }
           self.flushPending()
         }
@@ -494,7 +501,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     }
     // 键盘升降与分屏拖拽期间防抖 120ms，避免每变化一行就发远端 resize RPC 触发反复 SIGWINCH。
     resizeTask = Task { [weak self, client, id, weak model] in
-      try? await Task.sleep(for: .milliseconds(120))
+      try? await Task.kettuSleep(for: .milliseconds(120))
       guard !Task.isCancelled, let self, model?.shownId == id else { return }
       guard self.sentSize?.cols != cols || self.sentSize?.rows != rows else { return }
       self.sentSize = (cols, rows)

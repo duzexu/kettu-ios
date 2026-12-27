@@ -20,6 +20,7 @@ nonisolated enum Glance {
   }
 
   /// A Bot's face as a menu shows it.
+  @available(iOS 16.0, *)
   static func faceImage(_ key: String) -> DisplayRepresentation.Image? {
     guard let container = AppGroup.container, let face = AppGroupFile.faces(in: container).read()?.faces[key],
       let file = face.file(.idle, oneColor: false),
@@ -30,6 +31,7 @@ nonisolated enum Glance {
   }
 }
 
+@available(iOS 16.0, *)
 struct BotChoice: AppEntity {
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Bot"
   static let defaultQuery = BotChoiceQuery()
@@ -42,6 +44,7 @@ struct BotChoice: AppEntity {
   }
 }
 
+@available(iOS 16.0, *)
 struct BotChoiceQuery: EntityQuery {
   func entities(for identifiers: [BotChoice.ID]) async throws -> [BotChoice] {
     try await suggestedEntities().filter { identifiers.contains($0.id) }
@@ -52,6 +55,7 @@ struct BotChoiceQuery: EntityQuery {
   }
 }
 
+@available(iOS 16.0, *)
 struct ProjectChoice: AppEntity {
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Project"
   static let defaultQuery = ProjectChoiceQuery()
@@ -66,6 +70,7 @@ struct ProjectChoice: AppEntity {
   }
 }
 
+@available(iOS 16.0, *)
 struct ProjectChoiceQuery: EntityQuery {
   func entities(for identifiers: [ProjectChoice.ID]) async throws -> [ProjectChoice] {
     try await suggestedEntities().filter { identifiers.contains($0.id) }

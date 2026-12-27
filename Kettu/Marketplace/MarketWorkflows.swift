@@ -30,7 +30,7 @@ enum WorkflowFiles {
 
   /// The repository a GitHub file URL points into, as owner/repo.
   static func githubRepo(_ url: String) -> String? {
-    guard let parsed = URL(string: url), ["github.com", "raw.githubusercontent.com"].contains(parsed.host() ?? "")
+    guard let parsed = URL(string: url), ["github.com", "raw.githubusercontent.com"].contains(parsed.kettuHost() ?? "")
     else { return nil }
     let parts = parsed.pathComponents.filter { $0 != "/" }
     return parts.count >= 2 ? "\(parts[0])/\(parts[1])" : nil
@@ -42,7 +42,7 @@ enum WorkflowFiles {
     guard let url = URL(string: text), url.scheme == "https", url.user == nil, url.password == nil, url.port == nil
     else { return false }
     let parts = url.pathComponents.filter { $0 != "/" }
-    switch url.host() {
+    switch url.kettuHost() {
     case "raw.githubusercontent.com": return parts.count >= 4
     case "github.com": return parts.count >= 5 && parts[2] == "blob"
     default: return false

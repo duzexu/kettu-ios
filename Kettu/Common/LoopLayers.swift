@@ -17,10 +17,25 @@ class LoopView: UIView {
     isUserInteractionEnabled = false
     isAccessibilityElement = false
     backgroundColor = .clear
-    registerForTraitChanges([
-      UITraitUserInterfaceStyle.self, UITraitDisplayScale.self, KettuThemeGenerationTrait.self,
-      KettuProtectedSurfaceTrait.self,
-    ]) { (self: LoopView, _: UITraitCollection) in self.redraw() }
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([
+        UITraitUserInterfaceStyle.self, UITraitDisplayScale.self, KettuThemeGenerationTrait.self,
+        KettuProtectedSurfaceTrait.self,
+      ]) { (self: LoopView, _: UITraitCollection) in self.redraw() }
+    } else {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(redraw), name: .kettuPaletteChanged, object: nil)
+    }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle
+      || previous?.displayScale != traitCollection.displayScale
+    {
+      redraw()
+    }
   }
 
   @available(*, unavailable)
@@ -30,7 +45,7 @@ class LoopView: UIView {
   func draw(in size: CGSize) {}
 
   /// Draws again what a new value changes.
-  final func redraw() {
+  @objc final func redraw() {
     guard bounds.width > 0, bounds.height > 0 else { return }
     laidSize = bounds.size
     CATransaction.begin()
@@ -99,6 +114,7 @@ struct LoopDots: UIViewRepresentable {
 
   func updateUIView(_ view: DotsView, context: Context) { view.show(self) }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: DotsView, context: Context) -> CGSize? {
     proposal.replacingUnspecifiedDimensions(by: .zero)
   }
@@ -165,6 +181,7 @@ struct LoopLight: UIViewRepresentable {
 
   func updateUIView(_ view: LightView, context: Context) { view.show(self) }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: LightView, context: Context) -> CGSize? {
     proposal.replacingUnspecifiedDimensions(by: .zero)
   }
@@ -228,6 +245,7 @@ struct LoopArcs: UIViewRepresentable {
 
   func updateUIView(_ view: ArcsView, context: Context) { view.show(self) }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: ArcsView, context: Context) -> CGSize? {
     proposal.replacingUnspecifiedDimensions(by: .zero)
   }
@@ -288,6 +306,7 @@ struct LoopPulse: UIViewRepresentable {
 
   func updateUIView(_ view: PulseView, context: Context) { view.show(self) }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: PulseView, context: Context) -> CGSize? {
     proposal.replacingUnspecifiedDimensions(by: .zero)
   }

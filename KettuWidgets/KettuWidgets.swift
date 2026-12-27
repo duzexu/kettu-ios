@@ -6,7 +6,7 @@ struct KettuWidgets: WidgetBundle {
   var body: some Widget {
     HomeWidgets().body
     LockWidgets().body
-    KettuControls().body
+    if #available(iOS 18.0, *) { KettuControls().body }
   }
 }
 
@@ -25,12 +25,15 @@ private struct HomeWidgets: WidgetBundle {
 
 private struct LockWidgets: WidgetBundle {
   var body: some Widget {
-    NewSessionWidget()
-    WaitingRequestsActivity()
-    FollowActivity()
+    if #available(iOS 16.0, *) { NewSessionWidget() }
+    if #available(iOS 16.1, *) {
+      WaitingRequestsActivity()
+      FollowActivity()
+    }
   }
 }
 
+@available(iOS 18.0, *)
 private struct KettuControls: WidgetBundle {
   var body: some Widget {
     RequestsControlWidget()

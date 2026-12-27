@@ -1,6 +1,5 @@
 import Foundation
 import Security
-import Synchronization
 
 // Binary Data Lane protocol codecs (`rd/control` length-prefixed UTF-8 JSON and `rd/video`
 // 24-byte Big-Endian packet framing), immediate receive-ack scheduling, and
@@ -32,7 +31,7 @@ public enum RemoteDesktopBinaryConstants {
   public static let frameKindJpeg: UInt8 = 0x10
 
   /// Minimum interval between `video.requestKeyframe` recovery requests (300 ms).
-  public static let keyframeRecoveryMinGap: Duration = .milliseconds(300)
+  public static let keyframeRecoveryMinGap: KettuDuration = .milliseconds(300)
   /// Maximum queued frames in the decoder before deferring immediate receive-acks.
   public static let maxDecoderQueueBeforeAckDefer = 2
 }
@@ -714,7 +713,7 @@ public final class RemoteDesktopBinarySession: Sendable {
   private let eventContinuation: AsyncStream<RemoteDesktopBinaryInbound>.Continuation
   private let outboundStream: AsyncStream<RemoteDesktopViewerToHostControl>
   private let outboundContinuation: AsyncStream<RemoteDesktopViewerToHostControl>.Continuation
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   private init(viewerId: String) {
     self.viewerId = viewerId

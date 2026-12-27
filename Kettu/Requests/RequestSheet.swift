@@ -6,7 +6,7 @@ import SwiftUI
 /// sideways swipe looks at the next without answering this one; answering one brings the next, and
 /// the drawer goes once none is left. At its foot is the way to what does not wait for an answer.
 struct NeedDrawer: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   /// The request shown, by id; the one at `place` once it has gone.
   @State private var shownId: String?
@@ -16,6 +16,10 @@ struct NeedDrawer: View {
   @State private var forward = true
 
   var body: some View {
+    observingReads { drawerContent }
+  }
+
+  @ViewBuilder private var drawerContent: some View {
     let store = app.requests
     let items = store.items(in: app)
     let index = items.firstIndex { $0.id == shownId } ?? min(place, max(items.count - 1, 0))
@@ -43,7 +47,7 @@ struct NeedDrawer: View {
     }
     .padding(.bottom, 6)
     .drawerHeight(.fit, fill: Palette.panel)
-    .onChange(of: items.map(\.id), initial: true) { _, ids in
+    .kettuOnChange(of: items.map(\.id), initial: true) { _, ids in
       guard !ids.isEmpty else {
         putAway()
         return
@@ -59,7 +63,7 @@ struct NeedDrawer: View {
       }
     }
     // A request's own button can open its task or document; the drawer gives way to it.
-    .onChange(of: app.navigationMarker) { old, now in
+    .kettuOnChange(of: app.navigationMarker) { old, now in
       if old != now { putAway() }
     }
   }

@@ -101,7 +101,7 @@ enum BotFaceWriter {
     }
     let sources = images.compactMapValues(\.cgImage)
     guard !sources.isEmpty else { return nil }
-    let folder = BotFaces.folder(in: container).appending(path: BotFaces.folderName(subject.key))
+    let folder = BotFaces.folder(in: container).kettuAppendingLocal(path: BotFaces.folderName(subject.key))
     let input = FaceInput(
       name: subject.name, stamp: stamp, shape: shape, color: color, images: sources, folder: folder,
       place: BotFaces.folderName(subject.key), isPack: shape == .picture)
@@ -111,12 +111,9 @@ enum BotFaceWriter {
   private static let side: CGFloat = 128
 
   private static func render(_ view: some View) -> UIImage? {
-    let renderer = ImageRenderer(
-      content: view.frame(width: side, height: side).environment(\.colorScheme, .light)
-        .environment(\.dynamicTypeSize, .large))
-    renderer.scale = CGFloat(BotFaces.pixels) / side
-    renderer.isOpaque = false
-    return renderer.uiImage
+    let content = view.frame(width: side, height: side)
+      .environment(\.colorScheme, .light).environment(\.dynamicTypeSize, .large)
+    return kettuMarkImage(content, side: side, scale: CGFloat(BotFaces.pixels) / side)
   }
 
   private static func fit(_ image: UIImage) -> UIImage? {
@@ -247,7 +244,8 @@ private nonisolated struct FaceInput: @unchecked Sendable {
   private func save(_ pixels: FacePixels, _ file: String) throws -> String? {
     guard let image = pixels.image, let data = UIImage(cgImage: image).pngData() else { return nil }
     try data.write(
-      to: folder.appending(path: file), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      to: folder.kettuAppendingLocal(path: file),
+      options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     return "\(place)/\(file)"
   }
 }

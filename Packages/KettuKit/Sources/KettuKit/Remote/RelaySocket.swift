@@ -165,7 +165,7 @@ public final class NWRelaySocket: RelaySocket {
 
   private let connection: NWConnection
   private let queue = DispatchQueue(label: "sh.kettu.nw-relay-socket")
-  private let state = OSAllocatedUnfairLock(initialState: State())
+  private let state = KettuUnfairLock(initialState: State())
 
   public init(url: URL, pin: String) {
     let tcp = NWProtocolTCP.Options()
@@ -276,7 +276,7 @@ public final class NWRelaySocket: RelaySocket {
   /// 读取单条 WebSocket 帧；遇到控制帧（如 ping/pong）返回 nil 交由外层循环继续读取。
   private func receiveOnce() async throws -> RelaySocketMessage? {
     let connection = connection
-    let waiting = OSAllocatedUnfairLock<CheckedContinuation<RelaySocketMessage?, any Error>?>(initialState: nil)
+    let waiting = KettuUnfairLock<CheckedContinuation<RelaySocketMessage?, any Error>?>(initialState: nil)
     let settle: @Sendable (Result<RelaySocketMessage?, any Error>) -> Void = { result in
       waiting.withLock { pending in
         let continuation = pending
@@ -422,7 +422,7 @@ private final class SocketEvents: Sendable {
     }
   }
 
-  private let state = OSAllocatedUnfairLock(initialState: State())
+  private let state = KettuUnfairLock(initialState: State())
 
   /// 挂起等待连接建立；若已打开或已结束则立即恢复并返回 false。
   func waitForOpen(_ continuation: CheckedContinuation<Void, any Error>) -> Bool {

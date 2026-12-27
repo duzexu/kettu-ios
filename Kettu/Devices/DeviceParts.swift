@@ -18,6 +18,14 @@ struct DeviceStage: View {
   private var agentUsing: Bool { device.operatedBy?.user == false }
 
   var body: some View {
+    observingProperties([
+      model.$environment, model.$connection, model.$stream, model.stream?.$phase, model.stream?.$pictureSize,
+      model.stream?.$decoded, model.stream?.$seed, model.stream?.$orientation, model.stream?.$chrome,
+      model.stream?.$chromeRead,
+    ]) { stageContent }
+  }
+
+  @ViewBuilder private var stageContent: some View {
     if !device.problems.isEmpty && device.kind == .physical {
       DeviceSetupChecklist(
         host: host,
@@ -45,7 +53,7 @@ struct DeviceStage: View {
         )
         // A stream draws into its own view, so another tab or a reopened device gets a new one.
         .id(ObjectIdentifier(stream))
-        .overlay { streamStatus(stream) }
+        .overlay { observingReads { streamStatus(stream) } }
       } else {
         ProgressView()
       }
@@ -235,6 +243,10 @@ struct DeviceSetupChecklist: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { checklistContent }
+  }
+
+  @ViewBuilder private var checklistContent: some View {
     let allSteps = steps
     let firstPendingId = allSteps.first(where: { !$0.done })?.id
     let progress = allSteps.isEmpty ? 0 : Double(completedCount) / Double(allSteps.count)
@@ -406,6 +418,10 @@ struct DevicePicker: View {
   let sessionId: String
 
   var body: some View {
+    observingProperties(model.displayChanges + [host.$info]) { pickerContent }
+  }
+
+  @ViewBuilder private var pickerContent: some View {
     if let opening = model.opening[sessionId] {
       VStack(spacing: 12) {
         ProgressView()

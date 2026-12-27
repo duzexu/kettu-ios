@@ -1,6 +1,5 @@
 import AVFoundation
 import KettuKit
-import Observation
 import UniformTypeIdentifiers
 
 /// Feeds the player a video on the host range by range: each range the player asks for is read
@@ -164,7 +163,6 @@ nonisolated final class VideoLoader: NSObject, AVAssetResourceLoaderDelegate, @u
 }
 
 /// A video in the viewer: its player, fed by a loader, and why it does not play when it does not.
-@Observable
 final class VideoModel {
   /// 视频加载或播放失败的结构化信息，用于在界面展示错误文案并决定是否提供重试入口。
   struct Failure: Equatable {
@@ -176,11 +174,11 @@ final class VideoModel {
   }
 
   let player: AVPlayer
-  private(set) var failure: Failure?
+  @KettuTracked private(set) var failure: Failure? = nil
   /// The whole file's bytes, once the first read says.
-  private(set) var size: Int?
-  @ObservationIgnored private let loader: VideoLoader
-  @ObservationIgnored private var listening: [Task<Void, Never>] = []
+  @KettuTracked private(set) var size: Int? = nil
+  private let loader: VideoLoader
+  private var listening: [Task<Void, Never>] = []
 
   init(item: MediaItem, client: HostClient, resumeAt: CMTime? = nil) {
     let source = item.source

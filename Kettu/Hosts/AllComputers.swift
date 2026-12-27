@@ -1,19 +1,31 @@
+import Combine
 import KettuKit
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension ComputerDiscovery: Observable {}
+
 /// The computers this device could still connect to: the account's, and those on its own relays.
-@MainActor @Observable
-final class ComputerDiscovery {
+@MainActor
+final class ComputerDiscovery: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $account, $relay, $failed, $ownRelay, $reading,
+        $pairing, $group, $problem,
+      ].compactMap { $0 })
+  }
+
   /// The account's computers, the ones added here too; nil until read.
-  private(set) var account: [AccountComputer]?
+  @KettuTracked private(set) var account: [AccountComputer]? = nil
   /// What the relay said, for why none shows.
-  private(set) var relay: AccountHosts?
-  private(set) var failed = false
-  private(set) var ownRelay: OwnRelayHosts?
-  private(set) var reading = false
-  var pairing: AccountHost?
-  var group: GroupPairingModel?
-  var problem: AccountPairingAlert?
+  @KettuTracked private(set) var relay: AccountHosts? = nil
+  @KettuTracked private(set) var failed = false
+  @KettuTracked private(set) var ownRelay: OwnRelayHosts? = nil
+  @KettuTracked private(set) var reading = false
+  @KettuTracked var pairing: AccountHost? = nil
+  @KettuTracked var group: GroupPairingModel? = nil
+  @KettuTracked var problem: AccountPairingAlert? = nil
 
   /// The account's computers that are not on this device yet.
   var others: [AccountComputer] {
@@ -63,10 +75,14 @@ extension View {
 }
 
 private struct PairsComputers: ViewModifier {
-  @Bindable var discovery: ComputerDiscovery
-  @Environment(AppModel.self) private var app
+  @ObservedObject var discovery: ComputerDiscovery
+  @EnvironmentObject private var app: AppModel
 
   func body(content: Content) -> some View {
+    observingReads { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     content
       .task(id: "\(app.account.isSignedIn):\(app.account.relayOn):\(app.ownRelayDiscoveryRevision):\(app.hosts.count)")
     {
@@ -85,7 +101,7 @@ private struct PairsComputers: ViewModifier {
           }
         }
       }
-      .onChange(of: discovery.pairing == nil) { _, closed in if closed { reread() } }
+      .kettuOnChange(of: discovery.pairing == nil) { _, closed in if closed { reread() } }
       .sheet(item: $discovery.group, onDismiss: reread) { GroupPairSheet(model: $0) }
       .accountPairingAlert($discovery.problem) { alert in
         Task {
@@ -103,12 +119,16 @@ private struct PairsComputers: ViewModifier {
 /// All, on the Computers tab: every computer with how it is reached and loaded and what runs on
 /// it, what spans them, and the account's other computers to connect.
 struct AllComputersSections: View {
-  let discovery: ComputerDiscovery
+  @ObservedObject var discovery: ComputerDiscovery
   let choose: (String) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(PlanLimitDisplayMode.storageKey) private var displayMode = PlanLimitDisplayMode.used
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let hosts = app.hosts
     if hosts.isEmpty {
       Section { none.formBareRow() }
@@ -130,7 +150,7 @@ struct AllComputersSections: View {
     let folded = app.otherAccountHosts.count
     if folded > 0 {
       Section {
-        NavigationLink(value: AppRoute.otherAccountHosts) {
+        KettuRouteLink(value: AppRoute.otherAccountHosts) {
           Label {
             Text("^[\(folded) computer](inflect: true) of another account")
           } icon: {
@@ -167,27 +187,29 @@ struct AllComputersSections: View {
   @ViewBuilder private func across(_ hosts: [HostModel]) -> some View {
     let updates = UpdatesDigest(hosts)
     Section {
-      NavigationLink(value: AppRoute.updates) {
-        LabeledContent {
+      KettuRouteLink(value: AppRoute.updates) {
+        KettuLabeledContent {
           if updates.count > 0 { Pill(Text(updates.count, format: .number), tone: .blue) }
         } label: {
           TwoLineLabel(title: Text("Updates"), note: updates.summary, icon: .download)
         }
       }
-      NavigationLink(value: AppRoute.usage(hostId: nil)) {
-        LabeledContent {
+      KettuRouteLink(value: AppRoute.usage(hostId: nil)) {
+        KettuLabeledContent {
           TimelineView(.periodic(from: .now, by: 60)) { context in
-            let limits = hosts.flatMap { host in host.setUpAgents.flatMap { host.planLimits(of: $0) } }
-            if let window = limits.tightest(now: context.date.timeIntervalSince1970 * 1000) {
-              ComputerLimitFigure(window: window, mode: displayMode)
+            observingReads {
+              let limits = hosts.flatMap { host in host.setUpAgents.flatMap { host.planLimits(of: $0) } }
+              if let window = limits.tightest(now: context.date.timeIntervalSince1970 * 1000) {
+                ComputerLimitFigure(window: window, mode: displayMode)
+              }
             }
           }
         } label: {
           TwoLineLabel(title: Text("Usage"), note: Text("Every account and its limits"), icon: .usage)
         }
       }
-      NavigationLink(value: AppRoute.network) {
-        LabeledContent {
+      KettuRouteLink(value: AppRoute.network) {
+        KettuLabeledContent {
           let routes = hosts.count { $0.state.isConnected }
           if routes > 0 { Text("^[\(routes) route](inflect: true)") }
         } label: {
@@ -232,8 +254,8 @@ struct AllComputersSections: View {
 
 /// Connects every computer that can connect at once, confirmed with a single code.
 struct ConnectAllRow: View {
-  let discovery: ComputerDiscovery
-  @Environment(AppModel.self) private var app
+  @ObservedObject var discovery: ComputerDiscovery
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Button {
@@ -242,16 +264,20 @@ struct ConnectAllRow: View {
       Label("Connect all \(discovery.connectable.count) with one code", image: .link)
     }
     .labelStyle(TintedLabelStyle())
-    .fontWeight(.medium)
+    .kettuMediumWeight()
   }
 }
 
 /// A computer among the others: its name and route, its load, and how many sessions wait and run.
 private struct ComputerOverviewRow: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { computerRow }
+  }
+
+  @ViewBuilder private var computerRow: some View {
     let away = host.isAway || host.wasRemoved
     HStack(spacing: 13) {
       HostIcon(host.info, size: 26).frame(width: 24).foregroundStyle(Palette.ink).opacity(away ? 0.45 : 1)
@@ -268,20 +294,21 @@ private struct ComputerOverviewRow: View {
         .font(Typography.scaled(13.5, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
         if let load = host.load.shownLive?.load {
-          ViewThatFits(in: .horizontal) {
+          KettuHorizontalFit {
             HStack(spacing: 14) {
               meter(Text("CPU"), load.cpu.percent, .ok)
               meter(
-                Text(LocalizedStringResource("Computer memory", defaultValue: "Memory")), load.memory.percent,
+                Text.computerMemory, load.memory.percent,
                 load.memory.level)
             }
+          } narrow: {
             meter(Text("CPU"), load.cpu.percent, .ok)
           }
           .padding(.top, 7)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+      .kettuSeparatorLeading()
       if !away { counts }
       Image(icon: .chevronRight).font(Typography.icon(14, .semibold)).foregroundStyle(Palette.faint)
     }

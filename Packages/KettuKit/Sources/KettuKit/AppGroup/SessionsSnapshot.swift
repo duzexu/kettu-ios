@@ -305,6 +305,6 @@ public struct SessionsSnapshot: Codable, Hashable, Sendable {
 extension AppGroupFile {
   /// 会话标题与请求内容受系统锁屏保护，确保未解锁时维持上次安全时间线。
   public static func sessions(in folder: URL) -> Self where Value == SessionsSnapshot {
-    Self(url: folder.appending(path: "sessions.json"), protection: .completeFileProtectionUnlessOpen)
+    Self(url: folder.kettuAppendingLocal(path: "sessions.json"), protection: .completeFileProtectionUnlessOpen)
   }
 }

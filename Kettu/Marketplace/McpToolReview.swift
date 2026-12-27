@@ -29,7 +29,11 @@ struct McpToolReviewSheet: View {
   private var holds: Bool { (guardKind ?? changes?.guardKind) != .note }
 
   var body: some View {
-    ScrollView {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    FittingScrollView {
       VStack(alignment: .leading, spacing: 0) {
         SheetHeader(
           title: Text("Tool changes in \(title)"),
@@ -41,9 +45,8 @@ struct McpToolReviewSheet: View {
       }
       .padding(.bottom, 16)
     }
-    .scrollBounceBehavior(.basedOnSize)
     .kettuAnchoredBottomBar { footer }
-    .presentationDetents([.large])
+    .kettuSheetSizes()
     .kettuSheet(desk: true)
     .task(id: serverId) { await read() }
     .task { await follow() }
@@ -308,10 +311,9 @@ private struct DiffLabel: View {
   let text: Text
 
   var body: some View {
-    text
+    text.tracking(0.22)
       .textCase(.uppercase)
       .font(Typography.scaled(11, .medium, relativeTo: .caption2))
-      .tracking(0.22)
       .foregroundStyle(Palette.faint)
       .padding(.horizontal, 10)
       .padding(.top, 6)

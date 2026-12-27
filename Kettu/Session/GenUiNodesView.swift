@@ -1200,8 +1200,7 @@ private struct GenUiTextInputView: View {
         .foregroundStyle(Palette.ink)
       Group {
         if node.multiline == true {
-          TextField(node.placeholder ?? "", text: binding, axis: .vertical)
-            .lineLimit(3...6)
+          KettuMultilineField(Text(node.placeholder ?? ""), text: binding, lines: 3...6)
         } else {
           TextField(node.placeholder ?? "", text: binding)
         }

@@ -361,11 +361,8 @@ private enum AgentImageCache {
     let asset = UIImageAsset()
     var registered = false
     for (style, scheme) in [(UIUserInterfaceStyle.light, ColorScheme.light), (.dark, .dark)] {
-      let renderer = ImageRenderer(
-        content: AgentMarkVector(harness: harness, size: size, mono: false).environment(\.colorScheme, scheme)
-      )
-      renderer.scale = scale
-      guard let image = renderer.uiImage, image.size.width > 0, image.size.height > 0,
+      let mark = AgentMarkVector(harness: harness, size: size, mono: false).environment(\.colorScheme, scheme)
+      guard let image = kettuMarkImage(mark, side: size, scale: scale), image.size.width > 0, image.size.height > 0,
         hasVisiblePixels(image)
       else { continue }
       asset.register(image.withRenderingMode(.alwaysOriginal), with: UITraitCollection(userInterfaceStyle: style))
@@ -397,5 +394,31 @@ private enum AgentImageCache {
     else { return true }
     context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
     return bytes.contains { $0 > 0 }
+  }
+}
+
+/// Render the same square mark for menus and inline labels. On iOS 15
+/// the hosting controller supplies the SwiftUI drawing to a UIKit bitmap.
+@MainActor
+func kettuMarkImage(_ mark: some View, side: CGFloat, scale: CGFloat, opaque: Bool = false) -> UIImage? {
+  if #available(iOS 16.0, *) {
+    let renderer = ImageRenderer(content: mark)
+    renderer.isOpaque = opaque
+    renderer.scale = scale
+    return renderer.uiImage
+  }
+  guard side.isFinite, side > 0, scale.isFinite, scale > 0 else { return nil }
+  let host = UIHostingController(rootView: mark)
+  let ideal = host.view.intrinsicContentSize
+  let size = ideal.width > 0 && ideal.height > 0 ? ideal : CGSize(width: side, height: side)
+  host.view.backgroundColor = .clear
+  host.view.bounds = CGRect(origin: .zero, size: size)
+  host.view.contentScaleFactor = scale
+  host.view.layoutIfNeeded()
+  let format = UIGraphicsImageRendererFormat()
+  format.opaque = opaque
+  format.scale = scale
+  return UIGraphicsImageRenderer(size: size, format: format).image { context in
+    host.view.layer.render(in: context.cgContext)
   }
 }

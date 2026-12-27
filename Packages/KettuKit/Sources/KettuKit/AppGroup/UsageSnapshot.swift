@@ -231,7 +231,9 @@ public struct UsageSnapshot: Codable, Hashable, Sendable {
       todayTokens: 398_200_000)
     let shares = [[38, 14, 6], [52, 20, 4], [30, 22, 9], [61, 18, 7], [70, 30, 12], [24, 8, 2], [12, 6, 0]]
     snapshot.spend = Spend(
-      days: (0..<Spend.shownDays).map { day in shares[(day * 3) % 7].map { $0 * (900_000 + day * 40_000) } },
+      days: (0..<Spend.shownDays).map { (day: Int) -> [Int] in
+        shares[(day * 3) % 7].map { $0 * (900_000 + day * 40_000) }
+      },
       agents: ["Claude", "Codex", "Gemini"], today: 105_000_000, todayCost: 43, month: 4_900_000_000, monthCost: 1996,
       day: ms)
     snapshot.hostNames = ["": "MacBook Pro"]

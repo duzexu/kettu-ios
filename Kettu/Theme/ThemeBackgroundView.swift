@@ -14,7 +14,7 @@ struct ThemeBackgroundLayer: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.kettuProtectedSurface) private var protectedSurface
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   var body: some View {
     let _ = themes.generation

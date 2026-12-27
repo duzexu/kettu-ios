@@ -10,7 +10,7 @@ struct BotTasksView: View {
   let bot: BotView
   let onNavigate: (BotSidebarRoute) -> Void
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var asks = PendingAsks()
   @State private var moving: BotRequest?
   @State private var showNotDone = false
@@ -28,6 +28,10 @@ struct BotTasksView: View {
   }
 
   var body: some View {
+    observingProperties(asks.changes + [host.$info, host.$state]) { observingReads { requestContent } }
+  }
+
+  @ViewBuilder private var requestContent: some View {
     let current = BotTaskSections.build(from: host.requests(forBot: bot.id))
     let replies = bot.channelReplies ?? []
     let grantAsks = BotDisplay.looseAsks(bot, waiting: current.needsYou)
@@ -40,18 +44,19 @@ struct BotTasksView: View {
     List {
       if waiting > 0 {
         BotListHeader(title: Text("Waiting for you"), count: waiting, warm: true)
-        ForEach(grantAsks) { grantCard($0) }
+        ForEach(grantAsks) { item in observingReads { grantCard(item) } }
         ForEach(replies) { replyCard($0) }
-        ForEach(current.needsYou) { waitingCard($0) }
+        ForEach(current.needsYou) { item in observingReads { waitingCard(item) } }
       }
       if working > 0 {
         BotListHeader(title: Text("Working"), count: working)
-        ForEach(current.running) { workingRow($0) }
-        ForEach(handoffs) { handoffRow($0) }
+        ForEach(current.running) { item in observingReads { workingRow(item) } }
+        ForEach(handoffs) { item in observingReads { handoffRow(item) } }
       }
       if !current.queued.isEmpty {
         BotListHeader(title: Text("Queued"), count: current.queued.count)
-        ForEach(current.queued) { queuedRow($0, first: $0.id == current.queued.first?.id) }
+        ForEach(current.queued) { item in observingReads { queuedRow(item, first: item.id == current.queued.first?.id) }
+        }
       }
       if !current.waitingHost.isEmpty {
         BotListHeader(title: Text("Waiting for a computer"), count: current.waitingHost.count)
@@ -90,15 +95,17 @@ struct BotTasksView: View {
       if !current.notDone.isEmpty { notDoneBar(current.notDone) }
     }
     .drawer(isPresented: $showNotDone) {
-      BotNotDoneDrawer(
-        requests: BotTaskSections.build(from: host.requests(forBot: bot.id)).notDone,
-        online: online, busy: busyArchive
-      ) {
-        onNavigate(.task($0.id))
-      } retry: { request in
-        Task { await host.retryPendingBotRequest(request.id) }
-      } archive: {
-        archive($0, notDone: true)
+      observingReads {
+        BotNotDoneDrawer(
+          requests: BotTaskSections.build(from: host.requests(forBot: bot.id)).notDone,
+          online: online, busy: busyArchive
+        ) {
+          onNavigate(.task($0.id))
+        } retry: { request in
+          Task { await host.retryPendingBotRequest(request.id) }
+        } archive: {
+          archive($0, notDone: true)
+        }
       }
     }
     .drawer(item: $moving) { request in
@@ -187,10 +194,11 @@ struct BotTasksView: View {
     let order =
       all.filter { $0.role == .decline } + all.filter { $0.role == .main }
       + all.filter { $0.role != .decline && $0.role != .main }
-    BotChipFlow(spacing: 8) {
+    KettuFlow(.bot, spacing: 8) {
       ForEach(order) { answer in
         Button(action: answer.action) { answer.title }
           .buttonStyle(BotAnswerStyle(role: answer.role))
+          .kettuFlowItem()
       }
     }
     .disabled(!online)
@@ -401,15 +409,17 @@ struct BotTasksView: View {
       BotRowTile { BotPlatformMark(platform: request.targetPlatform) }
     } lines: {
       Text(verbatim: offlineLine(request)).lineLimit(2)
-      BotChipFlow(spacing: 8) {
+      KettuFlow(.bot, spacing: 8) {
         Button {
           moving = request
         } label: {
           Label("Move to another computer", image: .swap)
         }
         .buttonStyle(.secondary(.small))
+        .kettuFlowItem()
         Button("Cancel") { Task { await host.cancelBotRequest(request.id) } }
           .buttonStyle(.ghost(.small))
+          .kettuFlowItem()
       }
       .disabled(!online)
       .padding(.top, 5)
@@ -701,7 +711,7 @@ private struct BotNotDoneDrawer: View {
       .botList()
     }
     .drawerHeight(.half(420, tall: 700), fill: Palette.app)
-    .onChange(of: requests.isEmpty) { _, empty in if empty { putAway() } }
+    .kettuOnChange(of: requests.isEmpty) { _, empty in if empty { putAway() } }
   }
 }
 
@@ -768,7 +778,7 @@ struct BotTaskDetailView: View {
   let bot: BotView
   let requestId: String
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var busyAction = false
@@ -782,6 +792,10 @@ struct BotTaskDetailView: View {
   private var online: Bool { host.state.isConnected }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let req = request {
         let badge = BotV2Labels.requestStatusLabel(req.status)
@@ -832,11 +846,11 @@ struct BotTaskDetailView: View {
           }
 
           Section("Details") {
-            LabeledContent("From", value: sourceDescription(req))
-            LabeledContent("Where", value: whereDescription(req))
-            LabeledContent("Worktree", value: worktreeDescription(req))
-            LabeledContent("Who", value: whoDescription(req))
-            LabeledContent("Level", value: levelDescription(req))
+            KettuLabeledContent("From", value: sourceDescription(req))
+            KettuLabeledContent("Where", value: whereDescription(req))
+            KettuLabeledContent("Worktree", value: worktreeDescription(req))
+            KettuLabeledContent("Who", value: whoDescription(req))
+            KettuLabeledContent("Level", value: levelDescription(req))
           }
 
           Section("Progress") {
@@ -863,7 +877,7 @@ struct BotTaskDetailView: View {
           BotMoveRequestDrawer(host: host, bot: bot, request: req) { _ in }
         }
       } else {
-        ContentUnavailableView("Task not found", image: .taskDaily)
+        KettuUnavailableView("Task not found", image: .taskDaily)
       }
     }
     .failureAlert($failure)
@@ -1231,7 +1245,7 @@ private struct BotTaskErrorCard: View {
               copied = true
               copyResetTask?.cancel()
               copyResetTask = Task {
-                try? await Task.sleep(for: .seconds(1.8))
+                try? await Task.kettuSleep(for: .seconds(1.8))
                 guard !Task.isCancelled else { return }
                 copied = false
               }
@@ -1462,6 +1476,10 @@ struct BotMoveRequestDrawer: View {
   }
 
   var body: some View {
+    observingProperties([host.$botTargets]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Move to another computer")) {}
       Form {

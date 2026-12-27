@@ -30,7 +30,7 @@ struct SurfacesPage: View {
   let session: SessionModel
   var initialFocus: InitialFocus?
 
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
@@ -157,6 +157,17 @@ struct SurfacesPage: View {
   }
 
   var body: some View {
+    observingProperties(
+      devices.displayChanges + (terminals?.displayChanges ?? [])
+        + [
+          host.browserTabs.$bySession, lock.stateChanges, app?.lock.stateChanges, app?.lock.$unlocking,
+          host.$terminalAllowed, host.$state, host.$info, host.$projects, host.$agents, host.$summaries,
+          session.$folder, session.$session,
+        ]
+    ) { pageContent }
+  }
+
+  private var pageContent: some View {
     VStack(spacing: 0) {
       if !terminalList.isEmpty || !deviceList.isEmpty || !browserTabList.isEmpty || devices.opening[sessionId] != nil
         || canAdd
@@ -197,7 +208,7 @@ struct SurfacesPage: View {
           .padding(.bottom, 80)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: toast.id) {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.kettuSleep(for: .seconds(2.5))
             self.toast = nil
           }
       }
@@ -207,9 +218,9 @@ struct SurfacesPage: View {
       Text("Terminals and devices"), subtitle: host.summaries[sessionId].map { host.projectName($0.projectPath) },
       gradient: false
     )
-    .toolbar {
+    .kettuTrailingIcon {
       if let device = shownDevice {
-        ToolbarItem(placement: .topBarTrailing) { deviceMenu(device) }
+        deviceMenu(device)
       }
     }
     .drawer(isPresented: $keysOpen) {
@@ -234,7 +245,7 @@ struct SurfacesPage: View {
         await lock.unlock(automatic: true)
       }
     }
-    .onChange(of: shown, initial: true) { _, surface in
+    .kettuOnChange(of: shown, initial: true) { _, surface in
       if let surface { lastShown[sessionId] = surface }
       switch surface {
       case .terminal(let id): terminals?.show(id, in: sessionId)
@@ -244,7 +255,7 @@ struct SurfacesPage: View {
       case .browser, nil: terminals?.show(nil, in: sessionId)
       }
     }
-    .onChange(of: streaming?.id, initial: true) { _, id in
+    .kettuOnChange(of: streaming?.id, initial: true) { _, id in
       keyboard = false
       if recordingSince != nil { stopRecording() }
       if id == nil { keysOpen = false }
@@ -255,20 +266,20 @@ struct SurfacesPage: View {
       guard let device = streaming else { return }
       appearance = try? await devices.client.appearance(device.id, sessionId: sessionId)
     }
-    .onChange(of: host.terminalAllowed) { _, allowed in
+    .kettuOnChange(of: host.terminalAllowed) { _, allowed in
       if !allowed && shownTerminal != nil { turnedOff = true }
     }
-    .onChange(of: guardsTerminal) { _, showsTerminal in
+    .kettuOnChange(of: guardsTerminal) { _, showsTerminal in
       if showsTerminal, lock.arrive(phase: scenePhase, appLocked: appLocked) {
         Task { await lock.unlock(automatic: true) }
       }
     }
-    .onChange(of: appLocked) { _, locked in
+    .kettuOnChange(of: appLocked) { _, locked in
       if lock.appLockChanged(locked) {
         Task { await lock.unlock(automatic: true) }
       }
     }
-    .onChange(of: scenePhase) { old, phase in
+    .kettuOnChange(of: scenePhase) { old, phase in
       if lock.sceneChanged(from: old, to: phase, appLocked: appLocked) {
         Task { await lock.unlock(automatic: true) }
       }
@@ -284,7 +295,7 @@ struct SurfacesPage: View {
       isOnScreen = true
       syncDeviceListWatch()
     }
-    .onChange(of: watchesDeviceList) { _, _ in
+    .kettuOnChange(of: watchesDeviceList) { _, _ in
       syncDeviceListWatch()
     }
     .onDisappear {
@@ -295,7 +306,7 @@ struct SurfacesPage: View {
       if recordingSince != nil { stopRecording() }
       devices.endStream()
     }
-    .onChange(of: canType, initial: true) { terminals?.canType = canType }
+    .kettuOnChange(of: canType, initial: true) { terminals?.canType = canType }
     .modifier(surfaceAlerts)
   }
 
@@ -320,7 +331,7 @@ struct SurfacesPage: View {
   private var tabRow: some View {
     HStack(spacing: 4) {
       ScrollViewReader { proxy in
-        ScrollView(.horizontal) {
+        KettuHorizontalScroll {
           HStack(spacing: 4) {
             if let terminals {
               ForEach(terminalList) { info in
@@ -340,8 +351,7 @@ struct SurfacesPage: View {
           }
           .padding(.horizontal, 12)
         }
-        .scrollIndicators(.hidden)
-        .onChange(of: shown) { _, surface in
+        .kettuOnChange(of: shown) { _, surface in
           if let surface { withAnimation { proxy.scrollTo(surface) } }
         }
       }
@@ -688,7 +698,7 @@ struct SurfacesPage: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .onGeometryChange(for: CGSize.self) {
+    .kettuGeometry(for: CGSize.self) {
       $0.size
     } action: {
       area = $0
@@ -895,7 +905,7 @@ struct SurfacesPage: View {
         }
       }
     }
-    .onChange(of: device.operatedBy?.user) { _, isUser in
+    .kettuOnChange(of: device.operatedBy?.user) { _, isUser in
       if isUser != false { deviceTapBubble = nil }
     }
     // Under the screen rather than over it, so the bar hides none of what the agent does.
@@ -967,8 +977,8 @@ struct SurfacesPage: View {
           .padding(.horizontal, 4)
       },
       title: TimelineView(.periodic(from: .now, by: 1)) { context in
-        let elapsed = Duration.seconds(max(0, context.date.timeIntervalSince(recordingSince ?? context.date)))
-        Text("Recording · \(Text(elapsed.formatted(.time(pattern: .minuteSecond))).monospacedDigit())")
+        let elapsed = KettuTimeText.minuteSecond(max(0, context.date.timeIntervalSince(recordingSince ?? context.date)))
+        Text("Recording · \(Text(elapsed).monospacedDigit())")
       }
     ) {
       DangerStop(height: 36) { stopRecording() }
@@ -989,11 +999,11 @@ struct SurfacesPage: View {
     if let device = streaming {
       items.append(.row(String(localized: "Screenshot"), icon: .screenshot) { takeScreenshot(device) })
       if let since = recordingSince {
-        let length = Duration.seconds(max(0, Date.now.timeIntervalSince(since)))
+        let length = KettuTimeText.minuteSecond(max(0, Date.now.timeIntervalSince(since)))
         items.append(
           .row(
             String(localized: "Stop recording"), icon: .stopCircle,
-            value: length.formatted(.time(pattern: .minuteSecond))
+            value: length
           ) { stopRecording() })
       } else {
         items.append(.row(String(localized: "Record"), icon: .record) { startRecording() })
@@ -1196,10 +1206,17 @@ struct OperatorBar<Lead: View, Title: View, Actions: View>: View {
     HStack(spacing: 10) {
       lead
       VStack(alignment: .leading, spacing: 1) {
-        title
-          .font(Typography.scaled(14.5, .medium, relativeTo: .subheadline))
-          .tracking(-0.2)
-          .foregroundStyle(Palette.ink)
+        Group {
+          if #available(iOS 16.0, *) {
+            title.tracking(-0.2)
+          } else if let text = title as? Text {
+            text.tracking(-0.2)
+          } else {
+            title
+          }
+        }
+        .font(Typography.scaled(14.5, .medium, relativeTo: .subheadline))
+        .foregroundStyle(Palette.ink)
         if let note {
           note.font(Typography.scaled(12.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
         }
@@ -1281,7 +1298,7 @@ private struct BrowserTabsSurface: View {
       reference(tab)
     } label: {
       HStack(spacing: 12) {
-        Group {
+        observingReads {
           if let url, let icon = SiteIcons.shared.icon(for: url) {
             Image(uiImage: icon).resizable().frame(width: 18, height: 18)
           } else {
@@ -1399,18 +1416,23 @@ private struct SurfaceAlertsModifier: ViewModifier {
   }
 
   func body(content: Content) -> some View {
+    observingProperties([terminals?.$link, terminals?.$error, terminals?.$names, devices.$error]) {
+      surfaceAlerts(content)
+    }
+  }
+
+  @ViewBuilder private func surfaceAlerts(_ content: Content) -> some View {
     content
       .alert("Terminal turned off", isPresented: $turnedOff) {
         Button("OK") { dismiss() }
       } message: {
         Text("The owner of this computer stopped letting devices use its terminal. Its terminals keep running there.")
       }
-      .alert("Rename the terminal", isPresented: renamingPresented) {
-        TextField("Terminal name", text: $newName)
-        Button("Rename") {
-          if let renaming, let terminals { Task { await terminals.rename(renaming.id, to: newName) } }
-        }
-        Button("Cancel", role: .cancel) {}
+      .kettuNameAlert(
+        "Rename the terminal", isPresented: renamingPresented, text: $newName,
+        placeholder: "Terminal name", confirm: "Rename", verbatimInput: false
+      ) {
+        if let renaming, let terminals { Task { await terminals.rename(renaming.id, to: newName) } }
       }
       .alert("End this terminal?", isPresented: closingPresented) {
         Button("End process", role: .destructive) {

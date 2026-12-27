@@ -1,5 +1,4 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 extension EnvironmentValues {
@@ -10,11 +9,10 @@ extension EnvironmentValues {
 /// A workflow step's session: which task and step it works for and the task's view, read however
 /// the session was opened. The host leaves step sessions out of its lists, so one opened from a
 /// notification or a link is found through the tasks.
-@Observable
 final class StepSessionModel {
   let session: SessionModel
-  private(set) var ref: SessionTaskRef?
-  private(set) var task: TaskPageModel?
+  @KettuTracked private(set) var ref: SessionTaskRef? = nil
+  @KettuTracked private(set) var task: TaskPageModel? = nil
 
   init(session: SessionModel) {
     self.session = session
@@ -202,12 +200,16 @@ struct StepSentBackNote: View {
   let step: StepSessionModel
 
   var body: some View {
+    observingProperties([step.$ref, step.$task, step.task?.$view]) { notice }
+  }
+
+  @ViewBuilder private var notice: some View {
     if let view = step.view, let sent = step.sentBack { note(view, sent) }
   }
 
   /// A string that agrees with its number, as a `Text` would make it.
-  private static func inflected(_ resource: LocalizedStringResource) -> String {
-    String(AttributedString(localized: resource).characters)
+  private static func inflected(_ resource: KettuTextResource) -> String {
+    String(resource.attributed.characters)
   }
 
   private func note(_ view: TaskView, _ sent: SentBack) -> some View {

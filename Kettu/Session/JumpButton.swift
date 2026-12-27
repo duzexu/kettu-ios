@@ -33,7 +33,7 @@ struct JumpButton: View {
     }
     .buttonStyle(PressScale(scale: 0.92))
     .onAppear { beat += 1 }
-    .onChange(of: state) { beat += 1 }
+    .kettuOnChange(of: state) { beat += 1 }
     .accessibilityLabel("Jump to the latest")
   }
 
@@ -46,28 +46,81 @@ struct JumpButton: View {
     case .waiting:
       WaitDot()
     case .newBelow:
-      Image(icon: .chevronDown).font(Typography.icon(14))
+      let arrow = Image(icon: .chevronDown).font(Typography.icon(14))
         .foregroundStyle(Palette.fox)
-        .keyframeAnimator(initialValue: 0.0, trigger: reduceMotion ? 0 : beat) { content, y in
-          content.offset(y: y)
-        } keyframes: { _ in
-          CubicKeyframe(3, duration: 0.14)
-          CubicKeyframe(-1, duration: 0.14)
-          CubicKeyframe(0, duration: 0.14)
-        }
+      if #available(iOS 17.0, *) {
+        arrow
+          .keyframeAnimator(initialValue: 0.0, trigger: reduceMotion ? 0 : beat) { content, y in
+            content.offset(y: y)
+          } keyframes: { _ in
+            CubicKeyframe(3, duration: 0.14)
+            CubicKeyframe(-1, duration: 0.14)
+            CubicKeyframe(0, duration: 0.14)
+          }
+      } else {
+        JumpGlyph(
+          content: arrow, trigger: reduceMotion ? 0 : beat, axis: .vertical,
+          offsets: [0, 3, -1, 0], step: 0.14)
+      }
     case .failed:
-      Text(verbatim: "!")
+      let mark = Text(verbatim: "!")
         .font(.system(size: 17, weight: .bold))
         .foregroundStyle(Palette.dangerStrong)
-        .keyframeAnimator(initialValue: 0.0, trigger: reduceMotion ? 0 : beat) { content, x in
-          content.offset(x: x)
-        } keyframes: { _ in
-          CubicKeyframe(-3, duration: 0.1)
-          CubicKeyframe(3, duration: 0.1)
-          CubicKeyframe(-2, duration: 0.1)
-          CubicKeyframe(0, duration: 0.1)
-        }
+      if #available(iOS 17.0, *) {
+        mark
+          .keyframeAnimator(initialValue: 0.0, trigger: reduceMotion ? 0 : beat) { content, x in
+            content.offset(x: x)
+          } keyframes: { _ in
+            CubicKeyframe(-3, duration: 0.1)
+            CubicKeyframe(3, duration: 0.1)
+            CubicKeyframe(-2, duration: 0.1)
+            CubicKeyframe(0, duration: 0.1)
+          }
+      } else {
+        JumpGlyph(
+          content: mark, trigger: reduceMotion ? 0 : beat, axis: .horizontal,
+          offsets: [0, -3, 3, -2, 0], step: 0.1)
+      }
     }
+  }
+}
+
+/// Before SwiftUI keyframes, animate only the glyph in the button's fixed 40-point face.
+private struct JumpGlyph<Content: View>: UIViewControllerRepresentable {
+  let content: Content
+  let trigger: Int
+  let axis: Axis
+  let offsets: [Double]
+  let step: TimeInterval
+
+  final class Coordinator {
+    var trigger: Int
+    init(_ trigger: Int) { self.trigger = trigger }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(trigger) }
+
+  func makeUIViewController(context: Context) -> UIHostingController<Content> {
+    let host = UIHostingController(rootView: content)
+    host.view.backgroundColor = .clear
+    return host
+  }
+
+  func updateUIViewController(_ host: UIHostingController<Content>, context: Context) {
+    host.rootView = content
+    guard trigger != context.coordinator.trigger else { return }
+    context.coordinator.trigger = trigger
+    guard trigger != 0 else {
+      host.view.layer.removeAnimation(forKey: "jump")
+      return
+    }
+    let key = axis == .vertical ? "transform.translation.y" : "transform.translation.x"
+    let motion = CAKeyframeAnimation(keyPath: key)
+    motion.values = offsets
+    motion.calculationMode = .cubic
+    motion.duration = step * Double(offsets.count - 1)
+    motion.isAdditive = true
+    host.view.layer.add(motion, forKey: "jump")
   }
 }
 

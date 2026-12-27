@@ -15,20 +15,26 @@ struct RequestBarLabel: View {
   let items: [NeedItem]
   /// Squeezed into the tab bar's row once the tab bar is minimized.
   var inline = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
+    observingReads { labelContent }
+  }
+
+  @ViewBuilder private var labelContent: some View {
     HStack(spacing: 10) {
       if items.isEmpty {
         Image(icon: .overview).font(Typography.icon(17)).foregroundStyle(Palette.ink2)
       } else {
         HStack(spacing: -7) {
           ForEach(faces) { item in
-            NeedMark(item: item, bot: item.bot(in: app), size: 17, bare: true)
-              .frame(width: 25, height: 25)
-              .background(Palette.card, in: Circle())
-              .overlay(Circle().strokeBorder(Palette.line, lineWidth: 0.5))
+            observingReads {
+              NeedMark(item: item, bot: item.bot(in: app), size: 17, bare: true)
+                .frame(width: 25, height: 25)
+                .background(Palette.card, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.line, lineWidth: 0.5))
+            }
           }
         }
       }
@@ -91,9 +97,13 @@ extension AppModel {
 
 /// The request bar on glass; a tap opens the drawer that answers them.
 struct RequestBarButton: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([app.requests.standingChanges]) { barButton }
+  }
+
+  @ViewBuilder private var barButton: some View {
     let items = app.requests.standing(in: app)
     let shape = Capsule()
     Button {
@@ -113,9 +123,13 @@ struct RequestBarButton: View {
 /// accessory to hold it. It covers the list rather than moving it.
 private struct RequestBarInset: ViewModifier {
   let on: Bool
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   func body(content: Content) -> some View {
+    observingProperties([app.requests.digestChanges, app.agentInbox.$state]) { barInset(content) }
+  }
+
+  @ViewBuilder private func barInset(_ content: Content) -> some View {
     let shown = on && app.barShows
     content
       .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -138,7 +152,7 @@ private struct RequestBarInset: ViewModifier {
 /// The request bar in the tab bar's accessory, on every tab root while something waits.
 private struct RequestBarAccessory: ViewModifier {
   let on: Bool
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   func body(content: Content) -> some View {
     if #available(iOS 26.1, *) {

@@ -7,38 +7,41 @@ import os
 /// by itself: each gets a Live Activity of its own, `Follows.most` at once. The app keeps them
 /// current while it runs. A host sends nothing for them, so one the app could not reach for long
 /// says so.
-@Observable
 final class Following {
   static let shared = Following()
 
+  @available(iOS 16.1, *)
   typealias Card = Activity<FollowAttributes>
 
-  private(set) var follows = Follows()
+  @KettuTracked private(set) var follows = Follows()
 
   /// How long a card stands before it says it has heard nothing.
   private static let staleAfter: TimeInterval = 30 * 60
   /// How long a finished card stays before it puts itself away.
   private static let doneFor: TimeInterval = 10 * 60
 
-  @ObservationIgnored private var started = false
-  @ObservationIgnored private var waiting: [SessionsSnapshot.Row] = []
-  @ObservationIgnored private var shown: [Follow.Subject: FollowState] = [:]
-  @ObservationIgnored private var updatedAt: [Follow.Subject: Date] = [:]
-  @ObservationIgnored private var watched: Set<String> = []
-  @ObservationIgnored private var pending: Task<Void, Never>?
+  private var started = false
+  private var waiting: [SessionsSnapshot.Row] = []
+  private var shown: [Follow.Subject: FollowState] = [:]
+  private var updatedAt: [Follow.Subject: Date] = [:]
+  private var watched: Set<String> = []
+  private var pending: Task<Void, Never>?
 
   private var app: AppModel? { NotificationsModel.shared.app }
 
   /// iOS and Kettu's own switch both allow Live Activities.
   var isAvailable: Bool {
-    NotificationsModel.shared.liveActivity && ActivityAuthorizationInfo().areActivitiesEnabled
+    guard #available(iOS 16.1, *) else { return false }
+    return NotificationsModel.shared.liveActivity && ActivityAuthorizationInfo().areActivitiesEnabled
   }
 
   /// What has a card of its own, a finished one that is still up too.
   var carded: [Follow.Subject] {
-    Card.activities.filter { $0.activityState != .dismissed }.map(\.attributes.subject)
+    guard #available(iOS 16.1, *) else { return [] }
+    return Card.activities.filter { $0.activityState != .dismissed }.map(\.attributes.subject)
   }
 
+  @available(iOS 16.1, *)
   func toggle(_ subject: Follow.Subject) {
     if follows.contains(subject) {
       stop(subject)
@@ -52,6 +55,7 @@ final class Following {
     NotificationsModel.shared.syncLiveActivitiesNow(force: true)
   }
 
+  @available(iOS 16.1, *)
   func stop(_ subject: Follow.Subject) {
     follows.remove(subject)
     keep()
@@ -63,6 +67,7 @@ final class Following {
     #if DEBUG
       if SystemGallery.isOn { return }
     #endif
+    guard #available(iOS 16.1, *) else { return }
     waiting = rows
     restore()
     guard let app else { return }
@@ -101,15 +106,23 @@ final class Following {
 
   /// Once per launch: a card the user put away while Kettu was closed is no longer followed, and a
   /// card nobody follows goes.
+  @available(iOS 16.1, *)
   private func restore() {
     guard !started else { return }
     started = true
     let kept = AppGroup.container.flatMap { AppGroupFile.follows(in: $0).read() } ?? Follows()
-    let cards = Card.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+    let cards = Card.activities.filter { card in
+      if #available(iOS 16.2, *) { return card.activityState == .active || card.activityState == .stale }
+      return card.activityState == .active
+    }
     follows = Follows(kept.list.filter { follow in cards.contains { $0.attributes.subject == follow.subject } })
     for card in cards {
       if follows.contains(card.attributes.subject) {
-        shown[card.attributes.subject] = card.content.state
+        if #available(iOS 16.2, *) {
+          shown[card.attributes.subject] = card.content.state
+        } else {
+          shown[card.attributes.subject] = card.contentState
+        }
         watch(card)
       } else {
         let id = card.id
@@ -119,8 +132,9 @@ final class Following {
     if follows != kept { keep() }
   }
 
+  @available(iOS 16.1, *)
   private func show(_ state: FollowState, for subject: Follow.Subject, in app: AppModel, ends: Bool) {
-    let content = ActivityContent(
+    let content = CardContent(
       state: state, staleDate: ends ? nil : .now.addingTimeInterval(Self.staleAfter),
       relevanceScore: state.phase == .needsYou ? 60 : 40)
     if let card = Card.activities.first(where: { $0.attributes.subject == subject && $0.activityState != .dismissed }) {
@@ -134,7 +148,11 @@ final class Following {
       }
     } else if !ends, let what = attributes(of: subject, in: app) {
       do {
-        watch(try Card.request(attributes: what, content: content))
+        if #available(iOS 16.2, *) {
+          watch(try Card.request(attributes: what, content: content.activityContent))
+        } else {
+          watch(try Card.request(attributes: what, contentState: content.state))
+        }
       } catch {
         Logger.notifications.error("Could not follow: \(error.localizedDescription)")
         follows.remove(subject)
@@ -148,6 +166,7 @@ final class Following {
   }
 
   /// Stops following what the user swipes away.
+  @available(iOS 16.1, *)
   private func watch(_ card: Card) {
     guard watched.insert(card.id).inserted else { return }
     let subject = card.attributes.subject
@@ -164,6 +183,7 @@ final class Following {
     }
   }
 
+  @available(iOS 16.1, *)
   private func end(_ subject: Follow.Subject) {
     shown[subject] = nil
     updatedAt[subject] = nil
@@ -173,14 +193,38 @@ final class Following {
     }
   }
 
-  private nonisolated static func update(id: String, content: ActivityContent<FollowState>) async {
-    await Card.activities.first { $0.id == id }?.update(content)
+  /// ActivityKit 16.1 accepts only the state. Capture the same metadata at the call site
+  /// for the 16.2+ overloads, including when the update runs in a task.
+  private nonisolated struct CardContent: Sendable {
+    let state: FollowState
+    let staleDate: Date?
+    let relevanceScore: Double
+
+    @available(iOS 16.2, *)
+    var activityContent: ActivityContent<FollowState> {
+      ActivityContent(state: state, staleDate: staleDate, relevanceScore: relevanceScore)
+    }
   }
 
-  private nonisolated static func end(id: String, content: ActivityContent<FollowState>? = nil, at date: Date? = nil)
-    async
-  {
-    await Card.activities.first { $0.id == id }?.end(content, dismissalPolicy: date.map { .after($0) } ?? .immediate)
+  @available(iOS 16.1, *)
+  private nonisolated static func update(id: String, content: CardContent) async {
+    let card = Card.activities.first { $0.id == id }
+    if #available(iOS 16.2, *) {
+      await card?.update(content.activityContent)
+    } else {
+      await card?.update(using: content.state)
+    }
+  }
+
+  @available(iOS 16.1, *)
+  private nonisolated static func end(id: String, content: CardContent? = nil, at date: Date? = nil) async {
+    let card = Card.activities.first { $0.id == id }
+    let policy = date.map { ActivityUIDismissalPolicy.after($0) } ?? .immediate
+    if #available(iOS 16.2, *) {
+      await card?.end(content?.activityContent, dismissalPolicy: policy)
+    } else {
+      await card?.end(using: content?.state, dismissalPolicy: policy)
+    }
   }
 
   private func keep() {
@@ -194,6 +238,7 @@ final class Following {
 
   // MARK: What it shows
 
+  @available(iOS 16.1, *)
   private func attributes(of subject: Follow.Subject, in app: AppModel) -> FollowAttributes? {
     guard let host = app.host(subject.hostId) else { return nil }
     let tells = NotificationsModel.shared.showDetails
@@ -309,8 +354,12 @@ struct FollowMenuItem: View {
   let subject: Follow.Subject
 
   var body: some View {
+    observingReads { followAction }
+  }
+
+  @ViewBuilder private var followAction: some View {
     let following = Following.shared
-    if following.isAvailable {
+    if #available(iOS 16.1, *), following.isAvailable {
       let isOn = following.follows.contains(subject)
       Button {
         following.toggle(subject)

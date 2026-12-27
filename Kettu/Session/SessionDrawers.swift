@@ -156,6 +156,10 @@ struct SessionDrawers: View {
   let openWorkbench: (WorkbenchPanel) -> Void
 
   var body: some View {
+    observingReads { presentation }
+  }
+
+  @ViewBuilder private var presentation: some View {
     let shown = current
     Color.clear
       .frame(width: 1, height: 1)
@@ -163,7 +167,9 @@ struct SessionDrawers: View {
         item: Binding(
           get: { shown },
           set: { if $0 == nil { clear() } })
-      ) { content($0) }
+      ) { route in
+        observingReads { content(route) }
+      }
       .accessibilityHidden(shown == nil)
   }
 

@@ -3,12 +3,22 @@ import KettuKit
 import SwiftUI
 import WidgetKit
 
+@available(iOS 16.1, *)
+private extension ActivityViewContext {
+  var kettuIsStale: Bool {
+    if #available(iOS 16.2, *) { return isStale }
+    // ActivityKit 16.1 always presents the latest supplied content, without a stale date.
+    return false
+  }
+}
+
 /// What needs the user, what finished and what failed, on the Lock Screen and in the Dynamic
 /// Island. One at a time over all computers, started by the app or by a host's push.
+@available(iOS 16.1, *)
 struct WaitingRequestsActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: WaitingRequestsAttributes.self) { context in
-      let shown = LiveShown(context.state, isStale: context.isStale)
+      let shown = LiveShown(context.state, isStale: context.kettuIsStale)
       LiveCard(shown: shown)
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
@@ -17,7 +27,7 @@ struct WaitingRequestsActivity: Widget {
         .activitySystemActionForegroundColor(.white)
         .widgetURL(shown.url)
     } dynamicIsland: { context in
-      let shown = LiveShown(context.state, isStale: context.isStale)
+      let shown = LiveShown(context.state, isStale: context.kettuIsStale)
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           IslandCorner(shown: shown, trailing: false).liveSurface().padding(.leading, IslandRoom.side)
@@ -42,10 +52,11 @@ struct WaitingRequestsActivity: Widget {
 }
 
 /// A Bot, a project or a session the user follows.
+@available(iOS 16.1, *)
 struct FollowActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: FollowAttributes.self) { context in
-      let state = context.isStale ? context.state.gone : context.state
+      let state = context.kettuIsStale ? context.state.gone : context.state
       FollowCard(what: context.attributes, state: state)
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
@@ -55,7 +66,7 @@ struct FollowActivity: Widget {
         .widgetURL(context.attributes.url)
     } dynamicIsland: { context in
       let what = context.attributes
-      let state = context.isStale ? context.state.gone : context.state
+      let state = context.kettuIsStale ? context.state.gone : context.state
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           HStack(spacing: 7) {

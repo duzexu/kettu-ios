@@ -53,7 +53,7 @@ extension AppModel {
   }
 
   private func place(_ pending: [PendingShare], from store: PendingShareStore) {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "Shared")
+    let folder = FileManager.default.temporaryDirectory.kettuAppendingLocal(path: "Shared")
     // One New session at a time; the others wait for the next return to the foreground.
     let newSession = pending.last { if case .newSession = $0.destination { true } else { false } }
     for share in pending {

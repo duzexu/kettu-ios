@@ -93,6 +93,10 @@ struct StepCheckCard: View {
   }
 
   var body: some View {
+    observingReads { checkCard }
+  }
+
+  @ViewBuilder private var checkCard: some View {
     VStack(alignment: .leading, spacing: 0) {
       row
       if open {
@@ -204,19 +208,21 @@ struct StepCheckCard: View {
       accepted: call.accepted, next: nextLine(call, retry: .pick), answer: call.answer
     ) {
       ForEach(picks) { item in
-        VStack(alignment: .leading, spacing: 6) {
-          pickHead(item, several: steps.count > 1)
-          if let reason = item.reason {
-            Text("Why: \u{201C}\(reason)\u{201D}")
-              .threadFont(13.5, relativeTo: .footnote)
-              .foregroundStyle(Palette.threadMuted)
-              .lineSpacing(2)
-              .padding(.leading, 10)
-              .overlay(alignment: .leading) { Rectangle().fill(Palette.line).frame(width: 2) }
-          }
-          if let lines = checks?[item.step] {
-            StepCheckList(
-              lines: lines.filter { !($0.ok && $0.check == "step") }.map { ($0.ok, pickText($0, item)) })
+        observingReads {
+          VStack(alignment: .leading, spacing: 6) {
+            pickHead(item, several: steps.count > 1)
+            if let reason = item.reason {
+              Text("Why: \u{201C}\(reason)\u{201D}")
+                .threadFont(13.5, relativeTo: .footnote)
+                .foregroundStyle(Palette.threadMuted)
+                .lineSpacing(2)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(Palette.line).frame(width: 2) }
+            }
+            if let lines = checks?[item.step] {
+              StepCheckList(
+                lines: lines.filter { !($0.ok && $0.check == "step") }.map { ($0.ok, pickText($0, item)) })
+            }
           }
         }
       }

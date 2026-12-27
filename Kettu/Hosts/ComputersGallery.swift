@@ -13,7 +13,7 @@
     static func answers() -> [String: JSONValue] {
       // Its times move with the clock, so a plan's window never lies in the past.
       let shift = Int(Date().timeIntervalSince1970 * 1000) - 1_795_362_000_000
-      let text = fixture.replacing(/179\d{10}/) { String((Int($0.output) ?? 0) + shift) }
+      let text = fixture.kettuReplacing(#"179\d{10}"#) { String((Int($0[0]) ?? 0) + shift) }
       return (try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8))) ?? [:]
     }
 
@@ -46,7 +46,7 @@
       // The offline computer keeps the lists it sent before it dropped.
       if offline {
         Task { [events] in
-          try? await Task.sleep(for: .seconds(1.5))
+          try? await Task.kettuSleep(for: .seconds(1.5))
           events.yield(.state(.hostOffline(since: Date(timeIntervalSinceNow: -3 * 3600))))
         }
       }

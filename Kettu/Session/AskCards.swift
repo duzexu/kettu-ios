@@ -19,7 +19,7 @@ struct QuestionCard: View {
 
 private struct QuestionCardBody: View {
   let tool: ToolEntry
-  @Bindable var draft: QuestionDraft
+  @ObservedObject var draft: QuestionDraft
   let model: SessionModel
   @State private var sent = 0
   @State private var picked = 0
@@ -33,6 +33,10 @@ private struct QuestionCardBody: View {
   private var isLast: Bool { draft.isLast }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
       if questions.count > 1 {
@@ -47,8 +51,8 @@ private struct QuestionCardBody: View {
     .requestCard()
     .waitingCard(true)
     .disabled(!connected)
-    .sensoryFeedback(.success, trigger: sent)
-    .sensoryFeedback(.selection, trigger: picked)
+    .kettuSensoryFeedback(.success, trigger: sent)
+    .kettuSensoryFeedback(.selection, trigger: picked)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Questions")
   }
@@ -121,7 +125,7 @@ private struct QuestionCardBody: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
       }
-      .onChange(of: current) { _, target in
+      .kettuOnChange(of: current) { _, target in
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
           proxy.scrollTo(target, anchor: .center)
         }
@@ -230,8 +234,8 @@ private struct QuestionCardBody: View {
         if item.secret {
           SecureField("Your answer", text: binding)
         } else {
-          TextField(item.options.isEmpty ? "Your answer" : "Something else", text: binding, axis: .vertical)
-            .lineLimit(1...6)
+          KettuMultilineField(
+            Text(item.options.isEmpty ? "Your answer" : "Something else"), text: binding, lines: 1...6)
         }
       }
       .font(Typography.scaled(15, relativeTo: .callout))
@@ -356,6 +360,12 @@ struct PlanApprovalCard: View {
   }
 
   var body: some View {
+    observingProperties(
+      [model.$agentId, model.$session, model.$summary, model.host.$agents, model.host.$state]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
         RequestHeading(
@@ -396,7 +406,7 @@ struct PlanApprovalCard: View {
     .requestCard()
     .waitingCard(answersInDock)
     .disabled(!model.host.state.isConnected)
-    .sensoryFeedback(.success, trigger: sent)
+    .kettuSensoryFeedback(.success, trigger: sent)
     .sheet(isPresented: $full) {
       if let plan = permission?.plan {
         FullPlanPage(markdown: plan.markdown, title: heading, subtitle: model.session?.title)
@@ -441,7 +451,7 @@ struct PlanApprovalCard: View {
       .padding(.horizontal, 14)
       .padding(.top, 13)
       .padding(.bottom, long ? 0 : 13)
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         $0.size.height
       } action: {
         paperHeight = $0
@@ -499,7 +509,7 @@ struct PlanApprovalCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(copied ? "Copied" : "Copy the plan")
-        .sensoryFeedback(.selection, trigger: copied)
+        .kettuSensoryFeedback(.selection, trigger: copied)
       }
       .contentShape(shape)
       .onTapGesture { full = true }
@@ -529,14 +539,14 @@ struct PlanApprovalCard: View {
       .padding(.vertical, -2)
     }
     .buttonStyle(ChoiceStyle(selected: selected))
-    .sensoryFeedback(.selection, trigger: selected)
+    .kettuSensoryFeedback(.selection, trigger: selected)
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private var feedbackField: some View {
     HStack(spacing: 9) {
       ChoiceMark(on: keepsPlanning)
-      TextField("Keep planning: say what to change", text: $note, axis: .vertical)
+      KettuMultilineField(Text("Keep planning: say what to change"), text: $note)
         .threadFont(14.5, relativeTo: .subheadline)
         .foregroundStyle(Palette.ink)
         .focused($writing)
@@ -607,9 +617,9 @@ private struct PlanChanges: View {
       Text(verbatim: sign).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).frame(width: 10)
         .accessibilityLabel(strike ? Text("Removed") : Text("Added"))
       Text(verbatim: text)
+        .strikethrough(strike, color: Palette.ink3)
         .threadFont(14, relativeTo: .subheadline)
         .foregroundStyle(strike ? Palette.ink2 : Palette.ink)
-        .strikethrough(strike, color: Palette.ink3)
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
     }

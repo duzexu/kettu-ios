@@ -75,7 +75,7 @@ public enum RelayPin {
     path: String,
     pin: String,
     headers: [String: String] = [:],
-    timeout: Duration = .seconds(15)
+    timeout: KettuDuration = .seconds(15)
   ) async throws -> PinnedHTTPResponse {
     guard let target = pinnedTarget(origin: origin),
       path.hasPrefix("/"),
@@ -102,7 +102,7 @@ public enum RelayPin {
     }
     let request = Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
     let deadline = Task {
-      try? await Task.sleep(for: timeout)
+      try? await Task.kettuSleep(for: timeout)
       connection.cancel()
     }
     defer {
@@ -116,7 +116,7 @@ public enum RelayPin {
 
   /// 对带 `pin` 的裸 IP 节点通过单条保活 `NWConnection` 连续执行两次 `GET /v1/ping`：
   /// 首次请求完成建连与 TLS 握手预热，第二次测量真实热连接往返耗时（毫秒）；失败或超时返回 nil。
-  static func ping(origin: String, pin: String, timeout: Duration = .seconds(5)) async -> Int? {
+  static func ping(origin: String, pin: String, timeout: KettuDuration = .seconds(5)) async -> Int? {
     guard let target = pinnedTarget(origin: origin) else { return nil }
     let queue = DispatchQueue(label: "sh.kettu.relay-pin-ping")
     let tcp = NWProtocolTCP.Options()
@@ -126,7 +126,7 @@ public enum RelayPin {
     let request = Data(
       "GET \(Relay.pingPath) HTTP/1.1\r\nHost: \(target.hostHeader)\r\nConnection: keep-alive\r\n\r\n".utf8)
     let deadline = Task {
-      try? await Task.sleep(for: timeout)
+      try? await Task.kettuSleep(for: timeout)
       connection.cancel()
     }
     defer {
@@ -137,7 +137,7 @@ public enum RelayPin {
       try await startConnection(connection, queue: queue)
       var reader = PinnedHTTPReader(connection: connection)
       guard (200..<300).contains(try await reader.exchange(request: request)) else { return nil }
-      let clock = ContinuousClock()
+      let clock = KettuClock()
       let start = clock.now
       guard (200..<300).contains(try await reader.exchange(request: request)) else { return nil }
       return Int(((clock.now - start) / .milliseconds(1)).rounded())
@@ -149,7 +149,7 @@ public enum RelayPin {
   /// 启动 `NWConnection` 并等待进入 `.ready` 状态；遇到失败、无路由等待或取消时立刻抛错退出。
   private static func startConnection(_ connection: NWConnection, queue: DispatchQueue) async throws {
     try Task.checkCancellation()
-    let waiting = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
+    let waiting = KettuUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
     let finish: @Sendable (Result<Void, any Error>) -> Void = { result in
       waiting.withLock { pending in
         let continuation = pending
@@ -473,7 +473,7 @@ private struct PinnedHTTPReader {
 
   private func send(_ data: Data) async throws {
     let connection = connection
-    let waiting = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
+    let waiting = KettuUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
     let finish: @Sendable (Result<Void, any Error>) -> Void = { result in
       waiting.withLock { pending in
         let continuation = pending
@@ -518,7 +518,7 @@ private struct PinnedHTTPReader {
 
   private func receivePacket() async throws -> (Data?, Bool) {
     let connection = connection
-    let waiting = OSAllocatedUnfairLock<CheckedContinuation<(Data?, Bool), any Error>?>(initialState: nil)
+    let waiting = KettuUnfairLock<CheckedContinuation<(Data?, Bool), any Error>?>(initialState: nil)
     let finish: @Sendable (Result<(Data?, Bool), any Error>) -> Void = { result in
       waiting.withLock { pending in
         let continuation = pending

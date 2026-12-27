@@ -6,7 +6,7 @@ struct BotWorkPage: View {
   let host: HostModel
   let botId: String
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var tab: BotPanelRoute.Tab
   @State private var opened: BotSidebarRoute?
   @State private var addingMemory = false
@@ -21,6 +21,10 @@ struct BotWorkPage: View {
   private var online: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([host.$state]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if let bot = host.bot(botId) {
       let waiting = BotDisplay.waitingCount(bot, on: host)
       let proposals = host.botMemoryProposals[botId]?.count ?? 0
@@ -50,7 +54,7 @@ struct BotWorkPage: View {
       .navigationTitle(Text(verbatim: bot.name))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { bar(bot) }
-      .navigationDestination(item: $opened) { route in
+      .kettuNavigationDestination(item: $opened) { route in
         switch route {
         case .task(let id): BotTaskDetailView(host: host, bot: bot, requestId: id)
         case .doneIssues: BotWorkRecordView(host: host, bot: bot, week: true)
@@ -66,34 +70,38 @@ struct BotWorkPage: View {
 
   @ToolbarContentBuilder private func bar(_ bot: BotView) -> some ToolbarContent {
     ToolbarItem(placement: .principal) {
-      let line = BotDisplay.stateLine(for: bot, on: host, computers: app.hosts.count)
-      VStack(spacing: 1) {
-        HStack(spacing: 6) {
-          BotAvatarView(
-            avatar: bot.avatar, size: 18, status: bot.status, offline: !online, host: host, botId: bot.id,
-            fallbackName: bot.name, ground: Palette.app, showStatusDot: false)
-          Text(verbatim: bot.name)
-            .font(Typography.scaled(16, .semibold, relativeTo: .headline))
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
+      observingReads {
+        let line = BotDisplay.stateLine(for: bot, on: host, computers: app.hosts.count)
+        VStack(spacing: 1) {
+          HStack(spacing: 6) {
+            BotAvatarView(
+              avatar: bot.avatar, size: 18, status: bot.status, offline: !online, host: host, botId: bot.id,
+              fallbackName: bot.name, ground: Palette.app, showStatusDot: false)
+            Text(verbatim: bot.name)
+              .font(Typography.scaled(16, .semibold, relativeTo: .headline))
+              .foregroundStyle(Palette.ink)
+              .lineLimit(1)
+          }
+          if !line.text.isEmpty {
+            Text(verbatim: line.text)
+              .font(Typography.scaled(12, relativeTo: .caption))
+              .foregroundStyle(line.warm ? Palette.att : Palette.ink3)
+              .lineLimit(1)
+          }
         }
-        if !line.text.isEmpty {
-          Text(verbatim: line.text)
-            .font(Typography.scaled(12, relativeTo: .caption))
-            .foregroundStyle(line.warm ? Palette.att : Palette.ink3)
-            .lineLimit(1)
-        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
       }
-      .accessibilityElement(children: .combine)
-      .accessibilityAddTraits(.isHeader)
     }
-    ToolbarItem(placement: .topBarTrailing) {
+    KettuTrailingIcon {
       switch tab {
       case .tasks:
         bar("Work record", .history) { opened = .workRecord }
       case .memory:
-        if HostMemory.of(host).canWrite(.bot) {
-          bar("Add memory", .plus) { addingMemory = true }.disabled(!online)
+        observingReads {
+          if HostMemory.of(host).canWrite(.bot) {
+            bar("Add memory", .plus) { addingMemory = true }.disabled(!online)
+          }
         }
       case .space:
         bar("Add file", .plus) { importingFile = true }.disabled(!online)
@@ -128,10 +136,10 @@ extension View {
   /// The plain list of Tasks, Memory and Files: rows on the page itself, without cards or lines.
   func botList() -> some View {
     listStyle(.plain)
-      .scrollContentBackground(.hidden)
+      .kettuPlainListBackground()
       .background(Palette.app)
       .environment(\.defaultMinListRowHeight, 1)
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
   }
 
   /// A row of that list.

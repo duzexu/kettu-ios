@@ -105,7 +105,7 @@
       }
       if UserDefaults.standard.bool(forKey: "KettuGalleryEnd") {
         Task {
-          try? await Task.sleep(for: .seconds(2.5))
+          try? await Task.kettuSleep(for: .seconds(2.5))
           scrollToEnd()
         }
       }

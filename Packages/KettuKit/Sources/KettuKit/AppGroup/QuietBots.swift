@@ -20,6 +20,7 @@ public struct QuietBots: Codable, Hashable, Sendable {
 extension AppGroupFile {
   public static func quietBots(in folder: URL) -> Self where Value == QuietBots {
     Self(
-      url: folder.appending(path: "quiet-bots.json"), protection: .completeFileProtectionUntilFirstUserAuthentication)
+      url: folder.kettuAppendingLocal(path: "quiet-bots.json"),
+      protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 }

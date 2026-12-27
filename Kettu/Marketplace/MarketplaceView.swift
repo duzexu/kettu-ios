@@ -96,7 +96,7 @@ enum MarketSheet: Identifiable {
 struct MarketplaceView: View {
   let hostId: String?
   let tab: MarketTab
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   /// The computer whose catalog is shown, kept while it is online.
   @State private var leadId: String?
 
@@ -106,15 +106,19 @@ struct MarketplaceView: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let hosts = hostId.map { id in app.hosts.filter { $0.id == id } } ?? app.hosts
     let online = hosts.filter(\.state.isConnected)
     let lead = online.first { $0.id == leadId } ?? online.first ?? hosts.first
     if let lead {
       MarketplacePage(hosts: hosts, model: .of(lead), tab: tab)
         .onAppear { leadId = lead.id }
-        .onChange(of: lead.id) { _, now in leadId = now }
+        .kettuOnChange(of: lead.id) { _, now in leadId = now }
     } else {
-      ContentUnavailableView(
+      KettuUnavailableView(
         "No computer yet", image: .computer, description: Text("Add a computer to install things on it.")
       )
       .deskGround()
@@ -127,9 +131,9 @@ struct MarketplaceView: View {
 private struct MarketplacePage: View {
   let hosts: [HostModel]
   /// The computer whose catalog and search are shown.
-  @Bindable var model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let tab: MarketTab
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var open: MarketOpen?
   @State private var opened = false
   @State private var showingYou = false
@@ -144,65 +148,83 @@ private struct MarketplacePage: View {
   private var online: [MarketplaceModel] { fleet.models.filter { $0.host.state.isConnected } }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let library = WorkflowLibrary.of(host)
     ScrollViewReader { reader in
-      Form {
-        Section { MarketTop(model: model, library: library) }.id("market-top")
-        if online.isEmpty {
-          Section {
-            MarketNote(
-              text: hosts.count == 1
-                ? Text("\(host.displayName) is offline. The Marketplace shows once it is back.")
-                : Text("Your computers are offline. The Marketplace shows once one is back.")
-            )
-            .padding(.top, 14)
-          }
-        } else {
-          ForEach(online, id: \.host.id) { MarketFinishingBanners(model: $0) }
-          switch model.space {
-          case .discover: MarketDiscoverBody(model: model, library: library, open: $open)
-          case .installed: InstalledShelf(models: online, query: model.query, open: $open)
+      observingReads {
+        Form {
+          Section { MarketTop(model: model, library: library) }.id("market-top")
+          if online.isEmpty {
+            Section {
+              MarketNote(
+                text: hosts.count == 1
+                  ? Text("\(host.displayName) is offline. The Marketplace shows once it is back.")
+                  : Text("Your computers are offline. The Marketplace shows once one is back.")
+              )
+              .padding(.top, 14)
+            }
+          } else {
+            ForEach(online, id: \.host.id) { MarketFinishingBanners(model: $0) }
+            switch model.space {
+            case .discover: MarketDiscoverBody(model: model, library: library, open: $open)
+            case .installed: InstalledShelf(models: online, query: model.query, open: $open)
+            }
           }
         }
-      }
-      .onChange(of: model.space) { _, _ in
-        var still = Transaction()
-        still.disablesAnimations = true
-        withTransaction(still) { reader.scrollTo("market-top", anchor: .top) }
-      }
-      .task(id: fleet.read) {
-        guard tab == .mcp, fleet.read, model.space == .installed else { return }
-        try? await Task.sleep(for: .milliseconds(250))
-        reader.scrollTo("shelf-server", anchor: .top)
-      }
-      #if DEBUG
-        .task(id: host.state.isConnected) {
-          guard host.state.isConnected, let anchor = McpLaunch.scroll else { return }
-          try? await Task.sleep(for: .seconds(2))
-          reader.scrollTo(anchor, anchor: .top)
+        .kettuOnChange(of: model.space) { _, _ in
+          var still = Transaction()
+          still.disablesAnimations = true
+          withTransaction(still) {
+            if #available(iOS 16.0, *) {
+              reader.scrollTo("market-top", anchor: .top)
+            } else {
+              // Aligning the first row to the top would scroll away the
+              // grouped header. The bottom anchor clamps to the list start.
+              reader.scrollTo("market-top", anchor: .bottom)
+            }
+          }
         }
-      #endif
+        .task(id: fleet.read) {
+          guard tab == .mcp, fleet.read, model.space == .installed else { return }
+          try? await Task.kettuSleep(for: .milliseconds(250))
+          reader.scrollTo("shelf-server", anchor: .top)
+        }
+        #if DEBUG
+          .task(id: host.state.isConnected) {
+            guard host.state.isConnected, let anchor = McpLaunch.scroll else { return }
+            try? await Task.kettuSleep(for: .seconds(2))
+            reader.scrollTo(anchor, anchor: .top)
+          }
+        #endif
+      }
     }
     .deskForm()
-    .contentMargins(.top, -4, for: .scrollContent)
+    .marketTopMargin()
     .safeAreaInset(edge: .top, spacing: 0) {
-      MarketSpaceBar(space: $model.space, waiting: fleet.needs.count)
+      observingReads {
+        MarketSpaceBar(space: $model.space, waiting: fleet.needs.count)
+      }
     }
-    .scrollDismissesKeyboard(.immediately)
+    .kettuScrollKeyboardDismissal(immediately: true)
     .kettuNavigationTitle(
       Text("Marketplace"),
       subtitle: hosts.count > 1 ? Text("All computers") : app.hosts.count > 1 ? Text(verbatim: host.displayName) : nil
     )
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        PopButton(items: addItems) { Image(icon: .plus) }
-          .disabled(online.isEmpty)
-          .accessibilityLabel("Add")
+      KettuTrailingIcon {
+        observingReads {
+          PopButton(items: addItems) { Image(icon: .plus) }
+            .disabled(online.isEmpty)
+            .accessibilityLabel("Add")
+        }
       }
     }
-    .navigationDestination(isPresented: $showingYou) { MarketYouPage(model: model) }
-    .navigationDestination(isPresented: $showingThemes) { MarketThemesPage(model: model) }
+    .kettuNavigationDestination(isPresented: $showingYou) { MarketYouPage(model: model) }
+    .kettuNavigationDestination(isPresented: $showingThemes) { MarketThemesPage(model: model) }
     .modifier(MarketSheetPresenter(open: $open))
     .marketToasts(quiet: open != nil)
     .animation(.snappy, value: online.flatMap(\.finishingOnComputer))
@@ -232,7 +254,7 @@ private struct MarketplacePage: View {
     .task(id: "\(model.communityScope())/\(model.space)/\(host.state.isConnected)") {
       guard host.state.isConnected, model.space == .discover else { return }
       let scope = model.communityScope()
-      if scope.query != nil { try? await Task.sleep(for: .milliseconds(350)) }
+      if scope.query != nil { try? await Task.kettuSleep(for: .milliseconds(350)) }
       guard !Task.isCancelled else { return }
       await model.loadCommunity(scope)
       if scope.kind != nil {
@@ -241,8 +263,8 @@ private struct MarketplacePage: View {
       }
     }
     #if DEBUG
-      .navigationDestination(item: $launchServer) { McpServerPage(model: model, serverId: $0) }
-      .navigationDestination(item: $launchItem) { MarketItemPage(model: model, item: $0) }
+      .kettuNavigationDestination(item: $launchServer) { McpServerPage(model: model, serverId: $0) }
+      .kettuNavigationDestination(item: $launchItem) { MarketItemPage(model: model, item: $0) }
       .task(id: host.state.isConnected) { await handleDebugLaunch() }
     #endif
   }
@@ -281,13 +303,13 @@ private struct MarketplacePage: View {
       if let query = defaults.string(forKey: "KettuMarketQuery"), !query.isEmpty { model.query = query }
       guard wantsMcp || wantsItem != nil || wantsSheet != nil else { return }
       for _ in 0..<40 where model.catalog == nil || model.kept == nil {
-        try? await Task.sleep(for: .milliseconds(150))
+        try? await Task.kettuSleep(for: .milliseconds(150))
       }
       if wantsMcp {
         for _ in 0..<40 where McpLibrary.of(host).terminal == nil {
-          try? await Task.sleep(for: .milliseconds(150))
+          try? await Task.kettuSleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.kettuSleep(for: .seconds(1))
         if let name = McpLaunch.server {
           launchServer = model.kept?.mcp.first { $0.name == name || $0.title == name }?.id
         } else if let next = McpLaunch.sheet(in: model) {
@@ -295,7 +317,7 @@ private struct MarketplacePage: View {
         }
         return
       }
-      try? await Task.sleep(for: .milliseconds(400))
+      try? await Task.kettuSleep(for: .milliseconds(400))
       let servers = model.catalog?.sections.flatMap(\.items) ?? []
       if let wantsItem {
         if let server = servers.first(where: {
@@ -328,9 +350,13 @@ private struct MarketplacePage: View {
 
 /// Servers added here whose sign-in finishes in a browser on their computer.
 private struct MarketFinishingBanners: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     ForEach(model.finishingOnComputer, id: \.self) { id in
       Section {
         Banner(tone: .warn, icon: .alert) {
@@ -362,10 +388,35 @@ private struct MarketSpaceBar: View {
   }
 }
 
+private extension View {
+  @ViewBuilder func marketTopMargin() -> some View {
+    if #available(iOS 16.0, *) {
+      kettuListMargin(.top, -4)
+    } else {
+      // The iOS 15 grouped Form inserts a 35 pt first header. Keep 4 pt
+      // below the segment bar's own padding, with search still scrolling.
+      kettuListMargin(.top, 4 - 35)
+    }
+  }
+}
+
+// The iOS 15 grouped form already insets the entire row on both sides.
+private var marketSearchInset: CGFloat {
+  if #available(iOS 16.0, *) { return 16 }
+  return 0
+}
+
 /// The search field, and the kinds to narrow Discover to.
 private struct MarketTop: View {
-  @Bindable var model: MarketplaceModel
-  let library: WorkflowLibrary
+  @ObservedObject var model: MarketplaceModel
+  @ObservedObject var library: WorkflowLibrary
+
+  // When the chips are absent, align the field to the top of the minimum
+  // height imposed by the system Form rather than centering it in the row.
+  private var rowHeight: CGFloat? {
+    if #available(iOS 16.0, *) { return nil }
+    return FormDensity.regular.minHeight
+  }
 
   var body: some View {
     VStack(spacing: 10) {
@@ -376,17 +427,18 @@ private struct MarketTop: View {
       .submitLabel(.search)
       .autocorrectionDisabled()
       .textInputAutocapitalization(.never)
-      .padding(.horizontal, 16)
+      .padding(.horizontal, marketSearchInset)
       if model.space == .discover { MarketKindBar(model: model, library: library) }
     }
+    .frame(minHeight: rowHeight, alignment: .top)
     .marketEdgeRow()
   }
 }
 
 /// The kinds, with how many of each match while searching.
 private struct MarketKindBar: View {
-  @Bindable var model: MarketplaceModel
-  let library: WorkflowLibrary
+  @ObservedObject var model: MarketplaceModel
+  @ObservedObject var library: WorkflowLibrary
 
   var body: some View {
     let searching = !model.query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -406,9 +458,9 @@ private struct MarketKindBar: View {
           .opacity(empty ? 0.42 : 1)
         }
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, marketSearchInset)
     }
-    .sensoryFeedback(.selection, trigger: model.discoverFilter)
+    .kettuSensoryFeedback(.selection, trigger: model.discoverFilter)
   }
 }
 
@@ -419,17 +471,21 @@ extension View {
       .listRowBackground(Color.clear)
       .listRowInsets(EdgeInsets())
       .listRowSeparator(.hidden)
-      .containerValue(\.formBare, true)
+      .kettuFormBare()
   }
 }
 
 /// A catalog's server or skill as a row, with Install at its end.
 struct MarketItemRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let item: MarketItem
   @Binding var open: MarketOpen?
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     RowLink {
       MarketItemPage(model: model, item: item)
     } label: {
@@ -468,12 +524,16 @@ struct MarketItemRow: View {
 
 /// What ends a Discover row: Install, or that some computer has it.
 struct MarketThingAction: View {
-  let lead: MarketplaceModel
+  @ObservedObject var lead: MarketplaceModel
   let thing: MarketThing
   @Binding var open: MarketOpen?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let models = app.hosts.map(MarketplaceModel.of)
     if models.contains(where: thing.installed) {
       MarketInstalledLabel()

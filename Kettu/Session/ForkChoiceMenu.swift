@@ -25,6 +25,10 @@ struct ForkChoiceSheet: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerHead(
         title: target.entryId == nil ? Text("Fork session") : Text("Fork from here"),

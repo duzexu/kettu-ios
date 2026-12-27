@@ -8,6 +8,7 @@ import WidgetKit
 /// Where the Sessions and Overview widgets look: one computer, one Bot or one project; everything
 /// when nothing is picked. A computer keeps its plain id, as widgets placed before the others were
 /// offered saved it.
+@available(iOS 16.0, *)
 struct SessionHostFilter: AppEntity {
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Source"
   static let defaultQuery = SessionHostQuery()
@@ -45,6 +46,7 @@ struct SessionHostFilter: AppEntity {
   }
 }
 
+@available(iOS 16.0, *)
 struct SessionHostQuery: EntityQuery {
   func entities(for identifiers: [SessionHostFilter.ID]) async throws -> [SessionHostFilter] {
     all().filter { identifiers.contains($0.id) }
@@ -61,6 +63,7 @@ struct SessionHostQuery: EntityQuery {
 }
 
 /// Whether a limit counts up to full or down to empty.
+@available(iOS 16.0, *)
 nonisolated enum LimitMetricMode: String, AppEnum, Sendable {
   case used
   case remaining
@@ -73,6 +76,7 @@ nonisolated enum LimitMetricMode: String, AppEnum, Sendable {
 }
 
 /// One window, or one model pool's window, of an account.
+@available(iOS 16.0, *)
 struct LimitWindowChoice: AppEntity {
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Window"
   static let defaultQuery = LimitWindowQuery()
@@ -108,6 +112,7 @@ struct LimitWindowChoice: AppEntity {
 }
 
 /// Rebuilds a saved window from its id.
+@available(iOS 16.0, *)
 struct LimitWindowQuery: EntityQuery {
   func entities(for identifiers: [LimitWindowChoice.ID]) async throws -> [LimitWindowChoice] {
     identifiers.compactMap { WidgetWindowSelection(id: $0).map(LimitWindowChoice.init) }
@@ -119,6 +124,7 @@ struct LimitWindowQuery: EntityQuery {
 }
 
 /// The windows the picked account has.
+@available(iOS 17.0, *)
 struct LimitWindowOptionsProvider: DynamicOptionsProvider {
   @IntentParameterDependency<PlanLimitsIntent>(\.$account)
   var intent
@@ -136,6 +142,7 @@ struct LimitWindowOptionsProvider: DynamicOptionsProvider {
   }
 }
 
+@available(iOS 16.0, *)
 struct LimitAccount: AppEntity {
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Account"
   static let defaultQuery = LimitAccountQuery()
@@ -155,6 +162,7 @@ struct LimitAccount: AppEntity {
   }
 }
 
+@available(iOS 16.0, *)
 struct LimitAccountQuery: EntityQuery {
   func entities(for identifiers: [LimitAccount.ID]) async throws -> [LimitAccount] {
     try await suggestedEntities().filter { identifiers.contains($0.id) }

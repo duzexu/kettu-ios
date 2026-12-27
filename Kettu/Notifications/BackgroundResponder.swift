@@ -21,7 +21,7 @@ enum BackgroundResponder {
   static func withHostClient<T: Sendable>(
     signingHostId: String,
     app: AppModel?,
-    timeout: Duration,
+    timeout: KettuDuration,
     operation: @escaping @Sendable (HostClient, RemoteChannel?) async throws -> T
   ) async throws -> T {
     if let app,
@@ -85,7 +85,8 @@ enum BackgroundResponder {
     let preference = RelayPreference(rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey))
     let regions = RelayRegionService(
       main: services.relay, keys: services.regionKeys,
-      file: (AppGroup.container ?? URL.applicationSupportDirectory).appending(path: "relay-regions.json"),
+      file: (AppGroup.container ?? URL.kettuApplicationSupportDirectory).kettuAppendingLocal(
+        path: "relay-regions.json"),
       accessToken: { await core.accessToken(refused: $0) },
       exchange: { try await core.relayToken() },
       preference: preference)

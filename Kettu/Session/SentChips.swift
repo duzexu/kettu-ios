@@ -3,9 +3,11 @@ import SwiftUI
 
 /// A run of a sent message drawn on a raised white chip, as the composer draws it: a mention, an
 /// address or a pull request or issue.
+@available(iOS 18.0, *)
 struct ChipRun: TextAttribute {}
 
 /// Draws a raised white box behind each stretch of `ChipRun` text, then the text over it.
+@available(iOS 18.0, *)
 struct ChipRenderer: TextRenderer {
   func draw(layout: Text.Layout, in context: inout GraphicsContext) {
     for line in layout {
@@ -56,8 +58,8 @@ enum SentChips {
 
   /// A session the message references, its parts together on one chip.
   static func session(_ parts: [Text]) -> Text {
-    let pad = Text(verbatim: "\u{202F}")
-    return (BalancedReduce.reduce([pad] + parts + [pad]) { Text("\($0)\($1)") } ?? pad).customAttribute(ChipRun())
+    let pad = chipText("\u{202F}")
+    return (BalancedReduce.reduce([pad] + parts + [pad]) { Text("\($0)\($1)") } ?? pad).markSentChip()
   }
 
   private static func plain(_ piece: AttributedString, _ whole: String, _ range: Range<String.Index>) -> Text {
@@ -67,7 +69,7 @@ enum SentChips {
   }
 
   @MainActor private static func chip(_ token: String, context: ReferenceContext) -> Text {
-    let pad = Text(verbatim: "\u{202F}")
+    let pad = chipText("\u{202F}")
     var inner: [Text] = []
     if token.hasPrefix("@") {
       let icon: ImageResource =
@@ -79,24 +81,33 @@ enum SentChips {
             ? .browser
             : token.hasSuffix("/") ? .folder : .file
       inner = [
-        Text(Image(icon: icon)).font(Typography.icon(14)).foregroundStyle(Palette.ink3),
-        Text(verbatim: unbroken(String(token.dropFirst()))).foregroundStyle(Palette.threadInk),
+        Text(Image(icon: icon)).font(Typography.icon(14)).kettuTextColor(Palette.ink3),
+        chipText(unbroken(String(token.dropFirst()))).kettuTextColor(Palette.threadInk),
       ]
     } else if let url = URL(string: token), let found = context.reference(url, text: token) {
-      inner = [Text(Image(icon: found.look.icon)).font(Typography.icon(14)).foregroundStyle(found.look.color)]
+      inner = [Text(Image(icon: found.look.icon)).font(Typography.icon(14)).kettuTextColor(found.look.color)]
       let number = GitHubReference(link: url).map { "#\($0.number)" } ?? token
-      inner.append(Text(verbatim: " " + number).fontWeight(.medium).foregroundStyle(Palette.threadInk))
-      if let title = found.title { inner.append(Text(verbatim: " " + title).foregroundStyle(Palette.threadMuted)) }
+      inner.append(chipText(" " + number).fontWeight(.medium).kettuTextColor(Palette.threadInk))
+      if let title = found.title { inner.append(chipText(" " + title).kettuTextColor(Palette.threadMuted)) }
     } else {
       var shown = SentChipScanner.stripHTTPPrefix(token)
       if shown.hasPrefix("www.") { shown.removeFirst(4) }
       inner = [
-        Text(Image(icon: .globe)).font(Typography.icon(14)).foregroundStyle(Palette.ink3),
-        Text(verbatim: unbroken(shown)).foregroundStyle(Palette.threadInk),
+        Text(Image(icon: .globe)).font(Typography.icon(14)).kettuTextColor(Palette.ink3),
+        chipText(unbroken(shown)).kettuTextColor(Palette.threadInk),
       ]
     }
     let combined = BalancedReduce.reduce([pad] + inner + [pad]) { Text("\($0)\($1)") } ?? Text(verbatim: "")
-    return combined.customAttribute(ChipRun())
+    return combined.markSentChip()
+  }
+
+  // SwiftUI before iOS 18 can draw an inline background on attributed
+  // text, but cannot stroke the bounds of individual layout runs.
+  private static func chipText(_ value: String) -> Text {
+    if #available(iOS 18.0, *) { return Text(verbatim: value) }
+    var run = AttributedString(value)
+    run.backgroundColor = Palette.card
+    return Text(run)
   }
 
   /// A chip's words kept on one line after its icon: its hyphens, spaces, slashes and colons no
@@ -113,6 +124,13 @@ enum SentChips {
     guard let range = SentChipScanner.leadingSlashCommand(in: whole) else { return nil }
     var rest = piece
     rest.characters.removeFirst(whole.distance(from: whole.startIndex, to: range.upperBound))
-    return (Text(verbatim: String(whole[range])).foregroundStyle(Palette.control), rest)
+    return (Text(verbatim: String(whole[range])).kettuTextColor(Palette.control), rest)
+  }
+}
+
+private extension Text {
+  func markSentChip() -> Text {
+    if #available(iOS 18.0, *) { return customAttribute(ChipRun()) }
+    return self
   }
 }

@@ -8,7 +8,7 @@ import UIKit
 /// project, the tightest plan limit and the context. A passage being answered swaps the whole for
 /// the small reply box. The mode and model buttons open their menus right at them.
 struct ComposerArea: View {
-  @Bindable var model: SessionModel
+  let model: SessionModel
   let session: SessionView
   /// Bot coordinator context forwarded by `BotChatView` when presenting a Bot main session.
   var botContext: BotChatHeaderContext? = nil
@@ -198,17 +198,31 @@ struct ComposerArea: View {
   private static let pastedTextChars = 10_000
 
   var body: some View {
+    observingProperties([model.$replyQuote, model.$choosingAgent, model.attachments.$items, model.host.$state]) {
+      observingReads { composerContent }
+    }
+  }
+
+  @ViewBuilder private var composerContent: some View {
     Group {
       if let quote = model.replyQuote {
-        ReplyBox(model: model, quote: quote, agentName: model.host.agentName(session.agentId))
-          .transition(.move(edge: .bottom).combined(with: .opacity))
+        observingProperties([model.host.$agents]) {
+          ReplyBox(model: model, quote: quote, agentName: model.host.agentName(session.agentId))
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
       } else {
-        stack
+        observingProperties([
+          files.$paths, files.$folders, model.host.browserTabs.$bySession, model.heldChanges,
+          pluginMentions.$groups, keyboard?.$isVisible, model.attachments.$items, model.attachments.$surfaces,
+          model.$draft, model.$comments, model.$switchOptions, model.$switchSummarize, model.$summarizeBeforeSend,
+          model.$switchingTo, model.$pendingOptions, model.$optimisticQueue, model.$optimisticProvider,
+          model.queueSend.$inFlightItemId, model.queueEdit.$inFlightItemId, model.summarizeSend.$isInFlight,
+        ]) { observingReads { stack } }
       }
     }
     .animation(.easeOut(duration: 0.22), value: model.replyQuote == nil)
     .attachmentPickers(model.attachments, photos: $choosingPhotos, camera: $takingPhoto, files: $choosingFiles)
-    .onChange(of: model.choosingAgent) { _, asked in
+    .kettuOnChange(of: model.choosingAgent) { _, asked in
       if asked { openModelMenu() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .kettuAddFiles)) { _ in
@@ -294,15 +308,16 @@ struct ComposerArea: View {
         ComposerTab {
           WaitDot(size: 7)
           Text(
-            "\(Text(verbatim: agentName).fontWeight(.medium).foregroundStyle(Palette.ink)) is waiting for your answer"
+            "\(Text(verbatim: agentName).fontWeight(.medium).kettuTextColor(Palette.ink)) is waiting for your answer"
           )
           .foregroundStyle(.secondary)
           .lineLimit(1)
           Spacer(minLength: 4)
-          Button("Answer") {
+          Button {
             withAnimation(.easeOut(duration: 0.22)) { model.replyingInstead = false }
+          } label: {
+            Text("Answer").fontWeight(.medium)
           }
-          .fontWeight(.medium)
           .foregroundStyle(Palette.control)
           .buttonStyle(.plain)
           .padding(.trailing, 6)
@@ -322,7 +337,8 @@ struct ComposerArea: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
       } else if let agent = model.switchingTo, agent != session.agentId {
         SwitchTab(
-          agentId: agent, name: model.host.agentName(agent), summarize: $model.switchSummarize,
+          agentId: agent, name: model.host.agentName(agent),
+          summarize: Binding(get: { model.switchSummarize }, set: { model.switchSummarize = $0 }),
           undo: model.cancelSwitch
         )
         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -369,7 +385,7 @@ struct ComposerArea: View {
       } row: {
         trayRow
       }
-      .onGeometryChange(for: CGFloat?.self) {
+      .kettuGeometry(for: CGFloat?.self) {
         let frame = $0.frame(in: .global)
         return GeometrySafety.isValidRect(frame) ? frame.minY : nil
       } action: { top in
@@ -378,7 +394,7 @@ struct ComposerArea: View {
       }
       .zIndex(1)
     }
-    .onChange(of: session.id) {
+    .kettuOnChange(of: session.id) {
       queueOpen = false
       slashPopover = SlashPopoverState()
       completedSlash = nil
@@ -399,7 +415,7 @@ struct ComposerArea: View {
       guard let sessionId = mentionBrowserSession else { return }
       _ = await model.host.refreshBrowserTabs(for: sessionId)
     }
-    .onChange(of: mention?.query) { previous, query in
+    .kettuOnChange(of: mention?.query) { previous, query in
       if let query {
         pluginMentions.search(query, host: model.host)
         if previous != nil, let folder = mentionFolder {
@@ -410,39 +426,41 @@ struct ComposerArea: View {
       }
     }
     .task { await HostPlugins.of(model.host).follow() }
-    .onChange(of: model.focusComposer, initial: true) { _, asked in
+    .kettuOnChange(of: model.focusComposer, initial: true) { _, asked in
       // Initial too: the composer may only now replace the dock that asked.
       guard asked else { return }
       model.focusComposer = false
       moveCaret = (model.draft as NSString).length
       focused = true
     }
-    .onChange(of: model.draft) {
+    .kettuOnChange(of: model.draft) {
       for (_, reference) in draftReferences { model.host.references.read(reference) }
       if let history, model.draft != history.text { self.history = nil }
       if history == nil { model.attachments.keepMentions(in: model.draft) }
     }
-    .onChange(of: SlashTriggerInput(text: model.draft, caret: caret)) { _, input in
+    .kettuOnChange(of: SlashTriggerInput(text: model.draft, caret: caret)) { _, input in
       syncSlashPopover(text: input.text, caret: input.caret)
     }
     .overlay(alignment: .top) {
-      if cachePopShown {
-        CacheExpiredPop(
-          tokens: cacheSnapshot.cachedContextTokens,
-          estimate: cacheSnapshot.expiry?.estimate ?? false,
-          summarizeFirst: $model.summarizeBeforeSend
-        ) {
-          withAnimation(.easeOut(duration: 0.18)) {
-            cachePopDismissed = true
-            model.summarizeBeforeSend = false
+      observingReads {
+        if cachePopShown {
+          CacheExpiredPop(
+            tokens: cacheSnapshot.cachedContextTokens,
+            estimate: cacheSnapshot.expiry?.estimate ?? false,
+            summarizeFirst: Binding(get: { model.summarizeBeforeSend }, set: { model.summarizeBeforeSend = $0 })
+          ) {
+            withAnimation(.easeOut(duration: 0.18)) {
+              cachePopDismissed = true
+              model.summarizeBeforeSend = false
+            }
           }
+          .alignmentGuide(.top) { $0[.bottom] + 8 }
+          .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
-        .alignmentGuide(.top) { $0[.bottom] + 8 }
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
       }
     }
     .animation(.easeOut(duration: 0.2), value: cachePopShown)
-    .onChange(of: session.usage?.cache) {
+    .kettuOnChange(of: session.usage?.cache) {
       cachePopDismissed = false
     }
     .keyboardAway(while: modelSheetOpen, focused: $focused)
@@ -477,7 +495,8 @@ struct ComposerArea: View {
           let slash = activeSlash
           let matches = slash.map { SlashQuery.matching(commands, query: $0.query) } ?? []
           PlainTextEditor(
-            placeholder: placeholder, text: $model.draft, lines: compactHeight ? 1...4 : 2...6, isFocused: $focused,
+            placeholder: placeholder, text: Binding(get: { model.draft }, set: { model.draft = $0 }),
+            lines: compactHeight ? 1...4 : 2...6, isFocused: $focused,
             onKey: { key in
               let currentSlash = activeSlash
               let currentMatches = currentSlash.map { SlashQuery.matching(commands, query: $0.query) } ?? []
@@ -520,13 +539,13 @@ struct ComposerArea: View {
               model.dismissSuggestion()
             }
           )
-          .onChange(of: model.draft) { highlighted = 0 }
+          .kettuOnChange(of: model.draft) { highlighted = 0 }
         } else {
           // Nothing can be typed while the computer is away; the line says when it can.
           Text(placeholder)
+            .kettuReservedLines(2)
             .font(.callout)
             .foregroundStyle(Palette.faint)
-            .lineLimit(2, reservesSpace: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
@@ -569,18 +588,20 @@ struct ComposerArea: View {
       }
       .buttonStyle(ComposerChipStyle(open: modelSheetOpen, inset: 10))
       .drawer(isPresented: $modelSheetOpen) {
-        AgentPanel(
-          host: model.host, agentId: agentId, options: options, running: running, activeProvider: activeProvider,
-          baseProvider: switchingOtherAgent ? activeProvider : model.baseProvider,
-          hasTurns: switchingOtherAgent ? false : model.hasTurns, set: setOption,
-          pickProvider: { model.selectProvider($0) },
-          choose: { agent, values, selection in
-            model.switchTo(agent, options: values)
-            if let selection { model.selectProvider(selection) }
-          },
-          takeoverNote: Text("Takes over from your next message"), startsOnOthers: model.choosingAgent
-        )
-        .onDisappear { model.choosingAgent = false }
+        observingReads {
+          AgentPanel(
+            host: model.host, agentId: agentId, options: options, running: running, activeProvider: activeProvider,
+            baseProvider: switchingOtherAgent ? activeProvider : model.baseProvider,
+            hasTurns: switchingOtherAgent ? false : model.hasTurns, set: setOption,
+            pickProvider: { model.selectProvider($0) },
+            choose: { agent, values, selection in
+              model.switchTo(agent, options: values)
+              if let selection { model.selectProvider(selection) }
+            },
+            takeoverNote: Text("Takes over from your next message"), startsOnOthers: model.choosingAgent
+          )
+          .onDisappear { model.choosingAgent = false }
+        }
       }
       .layoutPriority(2)
       .offline(!connected)
@@ -774,7 +795,9 @@ struct ComposerArea: View {
       } label: {
         HStack(spacing: 5) {
           HostIcon(model.host.info, size: 14, relativeTo: .footnote)
-            .overlay(alignment: .topTrailing) { ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3) }
+            .overlay(alignment: .topTrailing) {
+              observingReads { ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3) }
+            }
             .padding(.trailing, 3)
             .fixedSize()
             .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
@@ -813,11 +836,13 @@ struct ComposerArea: View {
       Button {
         model.infoOpen = true
       } label: {
-        ComposerBalancedPlaceRow(spacing: 10) {
+        ComposerPlaceRow(spacing: 10) {
           HStack(spacing: 5) {
             HostIcon(model.host.info, size: 14, relativeTo: .footnote)
               .overlay(alignment: .topTrailing) {
-                ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3)
+                observingReads {
+                  ConnectionMark(signal: model.host.signal, size: 5).offset(x: 5, y: -3)
+                }
               }
               .padding(.trailing, 3)
               .fixedSize()
@@ -826,7 +851,7 @@ struct ComposerArea: View {
               .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
           }
           .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
-
+        } project: {
           HStack(spacing: 5) {
             if isScratch {
               DashedFolder(size: 15)
@@ -1127,7 +1152,7 @@ struct ComposerArea: View {
     model.sendSuggestion(text, runningMode: runningSendMode)
   }
 
-  private var placeholder: LocalizedStringResource {
+  private var placeholder: KettuTextResource {
     if offline { return "You can send when \(model.host.displayName) is back" }
     if reconnecting { return "Reply…" }
     if session.status == .starting { return "Starting \(agentName)…" }
@@ -1162,11 +1187,11 @@ private struct ProviderSwitchTab: View {
       Group {
         if notice.mode == .handoff {
           Text(
-            "Next message hands off to \(Text(verbatim: targetLabel).fontWeight(.semibold).foregroundStyle(Palette.ink))."
+            "Next message hands off to \(Text(verbatim: targetLabel).fontWeight(.semibold).kettuTextColor(Palette.ink))."
           )
         } else {
           Text(
-            "Switches to \(Text(verbatim: targetLabel).fontWeight(.semibold).foregroundStyle(Palette.ink)) on next turn."
+            "Switches to \(Text(verbatim: targetLabel).fontWeight(.semibold).kettuTextColor(Palette.ink)) on next turn."
           )
         }
       }
@@ -1247,7 +1272,7 @@ struct SwitchTab: View {
       HStack(alignment: .top, spacing: 9) {
         AgentMark(agentId, size: 16).padding(.top, 1)
         Text(
-          "From your next message, \(Text(name).fontWeight(.semibold).foregroundStyle(Palette.ink)) takes over with the earlier conversation."
+          "From your next message, \(Text(name).fontWeight(.semibold).kettuTextColor(Palette.ink)) takes over with the earlier conversation."
         )
         .foregroundStyle(Palette.ink2)
         .fixedSize(horizontal: false, vertical: true)
@@ -1256,7 +1281,7 @@ struct SwitchTab: View {
         HStack(spacing: 10) {
           Text("Summarize first").foregroundStyle(Palette.ink).lineLimit(1)
           Toggle("Summarize first", isOn: $summarize)
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
             .toggleStyle(.soft)
         }
         Spacer(minLength: 4)
@@ -1294,7 +1319,7 @@ struct SlashMenu: View {
   let pick: (SlashCommand) -> Void
 
   var body: some View {
-    ScrollView {
+    FittingScrollView {
       VStack(spacing: 2) {
         ForEach(Array(commands.enumerated()), id: \.element.name) { index, command in
           Button {
@@ -1325,7 +1350,6 @@ struct SlashMenu: View {
       }
       .padding(6)
     }
-    .scrollBounceBehavior(.basedOnSize)
     .frame(maxHeight: 280)
     .fixedSize(horizontal: false, vertical: true)
     .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -1436,8 +1460,36 @@ extension View {
   }
 }
 
+private struct ComposerPlaceRow<Host: View, Project: View>: View {
+  let spacing: CGFloat
+  @ViewBuilder let host: () -> Host
+  @ViewBuilder let project: () -> Project
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      ComposerBalancedPlaceRow(spacing: spacing) {
+        host()
+        project()
+      }
+    } else {
+      let host = host()
+      let project = project()
+      LegacyMeasuredPair(spacing: spacing, first: host, second: project) { width, first, second in
+        let allocated = ComposerTrayPlaceLayout.allocatePlaceWidths(
+          availableWidth: Double(width), spacing: Double(spacing),
+          hostNaturalWidth: Double(first), projectNaturalWidth: Double(second))
+        HStack(spacing: spacing) {
+          host.frame(width: CGFloat(allocated.host), alignment: .leading)
+          project.frame(width: CGFloat(allocated.project), alignment: .leading)
+        }
+      }
+    }
+  }
+}
+
 /// 输入托盘底栏左侧的「电脑 + 项目」双段平衡布局：
 /// 空间足够时各自按自然宽度展示；空间受限时优先保证项目名清晰可读，同时为电脑名保底合理宽度避免被压成半字。
+@available(iOS 16.0, *)
 private struct ComposerBalancedPlaceRow: Layout {
   let spacing: CGFloat
 
@@ -1504,11 +1556,35 @@ private struct TrayPlaceName: View {
   let name: String
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      Text(verbatim: name).lineLimit(1).fixedSize()
-      Text(verbatim: name).lineLimit(1).truncationMode(.tail)
-        .frame(minWidth: 46, idealWidth: 46, maxWidth: .infinity, alignment: .leading)
-      Color.clear.frame(width: 0, height: 1)
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .horizontal) {
+        nameLabel.fixedSize()
+        short
+        empty
+      }
+    } else {
+      // KettuHorizontalFit measures a fixed-size copy. The visible label
+      // must still accept the width allocated beside the project.
+      KettuHorizontalFit {
+        nameLabel
+      } narrow: {
+        KettuHorizontalFit {
+          short
+        } narrow: {
+          empty
+        }
+      }
     }
   }
+
+  private var nameLabel: some View {
+    Text(verbatim: name).lineLimit(1)
+  }
+
+  private var short: some View {
+    nameLabel.truncationMode(.tail)
+      .frame(minWidth: 46, idealWidth: 46, maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var empty: some View { Color.clear.frame(width: 0, height: 1) }
 }

@@ -44,6 +44,10 @@ struct StepPickSheet<Footer: View>: View {
   }
 
   var body: some View {
+    observingReads { pickerContent }
+  }
+
+  @ViewBuilder private var pickerContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: title ?? Text("Who does \(step)"))
       (title == nil ? subtitle : Text("Who does \(step)"))
@@ -72,7 +76,7 @@ struct StepPickSheet<Footer: View>: View {
               .background(Palette.violetTint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
           }
         }
-        ForEach(agents, id: \.id) { agent in group(agent) }
+        ForEach(agents, id: \.id) { agent in observingReads { group(agent) } }
         if agents.isEmpty {
           Text("No Claude Code or Codex agent on \(host.displayName) can do steps.")
             .font(.system(size: 13))
@@ -149,7 +153,9 @@ struct StepPickSheet<Footer: View>: View {
     if models.isEmpty {
       modelRow(agent, value: nil, name: host.agentName(agent.id))
     } else {
-      ForEach(models, id: \.value) { modelRow(agent, value: $0.value, name: $0.name) }
+      ForEach(models, id: \.value) { model in
+        observingReads { modelRow(agent, value: model.value, name: model.name) }
+      }
     }
   }
 
@@ -300,6 +306,10 @@ struct PinEveryTaskRow: View {
   private var library: WorkflowLibrary { WorkflowLibrary.of(host) }
 
   var body: some View {
+    observingReads { pinRow }
+  }
+
+  @ViewBuilder private var pinRow: some View {
     VStack(spacing: 0) {
       if library.entry(workflowId) != nil {
         Button(action: open) {

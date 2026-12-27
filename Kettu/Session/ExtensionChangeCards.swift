@@ -52,6 +52,10 @@ struct ExtensionChangeCard: View {
   @State private var busy: String?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top, spacing: 9) {
         Image(icon: entry.icon).font(Typography.icon(19)).foregroundStyle(Palette.ink2).padding(.top, 2)
@@ -179,7 +183,7 @@ struct ExtensionChangeDock: View {
       }
     case .plugin:
       if let tier = install.runtimeTier {
-        DockFact(label: Text(LocalizedStringResource("What it runs", defaultValue: "Runs")), width: 86) {
+        DockFact(label: Text(KettuTextResource("What it runs", defaultValue: "Runs")), width: 86) {
           switch tier {
           case 1: Text("Nothing, only content")
           case 2: Text("A script in a sandbox")
@@ -259,11 +263,15 @@ struct ExtensionChangeDock: View {
 struct ExtensionChangeLine: View {
   let entry: ExtensionChangeEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var open = false
   @State private var undoing = false
 
   var body: some View {
+    observingProperties([model.host.$deviceName, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 7) {
         Image(icon: mark.icon).font(Typography.icon(14)).foregroundStyle(mark.color)
@@ -359,7 +367,7 @@ struct ExtensionChangeLine: View {
   private var words: Text {
     let notes = Text(verbatim: notesText.map { " · \($0)" }.joined())
     if let install = entry.install {
-      let name = Text(verbatim: install.title).fontWeight(.medium).foregroundStyle(Palette.threadText)
+      let name = Text(verbatim: install.title).fontWeight(.medium).kettuTextColor(Palette.threadText)
       if undone { return Text("\(Text("Took \(name) off again"))\(notes)") }
       return stands ? Text("\(Text("Installed \(name)"))\(notes)") : Text("\(Text("Didn’t install \(name)"))\(notes)")
     }
@@ -374,7 +382,7 @@ struct ExtensionChangeLine: View {
   }
 
   private func switched(_ item: ExtensionChangeEntry.Switch) -> Text {
-    let name = Text(verbatim: item.title).fontWeight(.medium).foregroundStyle(Palette.threadText)
+    let name = Text(verbatim: item.title).fontWeight(.medium).kettuTextColor(Palette.threadText)
     switch (item.field, item.to) {
     case (.enabled, .on(true)): return Text("Turned on \(name)")
     case (.enabled, .on(false)): return Text("Turned off \(name)")

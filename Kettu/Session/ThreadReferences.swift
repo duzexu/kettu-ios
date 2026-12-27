@@ -241,7 +241,7 @@ final class ThreadRefDirectory {
 
   private func title(_ record: ThreadRefRecord) -> String {
     let title = record.session.map(\.shownTitle) ?? record.request?.title ?? ""
-    return title.isEmpty ? record.request?.projectName ?? "" : title.replacing("\n", with: " ")
+    return title.isEmpty ? record.request?.projectName ?? "" : title.kettuReplacingLiteral("\n", with: " ")
   }
 
   private func hostName(_ record: ThreadRefRecord) -> String? {
@@ -407,7 +407,7 @@ extension ThreadRefPart {
       let picture = Image(decorative: drawn, scale: image.scale)
       return Text("\(Text(picture).baselineOffset(-points * 0.1).accessibilityLabel(Text(verbatim: spoken)))\u{202F}")
     case .icon:
-      let icon = Text(Image(icon: .chat)).font(Typography.icon(14)).foregroundStyle(Palette.ink3)
+      let icon = Text(Image(icon: .chat)).font(Typography.icon(14)).kettuTextColor(Palette.ink3)
       return Text("\(icon)\u{00A0}")
     case .title, .detail:
       var piece = piece
@@ -457,6 +457,7 @@ struct ThreadRefCard: View {
   }
 
   /// The card as the preview a text item's menu shows, no wider than `width`.
+  @available(iOS 16.0, *)
   func preview(width: CGFloat) -> UIView {
     let view = UIHostingConfiguration { self }.margins(.all, 0).makeContentView()
     let fitted = view.systemLayoutSizeFitting(

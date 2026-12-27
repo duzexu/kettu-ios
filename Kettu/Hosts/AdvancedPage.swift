@@ -12,13 +12,19 @@ struct AdvancedPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties(
+      [admin.$details, admin.$remote, admin.$settings, admin.$sharing, host.$agents, host.$info]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let settings = admin.settings {
         Section {
           NavigationLink {
             ProxyPage(host: host, proxy: settings.proxy)
           } label: {
-            LabeledContent {
+            KettuLabeledContent {
               Text(verbatim: proxyValue(settings.proxy)).lineLimit(1)
             } label: {
               Label("Proxy", image: .globe)
@@ -39,7 +45,7 @@ struct AdvancedPage: View {
           NavigationLink {
             SharingSettingsPage(host: host)
           } label: {
-            LabeledContent {
+            KettuLabeledContent {
               if let sharing { Text(verbatim: sharing).lineLimit(1) }
             } label: {
               Label("Sharing", image: .share)
@@ -77,8 +83,8 @@ struct AdvancedPage: View {
           .padding(.bottom, 24)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: notice) {
-            AccessibilityNotification.Announcement(notice).post()
-            try? await Task.sleep(for: .seconds(4))
+            kettuAnnounce(notice)
+            try? await Task.kettuSleep(for: .seconds(4))
             withAnimation { self.notice = nil }
           }
       }

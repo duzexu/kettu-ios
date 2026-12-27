@@ -5,11 +5,11 @@ import SwiftUI
 /// Restore puts it back. Nothing is deleted for good from the phone; the host removes it once its
 /// 30 days are over.
 struct RecentlyDeletedView: View {
-  let model: ArtifactsModel
+  @ObservedObject var model: ArtifactsModel
   let hosts: [HostModel]
   let scope: ArtifactsView.Scope?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var opened: ArtifactRef?
   @State private var permanentDeleteTarget: (host: HostModel, artifact: ArtifactSummary)?
 
@@ -25,7 +25,7 @@ struct RecentlyDeletedView: View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         if count == 0 {
-          ContentUnavailableView {
+          KettuUnavailableView {
             Text("Nothing in Recently deleted")
           }
           .padding(.top, 60)
@@ -34,7 +34,9 @@ struct RecentlyDeletedView: View {
           let items = list(host)
           if !items.isEmpty {
             if hosts.count > 1 {
-              SectionTitle(text: Text(verbatim: host.displayName), count: items.count) { EmptyView() }
+              observingReads {
+                SectionTitle(text: Text(verbatim: host.displayName), count: items.count) { EmptyView() }
+              }
             }
             ForEach(items) { row(host, $0) }
           }
@@ -51,11 +53,13 @@ struct RecentlyDeletedView: View {
       .padding(.bottom, 24)
     }
     .listGround()
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
     .kettuNavigationTitle(Text("Recently deleted"), subtitle: Text("\(count) artifacts"))
     .navigationBarTitleDisplayMode(.inline)
-    .navigationDestination(item: $opened) { ref in
-      if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id) }
+    .kettuNavigationDestination(item: $opened) { ref in
+      observingReads {
+        if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id) }
+      }
     }
     // The page below stops following while this one covers it.
     .task(id: hosts.map(\.id)) { await model.follow(hosts) }

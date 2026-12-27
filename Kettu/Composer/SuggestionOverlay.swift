@@ -178,7 +178,7 @@ struct SuggestionInlineOverlay: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         GeometrySafety.nonNegativeFinite($0.size.width)
       } action: { next in
         if GeometrySafety.valueChangedMeaningfully(from: width, to: next) {
@@ -252,8 +252,19 @@ private final class SuggestionTextDrawView: UIView {
     backgroundColor = .clear
     isUserInteractionEnabled = false
     contentMode = .redraw
-    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SuggestionTextDrawView, _: UITraitCollection) in
-      view.setNeedsDisplay()
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
+        (view: SuggestionTextDrawView, _: UITraitCollection) in
+        view.setNeedsDisplay()
+      }
+    }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard #unavailable(iOS 17.0) else { return }
+    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      setNeedsDisplay()
     }
   }
 

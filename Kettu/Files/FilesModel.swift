@@ -1,11 +1,9 @@
 import CryptoKit
 import KettuKit
-import Observation
 import SwiftUI
 
 /// The Files page's state: the project's files, their uncommitted changes, which folders are
 /// open, and what the filter or the content search found.
-@Observable
 final class FilesModel {
   enum Search {
     case idle
@@ -17,23 +15,23 @@ final class FilesModel {
   let host: HostModel
   let projectPath: String
   private let watch: GitWatch
-  private(set) var list: FileList?
-  private(set) var tree = FileTree(paths: [])
-  private(set) var failure: String?
+  @KettuTracked private(set) var list: FileList? = nil
+  @KettuTracked private(set) var tree = FileTree(paths: [])
+  @KettuTracked private(set) var failure: String? = nil
   /// Uncommitted changes by project-relative path, deleted files included.
-  private(set) var changes: [String: ChangeStatus] = [:]
-  var expanded: Set<String> = [] {
+  @KettuTracked private(set) var changes: [String: ChangeStatus] = [:]
+  @KettuTracked var expanded: Set<String> = [] {
     didSet { Self.saved[key]?.expanded = expanded }
   }
   /// Files and folders whose name starts with a dot.
-  var showHidden = UserDefaults.standard.object(forKey: "files.showHidden") as? Bool ?? true {
+  @KettuTracked var showHidden = UserDefaults.standard.object(forKey: "files.showHidden") as? Bool ?? true {
     didSet {
       UserDefaults.standard.set(showHidden, forKey: "files.showHidden")
       Task { await rebuildTree() }
     }
   }
   /// Files and folders ignored by `.gitignore`.
-  var showIgnored = UserDefaults.standard.object(forKey: "files.showIgnored") as? Bool ?? false {
+  @KettuTracked var showIgnored = UserDefaults.standard.object(forKey: "files.showIgnored") as? Bool ?? false {
     didSet {
       UserDefaults.standard.set(showIgnored, forKey: "files.showIgnored")
       Task {
@@ -45,20 +43,20 @@ final class FilesModel {
     }
   }
   /// Lazy `files.listFolder` snapshots keyed by ignored folder path.
-  private(set) var folderReads: [String: FolderList] = [:]
+  @KettuTracked private(set) var folderReads: [String: FolderList] = [:]
   /// Ignored folders currently being loaded via `files.listFolder`.
-  private(set) var loadingFolders: Set<String> = []
+  @KettuTracked private(set) var loadingFolders: Set<String> = []
   /// Per-folder read errors keyed by ignored folder path.
-  private(set) var folderReadErrors: [String: String] = [:]
+  @KettuTracked private(set) var folderReadErrors: [String: String] = [:]
   /// Monotonic counter bumped whenever `folderReads` updates so path filtering refreshes cleanly.
-  private(set) var folderReadsVersion = 0
-  var query = ""
-  private(set) var filtered: (matches: [PathMatch], total: Int)?
-  private(set) var search: Search = .idle
+  @KettuTracked private(set) var folderReadsVersion = 0
+  @KettuTracked var query = ""
+  @KettuTracked private(set) var filtered: (matches: [PathMatch], total: Int)? = nil
+  @KettuTracked private(set) var search: Search = .idle
   /// The row revealed from elsewhere, filled as selected.
-  private(set) var selected: String?
+  @KettuTracked private(set) var selected: String? = nil
   /// Bumped to scroll the selected row into view.
-  private(set) var revealCount = 0
+  @KettuTracked private(set) var revealCount = 0
 
   /// A filter that matches more shows the best ones; typing more finds the rest.
   static let filterLimit = 1000
@@ -75,7 +73,7 @@ final class FilesModel {
     var showIgnored: Bool
   }
 
-  @ObservationIgnored private static var saved: [String: Saved] = [:]
+  private static var saved: [String: Saved] = [:]
 
   private var key: String { "\(host.id)\n\(projectPath)" }
 
@@ -266,11 +264,12 @@ final class FilesModel {
   }
 
   /// Where the file trees are kept, one file per project.
-  static let storeFolder = URL.cachesDirectory.appending(path: "ProjectFiles", directoryHint: .isDirectory)
+  static let storeFolder = URL.kettuCachesDirectory.kettuAppendingLocal(
+    path: "ProjectFiles", directoryHint: .isDirectory)
 
   private var storeURL: URL {
     let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-    return Self.storeFolder.appending(path: "\(name).json")
+    return Self.storeFolder.kettuAppendingLocal(path: "\(name).json")
   }
 
   private func save() {
@@ -429,7 +428,7 @@ final class FilesModel {
         search = .idle
         return
       }
-      try? await Task.sleep(for: .milliseconds(250))
+      try? await Task.kettuSleep(for: .milliseconds(250))
       if Task.isCancelled { return }
       search = .searching(text)
       do {

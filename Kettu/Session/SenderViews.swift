@@ -16,6 +16,10 @@ struct QuotedMessage: View {
   @Environment(\.sessionUserBubbleLeadingInset) private var bubbleLeadingInset
 
   var body: some View {
+    observingReads { messageContent }
+  }
+
+  @ViewBuilder private var messageContent: some View {
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     let (shown, sent) = SentSessions.read(entry.content.plainText, in: model.summary?.projectPath)
     let card = VStack(alignment: .leading, spacing: 6) {
@@ -62,11 +66,15 @@ private struct QuotedMessageHead: View {
   let host: HostModel
   let heading: String?
   let markAgent: String?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var sender: SessionSummary? { entry.from.flatMap { host.summary($0.sessionId) } }
 
   var body: some View {
+    observingReads { senderHeader }
+  }
+
+  @ViewBuilder private var senderHeader: some View {
     let bot = entry.from?.bot
     let row = HStack(spacing: 7) {
       if let bot {
@@ -124,9 +132,13 @@ struct ReportLine: View {
   let from: FromSession
   let ended: FromSession.Ended
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { reportContent }
+  }
+
+  @ViewBuilder private var reportContent: some View {
     let summary = host.summary(from.sessionId)
     let title = summary?.title ?? from.title
     Button {
@@ -177,13 +189,17 @@ struct KettuEventLine: View {
   let entry: UserEntry
   let event: FromKettuEvent
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var senderSummary: SessionSummary? {
     entry.from.flatMap { model.host.summary($0.sessionId) }
   }
 
   var body: some View {
+    observingReads { eventContent }
+  }
+
+  @ViewBuilder private var eventContent: some View {
     HStack(alignment: .firstTextBaseline, spacing: 7) {
       Image(icon: icon)
         .font(Typography.icon(13))
@@ -358,9 +374,11 @@ struct HandoffResultCard: View {
       }
 
       if let resultText {
-        MarkdownText(markdown: resultText, font: .system(size: 14.5), projectPath: model.folder, selectsText: false)
-          .foregroundStyle(Palette.prose)
-          .fixedSize(horizontal: false, vertical: true)
+        observingReads {
+          MarkdownText(markdown: resultText, font: .system(size: 14.5), projectPath: model.folder, selectsText: false)
+        }
+        .foregroundStyle(Palette.prose)
+        .fixedSize(horizontal: false, vertical: true)
       } else {
         Text("It left no result.")
           .threadFont(13, relativeTo: .footnote)

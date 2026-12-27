@@ -123,8 +123,8 @@ struct ScheduleEditor: View {
       .padding(.top, 12)
       .padding(.bottom, 2)
       .onAppear { if case .cron(let expression) = schedule { cronText = expression } }
-      .onChange(of: cronText) { _, next in schedule = .cron(expression: next) }
-      .onChange(of: cronFocused) { if !cronFocused { schedule = .cron(expression: cronText) } }
+      .kettuOnChange(of: cronText) { _, next in schedule = .cron(expression: next) }
+      .kettuOnChange(of: cronFocused) { if !cronFocused { schedule = .cron(expression: cronText) } }
     case .unknown:
       Text("This schedule's kind is newer than the app.")
         .font(Typography.scaled(14, relativeTo: .subheadline))

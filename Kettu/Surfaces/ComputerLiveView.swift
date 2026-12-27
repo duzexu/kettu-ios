@@ -32,6 +32,12 @@ struct ComputerLiveView: View {
   }
 
   var body: some View {
+    observingProperties([
+      session.$session, session.$agentId, session.$summary, host.$info, host.$agents, host.$state, host.admin.$settings,
+    ]) { computerContent }
+  }
+
+  @ViewBuilder private var computerContent: some View {
     Group {
       if let computer {
         activeView(computer)
@@ -46,24 +52,22 @@ struct ComputerLiveView: View {
           .padding(.bottom, 84)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: toast.id) {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.kettuSleep(for: .seconds(2.5))
             self.toast = nil
           }
       }
     }
     .animation(.easeOut(duration: 0.2), value: toast)
     .panelPage(Text("Computer"), subtitle: host.displayName, gradient: false)
-    .toolbar {
+    .kettuTrailingIcon {
       if heldByYou {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            withAnimation(.snappy(duration: 0.2)) {
-              keyboardOpen.toggle()
-              typingFocused = keyboardOpen
-            }
-          } label: {
-            Label("Type in window", image: .keyboard)
+        Button {
+          withAnimation(.snappy(duration: 0.2)) {
+            keyboardOpen.toggle()
+            typingFocused = keyboardOpen
           }
+        } label: {
+          Label("Type in window", image: .keyboard)
         }
       }
     }
@@ -71,7 +75,7 @@ struct ComputerLiveView: View {
       await loadComputerUseSetting()
       if let app = computer?.app, !app.isEmpty { lastUsedApp = app }
     }
-    .onChange(of: computer) { old, next in
+    .kettuOnChange(of: computer) { old, next in
       if let app = next?.app, !app.isEmpty {
         lastUsedApp = app
       } else if old != nil && next == nil {
@@ -121,7 +125,7 @@ struct ComputerLiveView: View {
             windowFrame(computer)
               .padding(.horizontal, 16)
               .contentShape(Rectangle())
-              .onTapGesture { location in
+              .usageTap { location in
                 if isAgentUsing {
                   withAnimation(.snappy(duration: 0.18)) {
                     tapBubbleLocation = CGPoint(
@@ -371,7 +375,7 @@ struct ComputerLiveView: View {
                   set: { next in Task { await toggleComputerUse(next) } }
                 )
               )
-              .labelsHidden()
+              .kettuToggleLabelsHidden()
               .toggleStyle(SoftToggleStyle())
               .disabled(togglingSetting || !host.state.isConnected)
             } else {

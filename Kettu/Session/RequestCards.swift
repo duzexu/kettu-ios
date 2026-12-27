@@ -14,6 +14,10 @@ struct PermissionCard: View {
   private var connected: Bool { model.host.state.isConnected }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let request = OpenRequest.permission(tool)
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 8) {
@@ -37,7 +41,7 @@ struct PermissionCard: View {
     .padding(12)
     .requestCard()
     .waitingCard(answersInDock)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Permission request")
   }
@@ -52,6 +56,10 @@ struct DockedAskLine<Card: View>: View {
   @State private var open = false
 
   var body: some View {
+    observingProperties([model.$folder, model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 8) {
       Button {
         withAnimation(.snappy(duration: 0.25)) { open.toggle() }
@@ -151,8 +159,8 @@ struct AnsweredLine: View {
       .buttonStyle(.plain)
       .accessibilityValue(hasQuestions ? (open ? Text("Expanded") : Text("Collapsed")) : Text(verbatim: ""))
       if tool.planVersion != nil, answer?.kind.allows == true, let mode = Self.planMode(answer?.optionId) {
-        let plan = Text("Plan").fontWeight(.medium).foregroundStyle(Palette.threadText)
-        let to = Text(verbatim: mode).fontWeight(.medium).foregroundStyle(Palette.threadText)
+        let plan = Text("Plan").fontWeight(.medium).kettuTextColor(Palette.threadText)
+        let to = Text(verbatim: mode).fontWeight(.medium).kettuTextColor(Palette.threadText)
         QuietLine(icon: .shield, text: Text("Mode changed from \(plan) to \(to)")).padding(.top, -4)
       }
       if open, let summary, !summary.rows.isEmpty {

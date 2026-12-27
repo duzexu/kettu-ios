@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import os
 
 /// Dedicated X25519 key pair used exclusively for sealing and opening Live Activity envelopes.
@@ -18,7 +17,7 @@ public final class LiveActivityKeyStore: Sendable {
   public static let shared = LiveActivityKeyStore()
 
   private let folderProvider: @Sendable () -> URL?
-  private let cached = Mutex<NoiseKeyPair?>(nil)
+  private let cached = KettuMutex<NoiseKeyPair?>(nil)
 
   public init(folder: @escaping @Sendable () -> URL? = { AppGroup.container }) {
     self.folderProvider = folder
@@ -81,7 +80,7 @@ public enum LiveActivityKeyError: Error, Hashable, Sendable {
 extension AppGroupFile {
   fileprivate static func liveActivityKey(in folder: URL) -> Self where Value == LiveActivityKeyStore.StoredKey {
     Self(
-      url: folder.appending(path: "live-activity-key.json"),
+      url: folder.kettuAppendingLocal(path: "live-activity-key.json"),
       protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 }

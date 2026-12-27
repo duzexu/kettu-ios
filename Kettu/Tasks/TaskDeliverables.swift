@@ -16,7 +16,7 @@ struct TaskDeliverableRows: View {
   var body: some View {
     VStack(spacing: 0) {
       ForEach(Array(deliverables.enumerated()), id: \.offset) { index, item in
-        row(item, first: index == 0)
+        observingReads { row(item, first: index == 0) }
       }
       if let branch {
         TaskDeliveredRow(

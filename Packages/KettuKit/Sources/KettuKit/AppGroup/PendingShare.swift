@@ -73,24 +73,24 @@ public struct PendingShareStore: Sendable {
 
   /// `Shares` in the app group's container; nil without the entitlement.
   public static var appGroup: PendingShareStore? {
-    AppGroup.container.map { PendingShareStore(folder: $0.appending(path: "Shares")) }
+    AppGroup.container.map { PendingShareStore(folder: $0.kettuAppendingLocal(path: "Shares")) }
   }
 
   /// Adds `share`, copying in each of `sources` as the file at its index in `share.files`.
   public func add(_ share: PendingShare, copying sources: [URL]) throws {
     let manager = FileManager.default
-    let staging = folder.appending(path: ".\(share.id.uuidString)")
+    let staging = folder.kettuAppendingLocal(path: ".\(share.id.uuidString)")
     try manager.createDirectory(at: staging, withIntermediateDirectories: true)
     do {
       for (index, (file, source)) in zip(share.files, sources).enumerated() {
         // A folder each, so two files of one name keep it.
-        let place = staging.appending(path: String(index))
+        let place = staging.kettuAppendingLocal(path: String(index))
         try manager.createDirectory(at: place, withIntermediateDirectories: false)
-        try manager.copyItem(at: source, to: place.appending(path: file.name))
+        try manager.copyItem(at: source, to: place.kettuAppendingLocal(path: file.name))
       }
       let data = try JSONEncoder().encode(share)
-      try data.write(to: staging.appending(path: Self.record), options: .completeFileProtectionUnlessOpen)
-      try manager.moveItem(at: staging, to: folder.appending(path: share.id.uuidString))
+      try data.write(to: staging.kettuAppendingLocal(path: Self.record), options: .completeFileProtectionUnlessOpen)
+      try manager.moveItem(at: staging, to: folder.kettuAppendingLocal(path: share.id.uuidString))
     } catch {
       try? manager.removeItem(at: staging)
       throw error
@@ -111,7 +111,7 @@ public struct PendingShareStore: Sendable {
         continue
       }
       do {
-        let data = try Data(contentsOf: entry.appending(path: Self.record))
+        let data = try Data(contentsOf: entry.kettuAppendingLocal(path: Self.record))
         shares.append(try JSONDecoder().decode(PendingShare.self, from: data))
       } catch {
         Logger.appGroup.error("Dropped a share that cannot be read: \(error.localizedDescription)")
@@ -125,18 +125,18 @@ public struct PendingShareStore: Sendable {
   /// returned in the order of `share.files`.
   public func take(_ share: PendingShare, into directory: URL) throws -> [URL] {
     let manager = FileManager.default
-    let moved = directory.appending(path: share.id.uuidString)
+    let moved = directory.kettuAppendingLocal(path: share.id.uuidString)
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     try? manager.removeItem(at: moved)
-    try manager.moveItem(at: folder.appending(path: share.id.uuidString), to: moved)
-    try? manager.removeItem(at: moved.appending(path: Self.record))
+    try manager.moveItem(at: folder.kettuAppendingLocal(path: share.id.uuidString), to: moved)
+    try? manager.removeItem(at: moved.kettuAppendingLocal(path: Self.record))
     return share.files.enumerated().map { index, file in
-      moved.appending(path: String(index)).appending(path: file.name)
+      moved.kettuAppendingLocal(path: String(index)).kettuAppendingLocal(path: file.name)
     }
   }
 
   /// Removes a share and its files, as when its host is gone.
   public func remove(_ share: PendingShare) {
-    try? FileManager.default.removeItem(at: folder.appending(path: share.id.uuidString))
+    try? FileManager.default.removeItem(at: folder.kettuAppendingLocal(path: share.id.uuidString))
   }
 }

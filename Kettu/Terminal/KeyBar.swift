@@ -1,5 +1,5 @@
+import KettuKit
 import KettuTerminal
-import Observation
 import SwiftUI
 import UIKit
 
@@ -58,12 +58,11 @@ final class KeyBarHost: UIInputView, UIInputViewAudioFeedback {
 }
 
 /// Whether Ctrl and Alt are on for the next key.
-@Observable
 final class KeyBarState {
-  var ctrl = false
-  var alt = false
+  @KettuTracked var ctrl = false
+  @KettuTracked var alt = false
   /// Ctrl was held, so it stays on past the next key.
-  var ctrlLocked = false
+  @KettuTracked var ctrlLocked = false
 }
 
 /// 弱引用 TerminalView 的轻量包装，避免 KeyBar 结构体反向强持有 TerminalView 导致关闭终端后永久内存泄漏。
@@ -83,7 +82,11 @@ struct KeyBar: View {
   private static let symbols = ["-", "_", ":", "{", "}", "[", "]", "<", ">", "$", "*", "&"]
 
   var body: some View {
-    ScrollView(.horizontal) {
+    observingProperties([state.$ctrl, state.$alt]) { keys }
+  }
+
+  @ViewBuilder private var keys: some View {
+    KettuHorizontalScroll {
       HStack(spacing: 5) {
         key("esc", label: Text("Escape")) { send([0x1b]) }
         key("tab", label: Text("Tab")) { send([0x09]) }
@@ -123,9 +126,8 @@ struct KeyBar: View {
       }
       .padding(.horizontal, 6)
     }
-    .scrollIndicators(.hidden)
     .frame(height: Self.height)
-    .background(Palette.subtle.mix(with: Palette.app, by: 0.18))
+    .background(Palette.subtle.kettuMix(with: Palette.app, by: 0.18))
     .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     // A keyboard's keys keep their size, as the system keyboard's do.
     .dynamicTypeSize(.large)
@@ -144,7 +146,7 @@ struct KeyBar: View {
 
   /// An arrow, in the form the program asked for with application cursor mode.
   private func arrow(_ icon: ImageResource, label: LocalizedStringKey, final: Character) -> some View {
-    Button {
+    KettuRepeatingButton {
       let appCursor = terminal?.getTerminal().applicationCursor ?? false
       let prefix: [UInt8] = appCursor ? [0x1b, 0x4f] : [0x1b, 0x5b]
       send(prefix + [final.asciiValue ?? 0x41])
@@ -152,7 +154,6 @@ struct KeyBar: View {
       Image(icon: icon).font(Typography.icon(15))
     }
     .buttonStyle(KeyStyle(on: false, width: 31))
-    .buttonRepeatBehavior(.enabled)
     .accessibilityLabel(label)
   }
 

@@ -4,13 +4,31 @@ import SwiftUI
 // A library server's Tools, Calls, Logs and Settings tabs. Calls and logs are read every 5 seconds
 // while their tab shows, as the desktop reads them.
 
+/// Before per-section spacing, use the grouped form's footer for the gap below the controls.
+private struct McpControlSection<Controls: View>: View {
+  let spacing: CGFloat
+  @ViewBuilder var controls: () -> Controls
+
+  var body: some View {
+    if #available(iOS 17.0, *) {
+      Section { controls() }.listSectionSpacing(spacing)
+    } else {
+      Section {
+        controls()
+      } footer: {
+        Color.clear.frame(height: spacing).allowsHitTesting(false).accessibilityHidden(true)
+      }
+    }
+  }
+}
+
 // MARK: Tools
 
 private enum ToolFilter: Hashable { case all, on, off, held }
 
 /// The tools the server listed last, each with its switch for every agent.
 struct McpToolsTab: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   let insight: McpServerInsight?
   /// The tools that changed since the user accepted them, if any.
@@ -25,7 +43,7 @@ struct McpToolsTab: View {
       // A held tool counts as neither on nor off: agents get it once the change is accepted.
       let held = tools.filter(\.isHeld).count
       let off = tools.filter { $0.off && !$0.isHeld }.count
-      Section {
+      McpControlSection(spacing: 12) {
         VStack(spacing: 8) {
           SearchField(prompt: Text("Search tools"), text: $query, desk: true)
           Segmented(selection: $filter, options: held > 0 ? [.all, .on, .off, .held] : [.all, .on, .off], small: true) {
@@ -41,7 +59,6 @@ struct McpToolsTab: View {
         }
         .formBareRow()
       }
-      .listSectionSpacing(12)
       let shown = shown(tools)
       Section {
         if shown.isEmpty {
@@ -74,7 +91,7 @@ struct McpToolsTab: View {
 
   /// What changed and what Kettu does about it, with the button that opens the changes.
   private func banner(_ changes: McpToolChanges) -> some View {
-    Section {
+    McpControlSection(spacing: 12) {
       HStack(alignment: .top, spacing: 10) {
         Image(icon: changes.guardKind == .hold ? .lock : .info).font(Typography.icon(16))
           .foregroundStyle(Palette.warning).padding(.top, 1)
@@ -90,7 +107,6 @@ struct McpToolsTab: View {
       .background(Palette.warningTint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
       .formBareRow()
     }
-    .listSectionSpacing(12)
   }
 
   private func review() { sheet = .toolReview(serverId: server.id, title: server.title) }
@@ -112,7 +128,7 @@ struct McpToolsTab: View {
         Toggle(isOn: Binding(get: { !tool.off }, set: { on in set(tool, on) })) {
           Text("Turn \(tool.name) on for every agent")
         }
-        .labelsHidden()
+        .kettuToggleLabelsHidden()
         .padding(.top, 1)
       }
       VStack(alignment: .leading, spacing: 3) {
@@ -181,7 +197,7 @@ private enum CallRange: String, CaseIterable, Hashable {
 
 /// A server's recent calls, their metadata only, grouped by day.
 struct McpCallsTab: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   @Binding var sheet: MarketSheet?
   let open: (String) -> Void
@@ -195,13 +211,13 @@ struct McpCallsTab: View {
   private var host: HostModel { model.host }
 
   var body: some View {
-    Section {
+    McpControlSection(spacing: 12) {
       VStack(spacing: 8) {
         SearchField(prompt: Text("Search by tool"), text: $query, desk: true)
         HStack(spacing: 8) {
           Segmented(selection: $failed, options: [false, true], small: true) { failed in
             if failed, let failedCount, failedCount > 0 {
-              Text("Failed \(Text(failedCount, format: .number).foregroundStyle(Palette.danger))")
+              Text("Failed \(Text(failedCount, format: .number).kettuTextColor(Palette.danger))")
             } else {
               failed ? Text("Failed") : Text("All")
             }
@@ -228,7 +244,6 @@ struct McpCallsTab: View {
       }
       .formBareRow()
     }
-    .listSectionSpacing(12)
     if let calls {
       if calls.isEmpty {
         Section {
@@ -237,7 +252,7 @@ struct McpCallsTab: View {
       }
       ForEach(days(calls), id: \.day) { group in
         Section {
-          ForEach(Array(group.calls.enumerated()), id: \.offset) { _, call in row(call) }
+          ForEach(Array(group.calls.enumerated()), id: \.offset) { _, call in observingReads { row(call) } }
         } header: {
           Text(verbatim: group.title)
         }
@@ -254,7 +269,7 @@ struct McpCallsTab: View {
     .task(id: "\(failed)\(range)\(query)") {
       while !Task.isCancelled {
         await read()
-        try? await Task.sleep(for: .seconds(5))
+        try? await Task.kettuSleep(for: .seconds(5))
       }
     }
   }
@@ -411,7 +426,7 @@ struct McpCallsTab: View {
 
 /// A command server's error output, per process, the last 1 MB of each, its keys masked.
 struct McpLogsTab: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   @State private var logs: [McpServerLog]?
   @State private var chosen: String?
@@ -419,10 +434,14 @@ struct McpLogsTab: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let logs {
         if let log = logs.first(where: { $0.instance == chosen }) ?? logs.last {
-          Section {
+          McpControlSection(spacing: 10) {
             HStack(spacing: 8) {
               picker(logs, log)
               Button {
@@ -436,7 +455,6 @@ struct McpLogsTab: View {
             }
             .formBareRow()
           }
-          .listSectionSpacing(10)
           Section {
             if log.text.isEmpty {
               Text("This process has written nothing yet.").foregroundStyle(Palette.ink3)
@@ -463,7 +481,7 @@ struct McpLogsTab: View {
     .task(id: server.id) {
       while !Task.isCancelled {
         logs = (try? await host.client.mcpLogs(server.id)) ?? []
-        try? await Task.sleep(for: .seconds(5))
+        try? await Task.kettuSleep(for: .seconds(5))
       }
     }
   }
@@ -517,7 +535,7 @@ private struct McpLogBox: View {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
           let kind = kind(line)
-          words(line, kind: kind).fixedSize()
+          words(line, kind: kind).kerning(-0.23).fixedSize()
             .padding(.horizontal, 12)
             // 1.62 of the 11.5 font, as the frame's lines.
             .frame(minHeight: 18.6)
@@ -527,10 +545,10 @@ private struct McpLogBox: View {
       }
       // At least the box's width, so a tinted line runs to its edge.
       .frame(minWidth: width, alignment: .leading)
-      .font(Typography.mono(11.5, relativeTo: .caption)).kerning(-0.23)
+      .font(Typography.mono(11.5, relativeTo: .caption))
       .padding(.vertical, 10)
     }
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.size.width
     } action: {
       width = $0
@@ -559,10 +577,10 @@ private struct McpLogBox: View {
     guard !line.isEmpty else { return Text(verbatim: " ") }
     let range = NSRange(line.startIndex..., in: line)
     guard let match = Self.time.firstMatch(in: line, range: range), let end = Range(match.range, in: line) else {
-      return Text(verbatim: line).foregroundStyle(ink)
+      return Text(verbatim: line).kettuTextColor(ink)
     }
-    return Text(verbatim: String(line[end])).foregroundStyle(Palette.faint)
-      + Text(verbatim: String(line[end.upperBound...])).foregroundStyle(ink)
+    return Text(verbatim: String(line[end])).kettuTextColor(Palette.faint)
+      + Text(verbatim: String(line[end.upperBound...])).kettuTextColor(ink)
   }
 
   private func ground(_ kind: Kind) -> Color {
@@ -579,7 +597,7 @@ private struct McpLogBox: View {
 /// Settings: the command or address, its keys and values, its sign-in, how Kettu runs it, and
 /// removing it.
 struct McpSettingsTab: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   @Binding var sheet: MarketSheet?
   let remove: () -> Void
@@ -591,6 +609,10 @@ struct McpSettingsTab: View {
   private var initial: String { server.spec.commandLine }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let remote = server.spec.isRemote
     Section {
       if remote {
@@ -598,8 +620,8 @@ struct McpSettingsTab: View {
           .foregroundStyle(Palette.ink)
           .textSelection(.enabled)
       } else {
-        TextField(text: $text, axis: .vertical) { Text("Command") }
-          .font(Typography.mono(14, relativeTo: .subheadline, weight: .medium)).kerning(-0.28)
+        KettuMultilineField(Text("Command"), text: $text)
+          .font(Typography.mono(14, relativeTo: .subheadline, weight: .medium)).kettuFieldKerning(-0.28)
           .autocorrectionDisabled()
           .textInputAutocapitalization(.never)
         if text != initial {
@@ -619,7 +641,7 @@ struct McpSettingsTab: View {
       }
     }
     .onAppear { text = initial }
-    .onChange(of: initial) { text = initial }
+    .kettuOnChange(of: initial) { text = initial }
     values
     if remote { signIn }
     run
@@ -717,7 +739,7 @@ struct McpSettingsTab: View {
         ForEach(McpRun.modes, id: \.self) { mode in
           RadioRow(
             title: Text(verbatim: McpRunWords.title(mode)),
-            note: Text(verbatim: McpRunWords.line(mode)).foregroundStyle(
+            note: Text(verbatim: McpRunWords.line(mode)).kettuTextColor(
               mode == "agent" ? Palette.warning : Palette.ink3),
             on: server.runMode == mode
           ) {

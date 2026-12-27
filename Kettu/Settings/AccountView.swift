@@ -5,9 +5,9 @@ import SwiftUI
 /// The Kettu account: who it is, the plan with its two limits, every app signed in to it, and signing
 /// out, switching or deleting it. The app sells nothing and links to no purchase.
 struct AccountView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @Environment(\.kettuWebAuthenticationSession) private var webAuthenticationSession
   @State private var clients: [AccountClient]?
   @State private var failed = false
   @State private var problem: String?
@@ -35,7 +35,7 @@ struct AccountView: View {
               limit(Text("Cloud storage"), Text(verbatim: limits.storageInPlanUnit), limits.storageFraction)
             }
           } header: {
-            Text(LocalizedStringResource("Subscription plan", defaultValue: "Plan"))
+            Text(KettuTextResource("Subscription plan", defaultValue: "Plan"))
           }
         }
       }
@@ -83,7 +83,7 @@ struct AccountView: View {
       await app.account.refresh()
       await load()
     }
-    .onChange(of: app.account.isSignedIn) { if !app.account.isSignedIn && !switching { dismiss() } }
+    .kettuOnChange(of: app.account.isSignedIn) { if !app.account.isSignedIn && !switching { dismiss() } }
     .alert(
       signingOutClient.map { String(localized: "Sign out \($0.name)?") } ?? "",
       isPresented: Binding(get: { signingOutClient != nil }, set: { if !$0 { signingOutClient = nil } }),
@@ -122,15 +122,19 @@ struct AccountView: View {
   private func limit(_ title: Text, _ used: Text, _ fraction: Double) -> some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
-        title.font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
+        title.font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(SurfacePalette.protected.ink)
           .frame(maxWidth: .infinity, alignment: .leading)
-        used.font(Typography.scaled(15, .semibold, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
-          .monospacedDigit()
+        used.font(Typography.scaled(15, .semibold, relativeTo: .subheadline)).foregroundStyle(
+          SurfacePalette.protected.ink
+        )
+        .monospacedDigit()
       }
       .lineLimit(1)
       SetPaceBar(
         fraction: fraction,
-        tone: fraction >= 1 ? Palette.limitBad : fraction >= 0.9 ? Palette.limitWarn : Palette.limitOk)
+        tone: fraction >= 1
+          ? SurfacePalette.protected.limitBad
+          : fraction >= 0.9 ? SurfacePalette.protected.limitWarn : SurfacePalette.protected.limitOk)
     }
     .formRowInsets(EdgeInsets(top: 11, leading: 14, bottom: 13, trailing: 14))
     .accessibilityElement(children: .combine)
@@ -145,7 +149,7 @@ struct AccountView: View {
       }
     } else if failed {
       HStack {
-        Text("Couldn't load the devices.").foregroundStyle(Palette.ink3)
+        Text("Couldn't load the devices.").foregroundStyle(SurfacePalette.protected.ink3)
         Spacer()
         Button("Try again") { Task { await load() } }
       }
@@ -265,7 +269,7 @@ struct StorageBar: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
-      LabeledContent {
+      KettuLabeledContent {
         Text(verbatim: line).monospacedDigit()
       } label: {
         Label("Cloud storage", image: .cloud)

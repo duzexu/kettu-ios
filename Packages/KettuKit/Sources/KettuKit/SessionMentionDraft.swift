@@ -13,7 +13,7 @@ public enum SessionMentionDraft {
   public static func tokens(in text: String) -> [String] {
     guard text.contains("@session:") else { return [] }
     var seen = Set<String>()
-    return text.matches(of: /@session:[A-Za-z0-9_-]+/).map { String($0.output) }.filter { seen.insert($0).inserted }
+    return text.kettuMatches(of: #"@session:[A-Za-z0-9_-]+"#).map { String($0[0]) }.filter { seen.insert($0).inserted }
   }
 
   /// A draft as it goes: titles for its words, and the block under it with each session's status. A
@@ -23,13 +23,13 @@ public enum SessionMentionDraft {
   ) -> String {
     guard text.contains("@session:") else { return text }
     var named: [(session: SessionMention, status: String)] = []
-    let body = text.replacing(/@session:([A-Za-z0-9_-]+)/) { match in
-      guard let found = find(String(match.output.1)) else { return "" }
+    let body = text.kettuReplacing(#"@session:([A-Za-z0-9_-]+)"#) { match in
+      guard let found = find(String(match[1])) else { return "" }
       let known = named.contains { $0.session.sessionId == found.session.sessionId }
       if !known, named.count < limit { named.append(found) }
       return "\"\(line(found.session.title))\""
     }
-    let trimmed = body.replacing(/[ \t]{2,}/, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = body.kettuReplacing(#"[ \t]{2,}"#, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !named.isEmpty else { return trimmed }
     let block = ([SessionMentions.header] + named.map(item)).joined(separator: "\n")
     return trimmed.isEmpty ? block : trimmed + "\n\n" + block
@@ -45,7 +45,7 @@ public enum SessionMentionDraft {
 
   private static func item(_ found: (session: SessionMention, status: String)) -> String {
     let mention = found.session
-    let title = line(mention.title).replacing(/[\[\]\\]/) { "\\\($0.output)" }
+    let title = line(mention.title).kettuReplacing(#"[\[\]\\]"#) { "\\\($0[0])" }
     let id = code(mention.sessionId)
     let link = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.~"))) ?? id
     let project = mention.projectPath.isEmpty ? "none" : code(mention.projectPath)
@@ -56,9 +56,12 @@ public enum SessionMentionDraft {
   }
 
   private static func line(_ text: String) -> String {
-    let clean = text.replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces)
+    let clean = text.kettuReplacing(#"\s+"#, with: " ").trimmingCharacters(in: .whitespaces)
     return clean.isEmpty ? "Untitled session" : clean
   }
 
-  private static func code(_ text: String) -> String { line(text).replacing("`", with: "'") }
+  private static func code(_ text: String) -> String {
+    if #available(iOS 16.0, *) { return line(text).replacing("`", with: "'") }
+    return String(line(text).map { $0 == "`" ? "'" : $0 })
+  }
 }

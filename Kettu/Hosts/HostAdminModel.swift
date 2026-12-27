@@ -2,20 +2,22 @@ import KettuKit
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension HostAdminModel: Observable {}
+
 /// What the owner manages on one host, as the host last said it: its settings, remote access and
 /// devices, its facts and its updates. It is read at each connection and kept current by the
 /// host's events, so a change made on any device of the owner's shows here at once.
-@Observable
 final class HostAdminModel {
-  private(set) var settings: HostSettings? {
+  @KettuTracked private(set) var settings: HostSettings? = nil {
     didSet {
       if let settings { host?.setCloudEnabled(settings.cloudEnabled) }
     }
   }
-  private(set) var remote: RemoteAccessStatus?
-  private(set) var details: HostDetails?
+  @KettuTracked private(set) var remote: RemoteAccessStatus? = nil
+  @KettuTracked private(set) var details: HostDetails? = nil
   /// 追踪远程更新的全生命周期状态、点击瞬时态以及重启安装期间的断连重连和解。
-  private(set) var updateTracker = HostUpdateTracker()
+  @KettuTracked private(set) var updateTracker = HostUpdateTracker()
   /// 主机当前最新的更新状态快照。
   var updates: HostUpdateStatus? { updateTracker.status }
   /// 正在提交中的远程更新动作，用于点击后立即提供视觉反馈。
@@ -32,58 +34,58 @@ final class HostAdminModel {
   }
   /// What the host publishes and with which accounts; nil until read, and on a host that
   /// publishes nothing.
-  private(set) var sharing: SharingStatus?
+  @KettuTracked private(set) var sharing: SharingStatus? = nil
   /// Read-only computer use runtime status of the host; nil until read, when unsupported, or on failure.
-  private(set) var computerStatus: ComputerUseStatus?
+  @KettuTracked private(set) var computerStatus: ComputerUseStatus? = nil
   /// Whether the last `computer.status` read failed on a host that supports computer use.
-  private(set) var computerStatusFailed = false
+  @KettuTracked private(set) var computerStatusFailed = false
   /// Whether the host supports reading computer use state (`host.info.computerUse`).
   var computerUseSupport: ComputerUseSupport { ComputerUseSupport(details: details) }
   /// Live diagnostics state (recording, debug mode ports, and supported actions); nil until read
   /// and on hosts older than remote diagnostics support.
-  private(set) var diagnostics: HostDiagnosticsStatus?
+  @KettuTracked private(set) var diagnostics: HostDiagnosticsStatus? = nil
   /// Whether this host exposes remote diagnostics RPCs and `diagnostics.verboseUntil`.
   var supportsDiagnostics: Bool { details?.diagnostics == true }
   /// Remote port forwarding status & active tunnels (`forwards.*`).
-  private(set) var forwards: UserForwardsStatus?
+  @KettuTracked private(set) var forwards: UserForwardsStatus? = nil
   /// Built-in streaming file inbox status & recent items (`inbox.status`).
-  private(set) var inbox: HostInboxStatus?
+  @KettuTracked private(set) var inbox: HostInboxStatus? = nil
   /// Host E2EE Cloud Sync state (`sync.*`).
-  private(set) var syncState: HostConfigSyncState?
+  @KettuTracked private(set) var syncState: HostConfigSyncState? = nil
   /// Whether the host allows paired devices to manage port forwards & file inbox remotely.
   var supportsRemoteDataControl: Bool { details?.remoteDataControl == true }
   /// Whether the host supports remote Cloud Sync management (`sync.*`).
   var supportsConfigSync: Bool { details?.configSync == true }
   /// Whether the host hands its agents memory; nil until read, and from hosts without memory.
-  private(set) var memoryOn: Bool?
+  @KettuTracked private(set) var memoryOn: Bool? = nil
   /// Total entries in the host's memory store, when reported.
-  private(set) var memoryEntryCount: Int?
+  @KettuTracked private(set) var memoryEntryCount: Int? = nil
   /// Configured model providers on this host (`providers.list`); nil until read or unsupported.
-  private(set) var providers: [HostModelProvider]?
+  @KettuTracked private(set) var providers: [HostModelProvider]? = nil
   /// Managed SSH vault snapshot on this host (`sshVault.get`); nil until read or unsupported.
-  private(set) var sshVault: SshVaultFullSnapshot?
+  @KettuTracked private(set) var sshVault: SshVaultFullSnapshot? = nil
   /// Active SSH session leases on this host (`ssh.listLeases`).
-  private(set) var sshLeases: [SshAccessLease] = []
+  @KettuTracked private(set) var sshLeases: [SshAccessLease] = []
   /// What Kettu's own files take on the host; nil until measured, and from hosts that cannot.
-  private(set) var storage: StorageScan?
+  @KettuTracked private(set) var storage: StorageScan? = nil
   /// How the host is reached can only be changed at the host itself: newer hosts turn a paired
   /// device's change away, so its pages show those settings without switches.
   var remoteIsLocal: Bool { FleetUpdateCoordinator.compareVersions(details?.version, "0.1.36") >= 0 }
   /// Why the last read failed, as when the host is older than these requests.
-  private(set) var readError: String?
+  @KettuTracked private(set) var readError: String? = nil
   /// The code this device opened under Add device.
-  private(set) var pairingCode: Int?
+  @KettuTracked private(set) var pairingCode: Int? = nil
   /// How that code is going; nil until the host first says.
-  private(set) var pairing: HostPairing?
+  @KettuTracked private(set) var pairing: HostPairing? = nil
 
   /// Callback notified whenever the host reports a new update status, used by fleet orchestration.
-  @ObservationIgnored var onUpdateStatusChanged: ((HostUpdateStatus) -> Void)?
+  var onUpdateStatusChanged: ((HostUpdateStatus) -> Void)?
 
-  @ObservationIgnored private weak var host: HostModel?
-  @ObservationIgnored private var following: Task<Void, Never>?
-  @ObservationIgnored private var reading: Task<Void, Never>?
+  private weak var host: HostModel?
+  private var following: Task<Void, Never>?
+  private var reading: Task<Void, Never>?
   /// A code's progress may come before the answer that names the code.
-  @ObservationIgnored private var heard: [Int: HostPairing] = [:]
+  private var heard: [Int: HostPairing] = [:]
 
   init(host: HostModel) {
     self.host = host

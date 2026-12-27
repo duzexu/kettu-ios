@@ -6,7 +6,7 @@ import SwiftUI
 /// hosts. Approving requires Face ID, Touch ID, or the device passcode.
 struct PairingRequestSheet: View {
   let card: PairingRequests.Card
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var name: String
   @State private var submitting = false
   @State private var submittingAdd = false
@@ -35,13 +35,17 @@ struct PairingRequestSheet: View {
   }
 
   var body: some View {
-    ScrollView(.vertical, showsIndicators: false) {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    FittingScrollView(showsIndicators: false) {
       VStack(spacing: 0) {
         mark.padding(.top, 22)
 
         title
           .font(Typography.scaled(19, .semibold, relativeTo: .title3))
-          .foregroundStyle(Palette.ink)
+          .foregroundStyle(SurfacePalette.protected.ink)
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.horizontal, 24)
@@ -53,7 +57,7 @@ struct PairingRequestSheet: View {
           RequestCountdown(expiresAt: card.expiresAt)
         }
         .font(Typography.scaled(13.5, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink3)
+        .foregroundStyle(SurfacePalette.protected.ink3)
         .padding(.top, 4)
         .padding(.horizontal, 24)
 
@@ -79,7 +83,7 @@ struct PairingRequestSheet: View {
             Text(verbatim: inlineError)
           }
           .font(Typography.scaled(13, relativeTo: .footnote))
-          .foregroundStyle(Palette.danger)
+          .foregroundStyle(SurfacePalette.protected.danger)
           .frame(maxWidth: .infinity, alignment: .leading)
           .fixedSize(horizontal: false, vertical: true)
           .padding(.horizontal, 20)
@@ -89,8 +93,7 @@ struct PairingRequestSheet: View {
       .frame(maxWidth: .infinity)
       .padding(.bottom, 12)
     }
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollDismissesKeyboard(.interactively)
+    .kettuFittingKeyboardDismissal()
     .safeAreaInset(edge: .bottom, spacing: 0) {
       footer
     }
@@ -98,19 +101,19 @@ struct PairingRequestSheet: View {
     .interactiveDismissDisabled(submitting)
     .animation(.easeInOut(duration: 0.25), value: card.confirmed)
     .animation(.easeInOut(duration: 0.2), value: inlineError)
-    .onChange(of: card.id) {
+    .kettuOnChange(of: card.id) {
       name = card.device.name
       error = nil
       submitting = false
       submittingAdd = false
       editingName = false
     }
-    .onChange(of: name) {
+    .kettuOnChange(of: name) {
       if error != nil { error = nil }
     }
     .task(id: card.expiresAt) {
       let left = card.expiresAt / 1000 - Date.now.timeIntervalSince1970
-      if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+      if left > 0 { try? await Task.kettuSleep(for: .seconds(left)) }
       app.pairingRequests.expire()
     }
   }
@@ -118,17 +121,17 @@ struct PairingRequestSheet: View {
   @ViewBuilder private var confirmationHint: some View {
     if !card.confirmed {
       HStack(spacing: 7) {
-        DotMatrix(phase: .think, size: 12, tint: Palette.ink3)
+        DotMatrix(phase: .think, size: 12, tint: SurfacePalette.protected.ink3)
         Text("Waiting for \(card.device.name) to confirm the code")
       }
       .font(Typography.scaled(13.5, relativeTo: .footnote))
-      .foregroundStyle(Palette.ink3)
+      .foregroundStyle(SurfacePalette.protected.ink3)
       .multilineTextAlignment(.center)
       .fixedSize(horizontal: false, vertical: true)
     } else {
       Text("Add it only if \(card.device.name) shows this code and it is yours.")
         .font(Typography.scaled(13.5, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink2)
+        .foregroundStyle(SurfacePalette.protected.ink2)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -154,23 +157,23 @@ struct PairingRequestSheet: View {
       HStack(spacing: 10) {
         (hosts.count > 1 ? Text("Target computers") : Text("Target computer"))
           .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(SurfacePalette.protected.ink3)
           .fixedSize()
         Spacer(minLength: 8)
         if hosts.count == 1, let host = hosts.first {
           HStack(spacing: 6) {
             HostIcon(host.info, size: 14, relativeTo: .subheadline)
-              .foregroundStyle(Palette.ink2)
+              .foregroundStyle(SurfacePalette.protected.ink2)
             Text(verbatim: host.displayName)
               .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
-              .foregroundStyle(Palette.ink)
+              .foregroundStyle(SurfacePalette.protected.ink)
               .lineLimit(1)
               .truncationMode(.middle)
           }
         } else {
           Text(verbatim: hosts.map(\.displayName).formatted(.list(type: .and)))
             .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(SurfacePalette.protected.ink)
             .lineLimit(1)
             .truncationMode(.middle)
         }
@@ -179,18 +182,18 @@ struct PairingRequestSheet: View {
       .frame(minHeight: 44)
 
       Rectangle()
-        .fill(Palette.line)
+        .fill(SurfacePalette.protected.line)
         .frame(height: 0.5)
         .padding(.leading, 14)
 
       HStack(spacing: 10) {
         Text("Requesting device")
           .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(SurfacePalette.protected.ink3)
           .fixedSize()
         TextField(String(localized: "Device name"), text: $name)
           .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink)
+          .foregroundStyle(SurfacePalette.protected.ink)
           .multilineTextAlignment(.trailing)
           .textInputAutocapitalization(.words)
           .autocorrectionDisabled()
@@ -201,15 +204,15 @@ struct PairingRequestSheet: View {
           Text(verbatim: "\(nameScalarCount)/\(maxDeviceName)")
             .font(Typography.scaled(12, .medium, relativeTo: .caption))
             .monospacedDigit()
-            .foregroundStyle(Palette.danger)
+            .foregroundStyle(SurfacePalette.protected.danger)
             .fixedSize()
         }
       }
       .padding(.horizontal, 14)
       .frame(minHeight: 44)
     }
-    .background(Palette.subtle, in: shape)
-    .overlay(shape.strokeBorder(Palette.lineSubtle, lineWidth: 0.5))
+    .background(SurfacePalette.protected.subtle, in: shape)
+    .overlay(shape.strokeBorder(SurfacePalette.protected.lineSubtle, lineWidth: 0.5))
   }
 
   private var footer: some View {
@@ -263,14 +266,14 @@ struct PairingRequestSheet: View {
         Text(biometricFootnote)
       }
       .font(Typography.scaled(12.5, relativeTo: .caption))
-      .foregroundStyle(Palette.ink3)
+      .foregroundStyle(SurfacePalette.protected.ink3)
       .lineLimit(1)
       .minimumScaleFactor(0.85)
     }
     .padding(.horizontal, 16)
     .padding(.top, 12)
     .padding(.bottom, 16)
-    .background(Palette.card)
+    .background(SurfacePalette.protected.card)
   }
 
   private var biometricIcon: ImageResource {
@@ -311,12 +314,16 @@ struct PairingRequestSheet: View {
     if hosts.count > 1 {
       HStack(spacing: -10) {
         ForEach(hosts.prefix(4)) { host in
-          MarkTile(size: .regular) { HostIcon(host.info, size: 20).foregroundStyle(Palette.ink2) }
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Palette.card, lineWidth: 2))
+          observingReads {
+            MarkTile(size: .regular) { HostIcon(host.info, size: 20).foregroundStyle(SurfacePalette.protected.ink2) }
+              .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                  SurfacePalette.protected.card, lineWidth: 2))
+          }
         }
       }
     } else if let host = hosts.first {
-      MarkTile(size: .large) { HostIcon(host.info, size: 26).foregroundStyle(Palette.ink2) }
+      MarkTile(size: .large) { HostIcon(host.info, size: 26).foregroundStyle(SurfacePalette.protected.ink2) }
     }
   }
 
@@ -342,6 +349,7 @@ struct PairingRequestSheet: View {
 /// The six digits in two groups of three on a gray block, gray while they cannot be confirmed yet;
 /// dashes until they are there.
 struct PairCodeDigits: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let code: String?
   var dim = false
   var size: CGFloat = 44
@@ -349,16 +357,15 @@ struct PairCodeDigits: View {
   var body: some View {
     let digits = code ?? "------"
     HStack(spacing: size * 0.36) {
-      Text(verbatim: String(digits.prefix(3)))
-      Text(verbatim: String(digits.suffix(3)))
+      Text(verbatim: String(digits.prefix(3))).kerning(size * 0.04)
+      Text(verbatim: String(digits.suffix(3))).kerning(size * 0.04)
     }
     .font(Typography.mono(size, relativeTo: .largeTitle).weight(.semibold))
-    .kerning(size * 0.04)
-    .foregroundStyle(dim || code == nil ? Palette.faint : Palette.ink)
-    .contentTransition(.numericText())
+    .foregroundStyle(dim || code == nil ? surfaceColors.faint : surfaceColors.ink)
+    .kettuNumericTransition()
     .frame(maxWidth: .infinity)
     .padding(.vertical, size * 0.45)
-    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .background(surfaceColors.subtle, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: digits.map(String.init).joined(separator: " ")))
   }
@@ -372,7 +379,7 @@ struct RequestCountdown: View {
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       let left = max(0, expiresAt / 1000 - context.date.timeIntervalSince1970)
-      let formatted = Duration.seconds(left).formatted(.time(pattern: .minuteSecond))
+      let formatted = KettuTimeText.minuteSecond(left)
       Group {
         if verbose {
           Text("Expires in \(formatted)")
@@ -397,7 +404,7 @@ extension View {
         })
     ) { card in
       PairingRequestSheet(card: card)
-        .presentationDetents([.fraction(0.88), .large])
+        .kettuSheetFraction(0.88)
         .kettuSheet()
     }
   }

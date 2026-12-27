@@ -5,7 +5,7 @@ import SwiftUI
 struct SshServerPage: View {
   let model: SshServersModel
   let id: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var trusting: SshProbeResult?
   @State private var typing: Field?
@@ -22,7 +22,15 @@ struct SshServerPage: View {
   private var host: HostModel { model.host }
 
   var body: some View {
-    @Bindable var model = model
+    observingProperties(
+      [
+        model.$snapshot, model.$leases, model.$probes, model.$checking, model.$records,
+      ]
+        + [host.$bots, host.$info, host.$projects, host.$state]
+    ) { serverContent }
+  }
+
+  @ViewBuilder private var serverContent: some View {
     Group {
       if let server = model.server(id) {
         Form {
@@ -59,9 +67,9 @@ struct SshServerPage: View {
           records(server)
           Section { SetDanger(title: Text("Remove server…")) { askRemove(server) } }
         }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SetMore { menu(server) } } }
+        .toolbar { KettuTrailingIcon { SetMore { menu(server) } } }
       } else {
-        ContentUnavailableView("This server is gone", image: .server)
+        KettuUnavailableView("This server is gone", image: .server)
       }
     }
     .disabled(!host.state.isConnected)
@@ -322,6 +330,10 @@ private struct SshSignInDrawer: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([model.$snapshot]) { signInContent }
+  }
+
+  @ViewBuilder private var signInContent: some View {
     VStack(spacing: 0) {
       SetDrawerBar(title: Text("Sign in with"), subtitle: Text(verbatim: server.endpoint))
       SshSignInFields(model: model, signIn: $signIn)
@@ -366,6 +378,10 @@ struct SshCredentialsPage: View {
   @State private var adding = false
 
   var body: some View {
+    observingProperties([model.$snapshot, model.host.$info, model.host.$state]) { credentialsContent }
+  }
+
+  @ViewBuilder private var credentialsContent: some View {
     let list = model.snapshot.activeCredentials
     Form {
       Section {
@@ -401,7 +417,7 @@ struct SshCredentialsPage: View {
     .disabled(!model.host.state.isConnected)
     .formPage(Text("Sign-ins"), computer: model.host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button("Add a sign-in", image: .plus) { adding = true }.disabled(!model.host.state.isConnected)
       }
     }
@@ -425,6 +441,10 @@ private struct SshCredentialDrawer: View {
   private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
+    observingProperties([model.$snapshot]) { credentialContent }
+  }
+
+  @ViewBuilder private var credentialContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: existing.map { Text(verbatim: $0.name) } ?? Text("Add a sign-in"))
       ScrollView {
@@ -450,7 +470,7 @@ private struct SshCredentialDrawer: View {
           .padding(16)
         }
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
     }
     .drawerHeight(.half(520, tall: 720))
     .confirmation($confirm)

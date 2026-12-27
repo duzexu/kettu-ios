@@ -10,22 +10,24 @@ private nonisolated struct UncheckedDiagnosticPayloads: @unchecked Sendable {
   let payloads: [MXDiagnosticPayload]
 }
 
+@available(iOS 17.0, *)
+extension CrashReports: Observable {}
+
 /// The crash reports iOS hands this app at its next launch, kept until they are sent or a week has
 /// passed: where Kettu stopped, with no messages, code or keys. Home says once that it quit.
-@Observable
 final class CrashReports: NSObject, MXMetricManagerSubscriber {
   static let shared = CrashReports()
 
   /// The kept reports, newest first.
-  private(set) var files: [URL] = []
+  @KettuTracked private(set) var files: [URL] = []
   /// A report came that the notice has not been closed for.
-  private(set) var notice = false
+  @KettuTracked private(set) var notice = false
 
   private static let seenKey = "crashNoticeSeen"
   private static let kept: TimeInterval = 7 * 24 * 3600
 
   nonisolated static var folder: URL {
-    URL.applicationSupportDirectory.appending(path: "crash-reports", directoryHint: .isDirectory)
+    URL.kettuApplicationSupportDirectory.kettuAppendingLocal(path: "crash-reports", directoryHint: .isDirectory)
   }
 
   func start() {
@@ -63,10 +65,10 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber {
     do {
       try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
       for crash in crashes {
-        let file = Self.folder.appending(path: "crash-\(Int(crash.ended.timeIntervalSince1970)).json")
+        let file = Self.folder.kettuAppendingLocal(path: "crash-\(Int(crash.ended.timeIntervalSince1970)).json")
         // iOS hands the past ones again on each launch; one kept or sent already stays as it is.
         guard Date.now.timeIntervalSince(crash.ended) < Self.kept,
-          !FileManager.default.fileExists(atPath: file.path()), !sentStamps.contains(file.lastPathComponent)
+          !FileManager.default.fileExists(atPath: file.kettuPath()), !sentStamps.contains(file.lastPathComponent)
         else { continue }
         try crash.json.write(to: file, options: .atomic)
       }

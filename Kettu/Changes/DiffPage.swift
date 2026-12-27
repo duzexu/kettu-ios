@@ -19,6 +19,10 @@ struct DiffPage: View {
   private var file: ChangedFile? { index.map { changes.files[$0] } }
 
   var body: some View {
+    observingProperties([changes.$files, changes.$diffs]) { diffContent }
+  }
+
+  @ViewBuilder private var diffContent: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         summary
@@ -35,19 +39,16 @@ struct DiffPage: View {
       }
     )
     .panelPage(Text(verbatim: FilePath.name(path)), subtitle: subtitle, gradient: false)
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Previous file", image: .chevronUp) { step(-1) }
-          .disabled((index ?? 0) == 0)
-      }
-      KettuToolbarSpacer(placement: .topBarTrailing)
-      ToolbarItem(placement: .topBarTrailing) {
-        Button("Next file", image: .chevronDown) { step(1) }
-          .disabled((index ?? changes.files.count) >= changes.files.count - 1)
-      }
+    .kettuTrailingItems(spaced: true) {
+      Button("Previous file", image: .chevronUp) { step(-1) }
+        .disabled((index ?? 0) == 0)
+        .kettuBarIcon()
+    } last: {
+      Button("Next file", image: .chevronDown) { step(1) }
+        .disabled((index ?? changes.files.count) >= changes.files.count - 1)
     }
-    .onChange(of: path, initial: true) { if let file { changes.open(file) } }
-    .sensoryFeedback(.selection, trigger: path)
+    .kettuOnChange(of: path, initial: true) { if let file { changes.open(file) } }
+    .kettuSensoryFeedback(.selection, trigger: path)
   }
 
   /// The file's folder, the commit when the change is one's, and which file of the change it is.
@@ -96,6 +97,10 @@ struct CommitDiffPage: View {
   }
 
   var body: some View {
+    observingProperties([changes.$files, changes.$loaded, changes.$failure]) { commitContent }
+  }
+
+  @ViewBuilder private var commitContent: some View {
     Group {
       if let first = changes.files.first {
         DiffPage(changes: changes, path: changes.files.first { $0.path == path }?.path ?? first.path)
@@ -122,6 +127,10 @@ private struct DiffBody: View {
   let file: ChangedFile
 
   var body: some View {
+    observingProperties([changes.$diffs, changes.$revealed]) { diffRows }
+  }
+
+  @ViewBuilder private var diffRows: some View {
     switch changes.diffs[file.path] {
     case .ready(let document):
       UnifiedDiffRows(document: document, revealed: changes.revealed[file.path] ?? []) {

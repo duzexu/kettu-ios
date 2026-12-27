@@ -3,7 +3,7 @@ import SwiftUI
 /// Face ID: requiring it to open Kettu and how long Kettu may be away before it asks again, then
 /// the answers inside Kettu that ask for it too.
 struct LockView: View {
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @AppStorage(AppLock.unlockKey) private var openKettu = false
   @AppStorage(AppLock.delayKey) private var delay = 0
   @AppStorage(AppLock.allowKey) private var beforeAllowing = false
@@ -30,7 +30,8 @@ struct LockView: View {
             } row: {
               SetRow(name(seconds)) {
                 if on {
-                  Image(icon: .check).font(Typography.icon(17, .semibold)).foregroundStyle(Palette.control)
+                  Image(icon: .check).font(Typography.icon(17, .semibold)).foregroundStyle(
+                    SurfacePalette.protected.control)
                 }
               }
             }
@@ -69,7 +70,7 @@ struct LockView: View {
     .formPage(Text(AppLock.biometryTitle))
     .kettuProtectedSurface()
     .animation(.easeInOut(duration: 0.25), value: openKettu)
-    .onChange(of: openKettu) { _, enabled in app?.lock.setEnabled(enabled) }
+    .kettuOnChange(of: openKettu) { _, enabled in app?.lock.setEnabled(enabled) }
   }
 
   private func name(_ seconds: Int) -> Text {

@@ -25,7 +25,7 @@ final class StreamBuffer<Element: Sendable>: Sendable {
     var waiter: CheckedContinuation<[Element]?, Never>?
   }
 
-  private let state = OSAllocatedUnfairLock(initialState: State())
+  private let state = KettuUnfairLock(initialState: State())
 
   func append(_ element: Element) {
     let waiter = state.withLock { state -> CheckedContinuation<[Element]?, Never>? in

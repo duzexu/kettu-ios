@@ -302,12 +302,12 @@ struct LoadTiles: View {
   private var load: HostLoad { live.load }
 
   var body: some View {
-    Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-      GridRow {
+    KettuGrid(horizontalSpacing: 10, verticalSpacing: 10) {
+      KettuGridRow {
         cpu
         memory
       }
-      GridRow {
+      KettuGridRow {
         disk
         network
       }
@@ -322,7 +322,7 @@ struct LoadTiles: View {
       lines.append(String(localized: "\(LoadText.percent(average)) on average"))
     }
     return LoadTile(icon: .cpu, name: Text("CPU"), lines: lines, detailed: detailed) {
-      Text(verbatim: LoadText.percent(load.cpu.percent))
+      Text(verbatim: LoadText.percent(load.cpu.percent)).tracking(detailed ? -0.84 : -0.72)
     } below: {
       if detailed { LimitBar(share: load.cpu.percent / 100, fill: Palette.primaryInk, height: 5) }
     } art: {
@@ -334,7 +334,7 @@ struct LoadTiles: View {
     var lines = [LoadText.memoryOf(load.memory)]
     if detailed, let state = LoadText.memoryState(load.memory.state) { lines.append(state) }
     return LoadTile(icon: .chip, name: Text("Memory (RAM)"), lines: lines, detailed: detailed) {
-      Text(verbatim: LoadText.percent(load.memory.percent))
+      Text(verbatim: LoadText.percent(load.memory.percent)).tracking(detailed ? -0.84 : -0.72)
     } below: {
       LimitBar(share: load.memory.percent / 100, fill: load.memory.level.fill(Palette.violet), height: 5)
     }
@@ -357,7 +357,7 @@ struct LoadTiles: View {
         FigureWithUnit(text: String(localized: "\(free) free (disk space)"), figure: free, detailed: detailed)
           .foregroundStyle(disk.level.ink ?? Palette.ink)
       } else {
-        Text(verbatim: LoadText.none)
+        Text(verbatim: LoadText.none).tracking(detailed ? -0.84 : -0.72)
       }
     } below: {
       if let disk { LimitBar(share: disk.usedShare, fill: disk.level.fill(Palette.ink3), height: 5) }
@@ -378,7 +378,6 @@ struct LoadTiles: View {
         rate("↑", send)
       }
       .font(Typography.scaled(detailed ? 22 : 19, .semibold, relativeTo: .title3))
-      .tracking(-0.4)
     } below: {
       EmptyView()
     }
@@ -387,8 +386,8 @@ struct LoadTiles: View {
 
   private func rate(_ arrow: String, _ text: String) -> some View {
     HStack(spacing: 4) {
-      Text(verbatim: arrow).foregroundStyle(Palette.faint)
-      Text(verbatim: text)
+      Text(verbatim: arrow).tracking(-0.4).foregroundStyle(Palette.faint)
+      Text(verbatim: text).tracking(-0.4)
     }
   }
 }
@@ -408,7 +407,7 @@ private struct FigureWithUnit: View {
     if let large = text.range(of: figure), let range = Range(large, in: shown) {
       shown[range].font = nil
       shown[range].foregroundColor = nil
-      shown[range].tracking = nil
+      shown[range].tracking = detailed ? -0.84 : -0.72
     }
     return Text(shown)
   }
@@ -446,7 +445,6 @@ struct LoadTile<Value: View, Below: View, Art: View>: View {
       .lineLimit(1)
       value
         .font(Typography.scaled(detailed ? 28 : 24, .semibold, relativeTo: .title2))
-        .tracking(detailed ? -0.84 : -0.72)
         .monospacedDigit()
         .foregroundStyle(Palette.ink)
         .lineLimit(1)

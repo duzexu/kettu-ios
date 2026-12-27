@@ -3,12 +3,16 @@ import SwiftUI
 
 /// The Marketplace's sheets: which agents get a server or skill, connecting, and adding your own.
 struct MarketSheetView: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let sheet: MarketSheet
   /// Asks for a sheet to follow this one once it closes.
   var follow: (MarketSheet) -> Void = { _ in }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     switch sheet {
     case .terminalDrift(let row): McpTerminalDriftSheet(model: model, row: row)
     case .terminalRestore(let row): McpTerminalRestoreSheet(model: model, row: row)
@@ -146,12 +150,16 @@ struct CodeTiles: View {
 
 /// Change a kept server's keys: only what is typed is sent, and the host keeps it.
 private struct KeysSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   @State private var values: [String: String] = [:]
   @Environment(\.putAway) private var putAway
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let typed = values.mapValues { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.value.isEmpty }
     VStack(alignment: .leading, spacing: 0) {
       MarketSheetHead(
@@ -187,7 +195,7 @@ private struct AgentsSheet: View {
     case skill(MarketSkill)
   }
 
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let kind: Kind
 
   private var current: MarketAgents {
@@ -198,6 +206,10 @@ private struct AgentsSheet: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let skills = if case .skill = kind { true } else { false }
     VStack(alignment: .leading, spacing: 0) {
       switch kind {
@@ -219,7 +231,7 @@ private struct AgentsSheet: View {
                 agent.name,
                 isOn: Binding(get: { current.includes(agent.id) }, set: { set(agent.id, $0, skills: skills) })
               )
-              .toggleStyle(.soft).labelsHidden()
+              .toggleStyle(.soft).kettuToggleLabelsHidden()
             } else {
               Text("Not applicable").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -264,15 +276,19 @@ private struct AgentsSheet: View {
 // MARK: Adding your own
 
 private struct AddSkillSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @State private var url = ""
   @Environment(\.putAway) private var putAway
 
   private var valid: Bool {
-    URL(string: url.trimmingCharacters(in: .whitespaces)).map { $0.host() == "github.com" } ?? false
+    URL(string: url.trimmingCharacters(in: .whitespaces)).map { $0.kettuHost() == "github.com" } ?? false
   }
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       MarketSheetHead(
         title: String(localized: "Add a skill from GitHub"),
@@ -298,7 +314,7 @@ private struct AddSkillSheet: View {
 /// A workflow someone shared: its file's address on GitHub, or a .yaml file on this iPhone; it
 /// waits for approval.
 private struct AddWorkflowSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @State private var url = ""
   @State private var busy = false
   @State private var failure: String?

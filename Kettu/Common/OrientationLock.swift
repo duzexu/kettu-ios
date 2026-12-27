@@ -37,7 +37,7 @@ enum OrientationLock {
 
   /// Resolved orientation mask returned from `UIApplicationDelegate`.
   static func supportedOrientations(for window: UIWindow?) -> UIInterfaceOrientationMask {
-    supportsFreeRotation(in: window) ? .all : allowed
+    supportsFreeRotation(in: window) ? .all : (requestedOrientation ?? allowed)
   }
 
   /// Re-evaluates supported orientations after a fold/unfold or size-class transition.
@@ -47,7 +47,8 @@ enum OrientationLock {
 
   /// Whether the active scene is currently in a landscape orientation.
   static var isLandscape: Bool {
-    activeScene?.effectiveGeometry.interfaceOrientation.isLandscape ?? false
+    if #available(iOS 16.0, *) { return activeScene?.effectiveGeometry.interfaceOrientation.isLandscape ?? false }
+    return activeScene?.interfaceOrientation.isLandscape ?? false
   }
 
   /// Unlocks landscape rotation while a viewer holds `token`.
@@ -73,6 +74,8 @@ enum OrientationLock {
     request(isLandscape ? .portrait : .landscapeRight)
   }
 
+  private static var requestedOrientation: UIInterfaceOrientationMask?
+
   private static var activeScene: UIWindowScene? {
     UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
@@ -82,6 +85,10 @@ enum OrientationLock {
 
   private static func notifyOrientationUpdate() {
     guard let scene = activeScene else { return }
+    guard #available(iOS 16.0, *) else {
+      UIViewController.attemptRotationToDeviceOrientation()
+      return
+    }
     for window in scene.windows {
       window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
     }
@@ -89,6 +96,13 @@ enum OrientationLock {
 
   private static func request(_ mask: UIInterfaceOrientationMask) {
     guard let scene = activeScene else { return }
-    scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+    if #available(iOS 16.0, *) {
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+    } else {
+      // On iOS 15 UIKit re-queries the app's supported orientations during the rotation request.
+      requestedOrientation = mask
+      defer { requestedOrientation = nil }
+      UIViewController.attemptRotationToDeviceOrientation()
+    }
   }
 }

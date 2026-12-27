@@ -70,8 +70,8 @@ struct PluginTags: View {
 
   var body: some View {
     if !tags.isEmpty {
-      MarketFlow(spacing: 5) {
-        ForEach(shown) { PluginTagChip(tag: $0) }
+      KettuFlow(.market, spacing: 5) {
+        ForEach(shown) { PluginTagChip(tag: $0).kettuFlowItem() }
       }
     }
   }
@@ -270,7 +270,7 @@ struct PluginItemsSection: View {
 
   @MainActor private func title(_ row: PluginItemRow) -> Text {
     row.kind == .command
-      ? Text(verbatim: row.title).font(Typography.mono(15, relativeTo: .body)).foregroundStyle(Palette.primaryInk)
+      ? Text(verbatim: row.title).font(Typography.mono(15, relativeTo: .body)).kettuTextColor(Palette.primaryInk)
       : Text(verbatim: row.title)
   }
 

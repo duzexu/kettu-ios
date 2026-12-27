@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 // Peer-to-peer WebRTC DataChannel signaling, anti-abuse guards, multi-STUN NAT diagnostics,
 // single-RTCPeerConnection dual-channel lifecycle (`kettu` + `kettu-data`), and exponential backoff.
@@ -23,7 +22,7 @@ public enum P2PConstants {
   /// Maximum UTF-8 byte length of a single ICE candidate string.
   public static let maxCandidateBytes = 512
   /// Timeout waiting for a DataChannel to open during a P2P punch (15 s).
-  public static let openTimeout: Duration = .seconds(15)
+  public static let openTimeout: KettuDuration = .seconds(15)
   /// Host per-device signaling rate limit: maximum offers accepted per rolling window.
   public static let rateLimitMax = 6
   /// Host per-device signaling rate-limit window (60 s).
@@ -210,7 +209,7 @@ public enum P2PValidation {
 
   /// Validates a bare `host:port` or `[ipv6]:port` entry as signed in `RegionList.stun`.
   public static func isBareStunHostPort(_ value: String) -> Bool {
-    guard value.wholeMatch(of: /^(?:[a-zA-Z0-9.-]{1,253}|\[[0-9a-fA-F:.]{2,45}\]):(\d{1,5})$/) != nil,
+    guard value.kettuWholeMatch(of: #"^(?:[a-zA-Z0-9.-]{1,253}|\[[0-9a-fA-F:.]{2,45}\]):(\d{1,5})$"#) != nil,
       let colon = value.lastIndex(of: ":"),
       let port = Int(value[value.index(after: colon)...]),
       (1...65535).contains(port)
@@ -227,13 +226,13 @@ public enum P2PValidation {
     // Allow `stun:host` without explicit port (defaults to 3478).
     if body.hasPrefix("[") && body.hasSuffix("]") {
       let inner = body.dropFirst().dropLast()
-      return (2...45).contains(inner.count) && inner.wholeMatch(of: /^[0-9a-fA-F:.]+$/) != nil
+      return (2...45).contains(inner.count) && inner.kettuWholeMatch(of: #"^[0-9a-fA-F:.]+$"#) != nil
     }
-    return body.wholeMatch(of: /^[a-zA-Z0-9.-]{1,253}$/) != nil && !body.hasPrefix(".") && !body.hasSuffix(".")
+    return body.kettuWholeMatch(of: #"^[a-zA-Z0-9.-]{1,253}$"#) != nil && !body.hasPrefix(".") && !body.hasSuffix(".")
   }
 
   private static func hasExplicitScheme(_ text: String) -> Bool {
-    text.wholeMatch(of: /^[a-zA-Z][a-zA-Z0-9+.-]*:.*$/) != nil
+    text.kettuWholeMatch(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:.*$"#) != nil
   }
 
   private static func stunHostKey(_ url: String) -> (host: String, key: String, ipv6: Bool) {
@@ -570,7 +569,7 @@ public final class DataChannelTransport: Transport {
 
   private let channel: any PeerDataChannel
   private let onCloseRelease: (@Sendable () -> Void)?
-  private let state: Mutex<State>
+  private let state: KettuMutex<State>
 
   public init(
     channel: any PeerDataChannel,
@@ -579,7 +578,7 @@ public final class DataChannelTransport: Transport {
   ) {
     self.channel = channel
     self.onCloseRelease = onClose
-    self.state = Mutex(State(closed: channel.isClosed))
+    self.state = KettuMutex(State(closed: channel.isClosed))
     channel.setBufferedAmountLowThreshold(lowWaterBytes)
     if !channel.isClosed {
       channel.setCallbacks(
@@ -691,7 +690,7 @@ public final class DataChannelTransport: Transport {
   private func startDrainPoller() {
     let task = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(16))
+        try? await Task.kettuSleep(for: .milliseconds(16))
         guard let self else { return }
         self.releaseDrained()
         let hasMore = self.state.withLock { !$0.closed && !$0.drainWaiters.isEmpty }
@@ -742,7 +741,7 @@ final class SharedPeerConnection: Sendable {
 
   let pc: any PeerConnection
   private let onAllClosed: (@Sendable () -> Void)?
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   init(pc: any PeerConnection, onAllClosed: (@Sendable () -> Void)? = nil) {
     self.pc = pc
@@ -765,7 +764,7 @@ final class SharedPeerConnection: Sendable {
   }
 
   func attach(_ channel: any PeerDataChannel) -> DataChannelTransport {
-    let keyBox = Mutex<ObjectIdentifier?>(nil)
+    let keyBox = KettuMutex<ObjectIdentifier?>(nil)
     let transport = DataChannelTransport(channel: channel) { [weak self] in
       guard let self, let key = keyBox.withLock({ $0 }) else { return }
       let shouldClosePeer = self.state.withLock { state -> Bool in
@@ -845,12 +844,12 @@ public final class PeerOffer: Sendable {
   public let id: String
   public let label: P2pChannelLabel
   private let sendMessage: @Sendable (P2pMessage) -> Void
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   public init(
     system: any PeerSystem,
     label: P2pChannelLabel = .data,
-    timeout: Duration = P2PConstants.openTimeout,
+    timeout: KettuDuration = P2PConstants.openTimeout,
     send: @escaping @Sendable (P2pMessage) -> Void
   ) {
     self.id = Self.randomAttemptId()
@@ -922,7 +921,7 @@ public final class PeerOffer: Sendable {
   /// Opens an additional ordered DataChannel over this already-connected `PeerConnection`.
   public func openChannel(
     _ label: P2pChannelLabel,
-    timeout: Duration = P2PConstants.openTimeout
+    timeout: KettuDuration = P2PConstants.openTimeout
   ) async throws -> DataChannelTransport {
     guard let shared = state.withLock({ $0.shared }), !shared.isClosed else {
       throw P2pPunchError(reason: .closed, message: "Peer connection is not open")
@@ -936,7 +935,7 @@ public final class PeerOffer: Sendable {
     if channel.isOpen {
       return shared.attach(channel)
     }
-    let done = Mutex(false)
+    let done = KettuMutex(false)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         let finish: @Sendable (Result<DataChannelTransport, any Error>) -> Void = { result in
@@ -951,7 +950,7 @@ public final class PeerOffer: Sendable {
           continuation.resume(with: result)
         }
         let timer = Task {
-          try? await Task.sleep(for: timeout)
+          try? await Task.kettuSleep(for: timeout)
           finish(.failure(P2pPunchError(reason: .timeout, message: "Timed out opening \(label.rawValue) DataChannel")))
         }
         channel.setCallbacks(
@@ -993,7 +992,7 @@ public final class PeerOffer: Sendable {
     }
   }
 
-  private func start(system: any PeerSystem, timeout: Duration) async {
+  private func start(system: any PeerSystem, timeout: KettuDuration) async {
     let stunUrls = P2PValidation.selectStunServers(await system.stunServers())
     let alreadySettled = state.withLock { $0.settled }
     guard !alreadySettled else { return }
@@ -1007,7 +1006,7 @@ public final class PeerOffer: Sendable {
     }
 
     let timerTask = Task { [weak self] in
-      guard (try? await Task.sleep(for: timeout)) != nil, let self else { return }
+      guard (try? await Task.kettuSleep(for: timeout)) != nil, let self else { return }
       let (cands, hadStun) = self.state.withLock { ($0.localCandidates, $0.hadStunServers) }
       let reason = P2PValidation.diagnoseNatFromCandidates(cands, hadStunServers: hadStun, fallback: .timeout)
       self.fail(reason, notifyPeer: true)
@@ -1237,7 +1236,7 @@ public final class PeerAnswers: Sendable {
     }
     let id: String
     let pc: any PeerConnection
-    let inner = Mutex(Inner())
+    let inner = KettuMutex(Inner())
 
     init(id: String, pc: any PeerConnection) {
       self.id = id
@@ -1254,15 +1253,15 @@ public final class PeerAnswers: Sendable {
   private let system: any PeerSystem
   private let sendMessage: @Sendable (P2pMessage) -> Void
   private let acceptChannel: @Sendable (DataChannelTransport, P2pChannelLabel) -> Void
-  private let timeout: Duration
+  private let timeout: KettuDuration
   private let maxOffersPerWindow: Int
   private let rateLimitWindowMs: Int64
   private let nowMs: @Sendable () -> Int64
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   public init(
     system: any PeerSystem,
-    timeout: Duration = P2PConstants.openTimeout,
+    timeout: KettuDuration = P2PConstants.openTimeout,
     maxOffersPerWindow: Int = P2PConstants.rateLimitMax,
     rateLimitWindowMs: Int = P2PConstants.rateLimitWindowMs,
     nowMs: @escaping @Sendable () -> Int64 = P2pBackoff.currentMs,
@@ -1370,7 +1369,7 @@ public final class PeerAnswers: Sendable {
     }
 
     let timer = Task { [weak self] in
-      guard (try? await Task.sleep(for: self?.timeout ?? P2PConstants.openTimeout)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: self?.timeout ?? P2PConstants.openTimeout)) != nil else { return }
       self?.dropPending(attempt, notify: true)
     }
     attempt.inner.withLock { $0.timer = timer }

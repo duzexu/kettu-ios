@@ -27,6 +27,10 @@ struct HostPathPage: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
+    observingProperties([host.$info]) { pathForm }
+  }
+
+  @ViewBuilder private var pathForm: some View {
     Form {
       Section {
         TextField(kind == .folder ? "Folder" : "Program", text: $typed)
@@ -97,7 +101,7 @@ struct HostPathPage: View {
         completion = nil
         return
       }
-      try? await Task.sleep(for: .milliseconds(150))
+      try? await Task.kettuSleep(for: .milliseconds(150))
       guard !Task.isCancelled else { return }
       completion = try? await host.client.completePath(typed)
     }
@@ -157,12 +161,12 @@ struct HostPathPage: View {
     case .program:
       if exact.kind == "file" && exact.executable {
         return Text("\(Image(icon: .checkCircle)) A program \(host.info.name) can run")
-          .foregroundStyle(Palette.ok)
+          .kettuTextColor(Palette.ok)
       }
       return Text("Not a program \(host.info.name) can run")
     case .folder:
       return exact.kind == "folder"
-        ? Text("\(Image(icon: .checkCircle)) A folder on \(host.info.name)").foregroundStyle(Palette.ok)
+        ? Text("\(Image(icon: .checkCircle)) A folder on \(host.info.name)").kettuTextColor(Palette.ok)
         : Text("Not a folder")
     }
   }

@@ -43,13 +43,20 @@ enum LiveAnswers {
       snapshot.previous.removeAll()
       try? file.write(snapshot)
     }
-    for activity in Activity<WaitingRequestsAttributes>.activities {
-      await activity.end(nil, dismissalPolicy: .immediate)
+    if #available(iOS 16.1, *) {
+      for activity in Activity<WaitingRequestsAttributes>.activities {
+        if #available(iOS 16.2, *) {
+          await activity.end(nil, dismissalPolicy: .immediate)
+        } else {
+          await activity.end(using: nil, dismissalPolicy: .immediate)
+        }
+      }
     }
   }
 }
 
 /// Allow once, from the Live Activity; iOS unlocks the phone for it first.
+@available(iOS 16.0, *)
 struct AllowRequestIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Allow once"
   static let isDiscoverable = false
@@ -70,6 +77,7 @@ struct AllowRequestIntent: LiveActivityIntent {
 }
 
 /// Deny, from the Live Activity, without unlocking the phone.
+@available(iOS 16.0, *)
 struct DenyRequestIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Deny"
   static let isDiscoverable = false
@@ -89,6 +97,7 @@ struct DenyRequestIntent: LiveActivityIntent {
 }
 
 /// Submits a single-select question option from the Live Activity or Lock Screen without opening the app.
+@available(iOS 16.0, *)
 struct AnswerQuestionOptionIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Answer question"
   static let isDiscoverable = false
@@ -112,6 +121,7 @@ struct AnswerQuestionOptionIntent: LiveActivityIntent {
 
 /// Immediately dismisses the current Live Activity (used on error, ended, limit, and sync-paused states)
 /// without unlocking the phone.
+@available(iOS 16.0, *)
 struct DismissActivityIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Dismiss Live Activity"
   static let isDiscoverable = false

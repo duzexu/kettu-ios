@@ -18,8 +18,12 @@ struct AttachmentTray: View {
   }
 
   var body: some View {
+    observingProperties([attachments.$items]) { tray }
+  }
+
+  @ViewBuilder private var tray: some View {
     VStack(alignment: .leading, spacing: 6) {
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll {
         HStack(spacing: 10) {
           ForEach(attachments.items.filter { $0.mention == nil }) { attachment in
             if attachment.pasted != nil {
@@ -40,7 +44,6 @@ struct AttachmentTray: View {
         .padding(.top, 8)
         .padding(.trailing, 8)
       }
-      .scrollIndicators(.hidden)
       .drawer(item: $previewing) { attachment in
         if let pasted = attachment.pasted {
           VStack(spacing: 0) {
@@ -239,15 +242,19 @@ private struct AttachmentPickers: ViewModifier {
   @Binding var choosingPhotos: Bool
   @Binding var takingPhoto: Bool
   @Binding var choosingFiles: Bool
-  @State private var photos: [PhotosPickerItem] = []
+  @State private var photos: [KettuPhotoItem] = []
 
   func body(content: Content) -> some View {
+    observingProperties([attachments?.$items]) { pickers(content) }
+  }
+
+  @ViewBuilder private func pickers(_ content: Content) -> some View {
     content
-      .photosPicker(
+      .kettuPhotosPicker(
         isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: max(1, attachments?.room ?? 1),
         matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible
       )
-      .onChange(of: photos) { _, picked in
+      .kettuOnChange(of: photos) { _, picked in
         guard !picked.isEmpty else { return }
         photos = []
         guard let attachments else { return }

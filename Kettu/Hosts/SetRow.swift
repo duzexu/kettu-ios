@@ -19,6 +19,7 @@ enum SetLead {
 
 /// A row's mark and words, for rows whose end is their own.
 struct SetLabel: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let title: Text
   var note: Text?
   var tag: Text?
@@ -39,7 +40,7 @@ struct SetLabel: View {
       Label {
         words
       } icon: {
-        Image(icon: icon).foregroundStyle(Palette.iconInk)
+        Image(icon: icon).foregroundStyle(surfaceColors.iconInk)
       }
     case .agent(let id):
       Label {
@@ -56,22 +57,30 @@ struct SetLabel: View {
     case .picture(let picture):
       HStack(spacing: 13) {
         picture
-        words.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        words.kettuSeparatorLeading()
       }
     }
   }
 
-  private var words: some View {
+  @ViewBuilder private var words: some View {
+    if #available(iOS 16.0, *) {
+      textBlock
+    } else {
+      textBlock.anchorPreference(key: SetWordsAnchor.self, value: .bounds) { $0 }
+    }
+  }
+
+  private var textBlock: some View {
     VStack(alignment: .leading, spacing: 2.5) {
       HStack(spacing: 7) {
         title.font(mono ? Typography.mono(13.5, relativeTo: .footnote) : Typography.body)
-          .foregroundStyle(danger ? Palette.danger : isEnabled ? Palette.ink : Palette.ink3)
+          .foregroundStyle(danger ? surfaceColors.danger : isEnabled ? surfaceColors.ink : surfaceColors.ink3)
           .lineLimit(mono ? 1 : typeSize.isAccessibilitySize ? nil : 2)
           .fixedSize(horizontal: false, vertical: true)
         if let tag { KindTag(tag) }
       }
       if let note {
-        note.font(Typography.facts).foregroundStyle(noteTone ?? Palette.ink3)
+        note.font(Typography.facts).foregroundStyle(noteTone ?? surfaceColors.ink3)
           .lineLimit(typeSize.isAccessibilitySize ? nil : noteLines)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -81,12 +90,74 @@ struct SetLabel: View {
   }
 }
 
+private nonisolated struct SetRowWidths {
+  static let spacing: CGFloat = 12
+  let total: CGFloat
+  let words: CGFloat
+  let end: CGFloat
+  let large: Bool
+
+  var under: Bool { large && end > total / 4 }
+  var room: CGFloat { under ? total : max(total / 2, total - words - Self.spacing) }
+  var taken: CGFloat { min(end, room) }
+  var left: CGFloat { end == 0 || under ? total : max(0, total - taken - Self.spacing) }
+  func inset(_ start: CGFloat) -> CGFloat { min(max(0, start), total - taken) }
+}
+
+private struct SetWordsAnchor: PreferenceKey {
+  static var defaultValue: Anchor<CGRect>? { nil }
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = value ?? nextValue()
+  }
+}
+
+/// iOS 15 has no Layout protocol. Measure the displayed children in place
+/// so menus, switches and actions at the end are never mounted twice.
+private struct LegacySetRow<End: View>: View {
+  let label: SetLabel
+  let end: End
+  let large: Bool
+  @Environment(\.layoutDirection) private var direction
+  @State private var total: CGFloat = 0
+  @State private var words: CGSize = .zero
+  @State private var start: CGFloat = 0
+  @State private var endWidth: CGFloat = 0
+
+  var body: some View {
+    let widths = SetRowWidths(total: total, words: words.width, end: endWidth, large: large)
+    let under = widths.under
+    ZStack(alignment: under ? .topLeading : .leading) {
+      label
+        .kettuGeometry(for: CGSize.self, of: { $0.size }) { words = $0 }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, total - widths.left)
+        .backgroundPreferenceValue(SetWordsAnchor.self) { anchor in
+          if large, let anchor {
+            GeometryReader { proxy in
+              let bounds = proxy[anchor]
+              let inset = direction == .rightToLeft ? proxy.size.width - bounds.maxX : bounds.minX
+              Color.clear.kettuOnChange(of: inset, initial: true) { _, value in start = value }
+            }
+            .allowsHitTesting(false)
+          }
+        }
+      end
+        .kettuGeometry(for: CGFloat.self, of: { $0.size.width }) { endWidth = $0 }
+        .frame(maxWidth: total > 0 ? widths.room : nil, alignment: under ? .leading : .trailing)
+        .frame(maxWidth: .infinity, alignment: under ? .leading : .trailing)
+        .padding(.leading, under ? widths.inset(start) : 0)
+        .padding(.top, under ? words.height + 6 : 0)
+    }
+    .kettuGeometry(for: CGFloat.self, of: { $0.size.width }) { total = $0 }
+  }
+}
+
 /// The words of a row beside its end: the end takes what it needs while the title keeps its line, and
 /// half the row at the most once they cannot both have it. At the accessibility text sizes a wide end
 /// goes under the words, in line with them.
+@available(iOS 16.0, *)
 private struct SetRowLayout: Layout {
   var large = false
-  private let spacing: CGFloat = 12
 
   private struct Plan {
     var words: CGRect
@@ -99,13 +170,14 @@ private struct SetRowLayout: Layout {
 
   private func arrange(_ subviews: Subviews, _ width: CGFloat?) -> Plan {
     let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
-    let total = width.flatMap { $0.isFinite ? $0 : nil } ?? ideal.reduce(spacing, +)
+    let total = width.flatMap { $0.isFinite ? $0 : nil } ?? ideal.reduce(SetRowWidths.spacing, +)
     let end = ideal[1]
-    let under = large && end > total / 4
-    let room = under ? total : max(total / 2, total - ideal[0] - spacing)
-    let taken = min(end, room)
+    let widths = SetRowWidths(total: total, words: ideal[0], end: end, large: large)
+    let under = widths.under
+    let room = widths.room
+    let taken = widths.taken
     let offer = end <= room ? ProposedViewSize.unspecified : ProposedViewSize(width: taken, height: nil)
-    let left = end == 0 || under ? total : max(0, total - taken - spacing)
+    let left = widths.left
     let words = subviews[0].sizeThatFits(ProposedViewSize(width: left, height: nil))
     let tall = end == 0 ? 0 : subviews[1].sizeThatFits(offer).height
     guard under else {
@@ -119,7 +191,7 @@ private struct SetRowLayout: Layout {
       subviews[0].dimensions(in: ProposedViewSize(width: left, height: nil))[explicit: .listRowSeparatorLeading] ?? 0
     return Plan(
       words: CGRect(x: 0, y: 0, width: left, height: words.height),
-      end: CGRect(x: min(max(0, start), total - taken), y: words.height + 6, width: taken, height: tall), offer: offer,
+      end: CGRect(x: widths.inset(start), y: words.height + 6, width: taken, height: tall), offer: offer,
       size: CGSize(width: total, height: words.height + 6 + tall))
   }
 
@@ -145,6 +217,7 @@ private struct SetRowLayout: Layout {
 
 /// A row: its words, then what stands at its end.
 struct SetRow<End: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let label: SetLabel
   @ViewBuilder var end: End
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -159,12 +232,19 @@ struct SetRow<End: View>: View {
   }
 
   var body: some View {
-    SetRowLayout(large: typeSize.isAccessibilitySize) {
-      label
-      HStack(spacing: 0) { end }
-        .font(Typography.scaled(15, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink2)
-        .lineLimit(1)
+    let value = HStack(spacing: 0) { end }
+      .font(Typography.scaled(15, relativeTo: .subheadline))
+      .foregroundStyle(surfaceColors.ink2)
+      .lineLimit(1)
+    Group {
+      if #available(iOS 16.0, *) {
+        SetRowLayout(large: typeSize.isAccessibilitySize) {
+          label
+          value
+        }
+      } else {
+        LegacySetRow(label: label, end: value, large: typeSize.isAccessibilitySize)
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
@@ -182,6 +262,7 @@ extension SetRow where End == SetValue {
 
 /// A row's value: 15 points in the secondary gray, or in the code face, cut in the middle.
 struct SetValue: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let text: Text?
   var mono = false
 
@@ -189,7 +270,7 @@ struct SetValue: View {
     if let text {
       text
         .font(mono ? Typography.mono(13.5, relativeTo: .footnote) : Typography.scaled(15, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink2)
+        .foregroundStyle(surfaceColors.ink2)
         .lineLimit(1)
         .truncationMode(mono ? .middle : .tail)
         .monospacedDigit()
@@ -199,8 +280,9 @@ struct SetValue: View {
 
 /// The chevron of a row that leads on.
 struct SetChevron: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var body: some View {
-    Image(icon: .chevronRight).font(Typography.icon(14, .semibold)).foregroundStyle(Palette.faint)
+    Image(icon: .chevronRight).font(Typography.icon(14, .semibold)).foregroundStyle(surfaceColors.faint)
       .accessibilityHidden(true)
   }
 }
@@ -345,6 +427,7 @@ struct SetDanger: View {
 
 /// A group's label with how many it holds and a small action at its end.
 struct SetHead<End: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let title: Text
   var count: Int?
   @ViewBuilder var end: End
@@ -353,7 +436,7 @@ struct SetHead<End: View>: View {
     HStack(spacing: 6) {
       title
       if let count {
-        Text(count, format: .number).monospacedDigit().fontWeight(.regular).foregroundStyle(Palette.faint)
+        Text(count, format: .number).monospacedDigit().fontWeight(.regular).foregroundStyle(surfaceColors.faint)
       }
       Spacer(minLength: 8)
       end.lineLimit(1)
@@ -400,6 +483,10 @@ struct SetHero<Mark: View, End: View>: View {
   @ViewBuilder var end: End
 
   var body: some View {
+    observingProperties([host?.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 13) {
       let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
       mark
@@ -464,6 +551,7 @@ struct SetLeadText: View {
 
 /// How full something is: a six point bar, with a tick at how far its time has gone (`.tb`).
 struct SetPaceBar: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let fraction: Double
   var pace: Double?
   var tone: Color = Palette.limitOk
@@ -477,9 +565,9 @@ struct SetPaceBar: View {
         }
         .overlay(alignment: .leading) {
           if let pace {
-            RoundedRectangle(cornerRadius: 1).fill(Palette.ink)
+            RoundedRectangle(cornerRadius: 1).fill(surfaceColors.ink)
               .frame(width: 2, height: height * 2)
-              .background { RoundedRectangle(cornerRadius: 2).fill(Palette.card).padding(-1.5) }
+              .background { RoundedRectangle(cornerRadius: 2).fill(surfaceColors.card).padding(-1.5) }
               .offset(x: geo.size.width * min(max(pace, 0), 1) - 1)
           }
         }
@@ -517,18 +605,15 @@ struct SetField<Trail: View>: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    let layout =
-      typeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
-    layout {
+    KettuAdaptiveStack(vertical: typeSize.isAccessibilitySize, rowSpacing: 12, columnSpacing: 4) {
       name.font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink2)
         .frame(width: typeSize.isAccessibilitySize ? nil : 88, alignment: .leading)
       HStack(spacing: 8) {
         Group {
           if secret {
-            SecureField(text: $text, prompt: prompt.foregroundStyle(Palette.faint)) { name }
+            SecureField(text: $text, prompt: prompt.kettuTextColor(Palette.faint)) { name }
           } else {
-            TextField(text: $text, prompt: prompt.foregroundStyle(Palette.faint)) { name }
+            TextField(text: $text, prompt: prompt.kettuTextColor(Palette.faint)) { name }
           }
         }
         .focused($focused)
@@ -670,7 +755,7 @@ struct SetAnswerStyle: ButtonStyle {
       }
       .contentShape(shape)
       .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : 0.45)
-      .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, now in now }
+      .kettuSensoryFeedback(.lightImpact, trigger: configuration.isPressed) { _, now in now }
   }
 }
 
@@ -708,12 +793,18 @@ struct SetFieldCard<Content: View>: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    VStack(spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 14) }
-          row.padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 48)
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 14) }
+              row.padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 48)
+            }
+          }
         }
+      } else {
+        LegacyCardRows(inset: 14, horizontal: 14, vertical: 9, minimum: 48, spacing: 0.5) { content }
       }
     }
     .background { Color.clear.raised(.card, in: shape) }
@@ -774,7 +865,7 @@ struct TextDrawer: View {
     VStack(spacing: 0) {
       DrawerBar(title: title)
       SetFieldCard {
-        TextField(text: $text, prompt: Text(verbatim: prompt).foregroundStyle(Palette.faint)) { title }
+        TextField(text: $text, prompt: Text(verbatim: prompt).kettuTextColor(Palette.faint)) { title }
           .font(mono ? Typography.mono(14.5, relativeTo: .callout) : Typography.body)
           .foregroundStyle(Palette.ink)
           .textInputAutocapitalization(mono ? .never : .sentences)

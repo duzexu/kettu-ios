@@ -29,9 +29,14 @@ enum TerminalPalette {
   static let lockVeil = Color(light: 0xFFFFFF, 0.30, dark: 0x000000, 0.30)
 
   /// Puts the active theme's terminal colors on a terminal for its current appearance.
-  static func apply(to view: TerminalView) {
+  static func apply(to view: TerminalView, legacyProtected: Bool = false) {
     let isDark = view.traitCollection.userInterfaceStyle == .dark
-    let protected = view.traitCollection[KettuProtectedSurfaceTrait.self]
+    let protected: Bool
+    if #available(iOS 17.0, *) {
+      protected = view.traitCollection[KettuProtectedSurfaceTrait.self]
+    } else {
+      protected = legacyProtected
+    }
 
     let ansi: [SwiftTerm.Color] = zip(ansiTokens, darkANSI).map { token, fallbackHex in
       if !protected, let rgba = PaletteThemeOverrides.shared.override(for: [token], dark: isDark) {

@@ -29,6 +29,10 @@ struct NamedMedia: View {
   }
 
   var body: some View {
+    observingReads { mediaContent }
+  }
+
+  @ViewBuilder private var mediaContent: some View {
     if let projectPath = model.folder ?? model.projectPath {
       let entries: [ResolvedEntry] = references.compactMap { reference in
         guard let item = MediaItem(path: reference.path, projectPath: projectPath, sessionId: model.id) else {
@@ -56,14 +60,13 @@ struct NamedMedia: View {
     let pictures = entries.filter { $0.item.kind != .video }
     // Several pictures of one passage sit side by side at one height, as a row to scroll.
     if pictures.count > 1 {
-      ScrollView(.horizontal, showsIndicators: false) {
+      KettuHorizontalScroll(unclipped: true) {
         HStack(alignment: .top, spacing: 8) {
           ForEach(pictures) { entry in
             InlineMedia(item: entry.item, origin: entry.origin, model: model, rowHeight: Self.rowHeight)
           }
         }
       }
-      .scrollClipDisabled()
     }
     ForEach(pictures.count > 1 ? entries.filter { $0.item.kind == .video } : entries) { entry in
       InlineMedia(item: entry.item, origin: entry.origin, model: model)
@@ -108,6 +111,10 @@ private struct QuietMediaStrip: View {
   }
 
   var body: some View {
+    observingReads { mediaContent }
+  }
+
+  @ViewBuilder private var mediaContent: some View {
     let visible = items.compactMap { item -> (item: MediaItem, outcome: Outcome)? in
       guard let outcome = loaded[item.source], !outcome.isHidden else { return nil }
       return (item, outcome)
@@ -123,7 +130,7 @@ private struct QuietMediaStrip: View {
       if !visible.isEmpty {
         VStack(alignment: .leading, spacing: 8) {
           if pictures.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
+            KettuHorizontalScroll(unclipped: true) {
               HStack(alignment: .top, spacing: 8) {
                 ForEach(pictures, id: \.item.id) { entry in
                   if case .image(let image, _) = entry.outcome {
@@ -133,7 +140,6 @@ private struct QuietMediaStrip: View {
                 }
               }
             }
-            .scrollClipDisabled()
           } else if let only = pictures.first, case .image(let image, _) = only.outcome {
             InlineMedia.PictureButton(item: only.item, image: image, model: model, rowHeight: nil)
           }
@@ -162,7 +168,7 @@ private struct QuietMediaStrip: View {
     ) {
       await loadAll()
     }
-    .onChange(of: fileMediaGeneration) { _, _ in
+    .kettuOnChange(of: fileMediaGeneration) { _, _ in
       guard items.contains(where: \.isMutableFile) else { return }
       refreshGeneration &+= 1
     }
@@ -173,7 +179,7 @@ private struct QuietMediaStrip: View {
         refreshGeneration &+= 1
       }
     }
-    .onChange(of: model.host.state.isConnected) { _, isConnected in
+    .kettuOnChange(of: model.host.state.isConnected) { _, isConnected in
       guard isConnected else { return }
       // 主机恢复连接后，仅重试此前因离线或瞬时传输错误未完成加载且不在途的条目。
       let retrySources = items.map(\.source).filter { loaded[$0] == nil && !inFlight.contains($0) }
@@ -322,6 +328,10 @@ struct InlineMedia: View {
   }
 
   var body: some View {
+    observingReads { mediaContent }
+  }
+
+  @ViewBuilder private var mediaContent: some View {
     Group {
       if item.kind == .video {
         VideoPoster(item: item, model: model)
@@ -330,7 +340,7 @@ struct InlineMedia: View {
           .task(id: LoadKey(id: item.id, attempt: attempt, scale: displayScale, refreshGeneration: refreshGeneration)) {
             await load()
           }
-          .onChange(of: fileMediaGeneration) { _, _ in
+          .kettuOnChange(of: fileMediaGeneration) { _, _ in
             guard item.isMutableFile else { return }
             refreshGeneration &+= 1
           }
@@ -343,7 +353,7 @@ struct InlineMedia: View {
             else { return }
             refreshGeneration &+= 1
           }
-          .onChange(of: model.host.state.isConnected) { _, isConnected in
+          .kettuOnChange(of: model.host.state.isConnected) { _, isConnected in
             // 主机恢复连接后，自动重试此前因离线或传输异常失败的显式图片。
             if isConnected, case .failed(let failure, _) = state, failure == nil {
               attempt += 1
@@ -512,11 +522,7 @@ struct SentAttachments: View {
     )
     let visibleAttachments = attachments.prefix(plan.visibleCount)
     let fallbackWidth = CGFloat(SentAttachmentsLayout.rowWidth(columns: plan.columns))
-    TrailingWrapLayout(
-      spacing: Self.tileSpacing,
-      lineSpacing: Self.tileSpacing,
-      fallbackMaxWidth: fallbackWidth
-    ) {
+    KettuFlow(.attachments(fallbackWidth: fallbackWidth), spacing: Self.tileSpacing) {
       ForEach(visibleAttachments, id: \.id) { attachment in
         Group {
           if let item = MediaItem(attachment: attachment, sessionId: model.id) {
@@ -532,13 +538,14 @@ struct SentAttachments: View {
         }
         .contentShape(.contextMenuPreview, Self.tileShape)
         .optionalContextMenu(contextMenu)
+        .kettuFlowItem()
       }
       if plan.overflowCount > 0 {
-        moreTile(remaining: plan.overflowCount)
+        moreTile(remaining: plan.overflowCount).kettuFlowItem()
       }
     }
     .frame(maxWidth: .infinity, alignment: .trailing)
-    .onGeometryChange(for: CGFloat.self) { proxy in
+    .kettuGeometry(for: CGFloat.self) { proxy in
       GeometrySafety.nonNegativeFinite(proxy.size.width)
     } action: { next in
       guard next > 0 else { return }
@@ -638,7 +645,8 @@ struct SentAttachments: View {
 
 /// Right-aligned multi-row wrapping layout that packs items left-to-right per row while anchoring
 /// every row flush to the trailing edge without ever exceeding a finite proposed width.
-private struct TrailingWrapLayout: Layout {
+@available(iOS 16.0, *)
+struct TrailingWrapLayout: Layout {
   var spacing: CGFloat = CGFloat(SentAttachmentsLayout.tileSpacing)
   var lineSpacing: CGFloat = CGFloat(SentAttachmentsLayout.tileSpacing)
   var fallbackMaxWidth: CGFloat? = nil

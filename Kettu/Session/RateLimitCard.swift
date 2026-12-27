@@ -17,7 +17,7 @@ struct RateLimitCard: View {
   let session: SessionView
   let resolved: Resolved
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var continuesAt: Double?
   @State private var cancellingContinue = false
   @State private var confirmingReset = false
@@ -85,6 +85,10 @@ struct RateLimitCard: View {
   }
 
   var body: some View {
+    observingProperties([model.$summary, model.host.$agents, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     TimelineView(.periodic(from: .now, by: 30)) { context in
       let now = context.date.timeIntervalSince1970 * 1000
       let activeContinue = continuesAt.flatMap { $0 > now ? $0 : nil }

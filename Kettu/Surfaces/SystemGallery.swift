@@ -44,24 +44,33 @@
     }
 
     private static func startActivities(_ states: [String], now: Double) async {
+      guard #available(iOS 16.1, *) else { return }
       for activity in Activity<WaitingRequestsAttributes>.activities {
-        await activity.end(nil, dismissalPolicy: .immediate)
+        if #available(iOS 16.2, *) {
+          await activity.end(nil, dismissalPolicy: .immediate)
+        } else {
+          await activity.end(using: nil, dismissalPolicy: .immediate)
+        }
       }
       for activity in Activity<FollowAttributes>.activities {
-        await activity.end(nil, dismissalPolicy: .immediate)
+        if #available(iOS 16.2, *) {
+          await activity.end(nil, dismissalPolicy: .immediate)
+        } else {
+          await activity.end(using: nil, dismissalPolicy: .immediate)
+        }
       }
       for state in states {
         if let (what, now) = followed(state) {
-          _ = try? Activity.request(attributes: what, content: ActivityContent(state: now, staleDate: nil))
+          _ = try? Activity.kettuRequest(attributes: what, content: KettuActivityContent(state: now, staleDate: nil))
           continue
         }
         let isStale = state == "paused"
         guard let content = content(state, now: now) else { continue }
         let attributes = WaitingRequestsAttributes(sealed: sealed(["kind": "activity"], now: now))
         do {
-          _ = try Activity.request(
+          _ = try Activity.kettuRequest(
             attributes: attributes,
-            content: ActivityContent(
+            content: KettuActivityContent(
               state: .init(sealed: sealed(content, now: now)),
               staleDate: isStale ? Date.now.addingTimeInterval(-60) : nil))
         } catch {

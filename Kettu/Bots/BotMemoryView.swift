@@ -16,7 +16,7 @@ struct BotMemoryView: View {
   @State private var pendingDelete: MemoryEntry?
   @State private var busyProposalId: String?
   @State private var failure: String?
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
 
   private var memory: HostMemory { HostMemory.of(host) }
   private var scope: MemoryScope { .bot(bot.id) }
@@ -58,6 +58,12 @@ struct BotMemoryView: View {
   }
 
   var body: some View {
+    observingProperties([memory.$overview, memory.$layers, host.$agents, host.$botMemoryProposals, host.$state]) {
+      observingReads { memoryContent }
+    }
+  }
+
+  @ViewBuilder private var memoryContent: some View {
     List {
       if botStatus.isExternal { externalSource }
       if botStatus.isDegraded {
@@ -94,14 +100,14 @@ struct BotMemoryView: View {
       }
     }
     .botList()
-    .navigationDestination(item: $editingEntryId) { entryId in
+    .kettuNavigationDestination(item: $editingEntryId) { entryId in
       MemoryEntryPage(host: host, scope: scope, id: entryId, startEditing: true)
     }
-    .navigationDestination(item: $openedEntryId) { entryId in
+    .kettuNavigationDestination(item: $openedEntryId) { entryId in
       BotMemoryEntryView(host: host, bot: bot, entryId: entryId)
     }
     .sheet(isPresented: $addingMemory) {
-      NavigationStack {
+      KettuNavigationStack {
         MemoryEntryPage(host: host, scope: scope, id: nil)
       }
     }
@@ -179,7 +185,7 @@ struct BotMemoryView: View {
       if entries.isEmpty {
         noMatch
       } else {
-        ForEach(entries) { entryRow($0) }
+        ForEach(entries) { item in observingReads { entryRow(item) } }
         if trimmedQuery.isEmpty && memory.hasMore(scope) {
           loadMoreButton(loading: memory.isLoadingMore(scope)) {
             Task { await memory.loadMore(scope) }
@@ -228,7 +234,7 @@ struct BotMemoryView: View {
     } else if externalSearch.items.isEmpty {
       noMatch
     } else {
-      ForEach(externalSearch.items) { entryRow($0) }
+      ForEach(externalSearch.items) { item in observingReads { entryRow(item) } }
       if externalSearch.hasMore {
         loadMoreButton(loading: externalSearch.loadingMore) {
           Task { await loadMoreExternalSearch() }
@@ -343,7 +349,7 @@ struct BotMemoryView: View {
     externalSearch.loading = true
     externalSearch.error = nil
     if !immediate {
-      try? await Task.sleep(for: .milliseconds(300))
+      try? await Task.kettuSleep(for: .milliseconds(300))
       guard !Task.isCancelled else { return }
     }
     do {
@@ -418,7 +424,7 @@ struct BotMemoryEntryView: View {
   let bot: BotView
   let entryId: String
 
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @Environment(\.dismiss) private var dismiss
 
   @State private var editing = false
@@ -443,6 +449,12 @@ struct BotMemoryEntryView: View {
   }
 
   var body: some View {
+    observingProperties([memory.$overview, memory.$layers, memory.$singleEntries, host.$agents, host.$state]) {
+      entryContent
+    }
+  }
+
+  @ViewBuilder private var entryContent: some View {
     Group {
       if let entry {
         let canEdit = memory.canUpdate(.bot, entry: entry)
@@ -532,17 +544,15 @@ struct BotMemoryEntryView: View {
         }
         .deskForm()
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
+        .kettuToolbarItem(placement: .topBarTrailing) {
           if canEdit {
-            ToolbarItem(placement: .topBarTrailing) {
-              Button("Edit") {
-                editing = true
-              }
-              .disabled(!online)
+            Button("Edit") {
+              editing = true
             }
+            .disabled(!online)
           }
         }
-        .navigationDestination(isPresented: $editing) {
+        .kettuNavigationDestination(isPresented: $editing) {
           MemoryEntryPage(host: host, scope: scope, id: entry.id, startEditing: true)
         }
         .alert("Delete \u{201C}\(entry.title)\u{201D}?", isPresented: $confirmDelete) {
@@ -563,7 +573,7 @@ struct BotMemoryEntryView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Palette.desk.ignoresSafeArea())
       } else if let error = fetchError {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("Something went wrong", image: .alert)
         } description: {
           Text("Memory could not be read: \(error)")
@@ -573,7 +583,7 @@ struct BotMemoryEntryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.desk.ignoresSafeArea())
       } else {
-        ContentUnavailableView("This memory entry is no longer here.", image: .idea)
+        KettuUnavailableView("This memory entry is no longer here.", image: .idea)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Palette.desk.ignoresSafeArea())
       }

@@ -26,39 +26,41 @@ struct IdleBotsSheet: View {
   @State private var failure: String?
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       Form {
         Section {
           ForEach(items) { item in
-            let picked = selectedIds.contains(item.id)
-            Button {
-              if picked { selectedIds.remove(item.id) } else { selectedIds.insert(item.id) }
-            } label: {
-              HStack(spacing: 12) {
-                Image(icon: picked ? .checkCircle : .circle)
-                  .font(Typography.icon(19))
-                  .foregroundStyle(picked ? Palette.danger : Palette.ink3)
-                BotAvatarView(
-                  avatar: item.bot.avatar,
-                  size: 36,
-                  isPrivate: item.bot.isPrivate,
-                  host: item.host,
-                  botId: item.bot.id,
-                  fallbackName: item.bot.name
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(verbatim: item.bot.name)
-                    .font(Typography.scaled(15, .medium, relativeTo: .callout))
-                    .foregroundStyle(Palette.ink)
-                  Text(verbatim: "\(item.host.displayName) · \(lastActiveLabel(item.bot))")
-                    .font(Typography.facts)
-                    .foregroundStyle(Palette.ink3)
+            observingReads {
+              let picked = selectedIds.contains(item.id)
+              Button {
+                if picked { selectedIds.remove(item.id) } else { selectedIds.insert(item.id) }
+              } label: {
+                HStack(spacing: 12) {
+                  Image(icon: picked ? .checkCircle : .circle)
+                    .font(Typography.icon(19))
+                    .foregroundStyle(picked ? Palette.danger : Palette.ink3)
+                  BotAvatarView(
+                    avatar: item.bot.avatar,
+                    size: 36,
+                    isPrivate: item.bot.isPrivate,
+                    host: item.host,
+                    botId: item.bot.id,
+                    fallbackName: item.bot.name
+                  )
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.bot.name)
+                      .font(Typography.scaled(15, .medium, relativeTo: .callout))
+                      .foregroundStyle(Palette.ink)
+                    Text(verbatim: "\(item.host.displayName) · \(lastActiveLabel(item.bot))")
+                      .font(Typography.facts)
+                      .foregroundStyle(Palette.ink3)
+                  }
+                  Spacer(minLength: 6)
                 }
-                Spacer(minLength: 6)
+                .contentShape(Rectangle())
               }
-              .contentShape(Rectangle())
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
           }
         } header: {
           Text("Idle for 30+ days")
@@ -95,6 +97,7 @@ struct IdleBotsSheet: View {
           .disabled(working)
         }
       }
+      .kettuQuietListRows()
       .navigationTitle("Clean up idle Bots")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {

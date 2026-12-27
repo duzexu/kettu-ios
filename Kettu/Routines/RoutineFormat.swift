@@ -64,7 +64,7 @@ enum RoutineFormat {
   static func spent(_ ms: Double) -> String {
     let seconds = max(0, ms / 1000)
     if seconds < 60 { return String(localized: "\(Int(seconds)) s") }
-    return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    return KettuTimeText.units(seconds, allowed: [.hours, .minutes], width: .abbreviated)
   }
 
   // MARK: Schedules

@@ -29,8 +29,8 @@ public enum SiteIcon {
   /// domain when the host is a subdomain of it. Empty for links whose host is not allowed.
   public static func sites(of link: URL) -> [String] {
     guard let scheme = link.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return [] }
-    guard link.user(percentEncoded: true) == nil, link.password(percentEncoded: true) == nil else { return [] }
-    guard let rawHost = link.host(percentEncoded: true), let host = normalizedHost(rawHost),
+    guard link.kettuEncodedUser() == nil, link.kettuEncodedPassword() == nil else { return [] }
+    guard let rawHost = link.kettuHost(percentEncoded: true), let host = normalizedHost(rawHost),
       let registrable = registrableDomain(ofNormalizedHost: host)
     else { return [] }
     return registrable == host ? [host] : [host, registrable]

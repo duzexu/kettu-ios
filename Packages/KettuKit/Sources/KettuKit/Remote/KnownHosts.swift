@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Synchronization
 import os
 
 /// Per-host relay route override controlling how this device routes to a host across
@@ -189,11 +188,11 @@ public final class KnownHostStore: Sendable {
   }
 
   public let file: URL
-  private let state: Mutex<[KnownHost]>
+  private let state: KettuMutex<[KnownHost]>
 
   /// `known-hosts.json` in the app's Application Support folder.
   public static var defaultFile: URL {
-    URL.applicationSupportDirectory.appending(path: "known-hosts.json")
+    URL.kettuApplicationSupportDirectory.kettuAppendingLocal(path: "known-hosts.json")
   }
 
   public init(file: URL = KnownHostStore.defaultFile) {
@@ -206,7 +205,7 @@ public final class KnownHostStore: Sendable {
         Logger.remote.error("known-hosts.json is invalid: \(error.localizedDescription)")
       }
     }
-    state = Mutex(hosts)
+    state = KettuMutex(hosts)
   }
 
   public var hosts: [KnownHost] { state.withLock { $0 } }

@@ -1,5 +1,4 @@
 import KettuKit
-import Observation
 import SwiftUI
 import UIKit
 
@@ -11,29 +10,28 @@ import UIKit
 /// `KeyboardInsetSpacer` replaces SwiftUI's implicit keyboard safe-area avoidance on screens with
 /// `List` + `.safeAreaInset(edge: .bottom)` + `PlainTextEditor`, avoiding stale keyboard gaps left
 /// behind after interactive scroll dismissal or rapid streaming relayouts.
-@Observable
 final class KeyboardInsetObserver {
   /// Additional bottom inset in points above the container's hardware bottom safe area.
-  private(set) var bottomInset: CGFloat = 0
+  @KettuTracked private(set) var bottomInset: CGFloat = 0
   /// Whether a docked keyboard is currently occupying space above the bottom safe area.
-  private(set) var isVisible = false
+  @KettuTracked private(set) var isVisible = false
   /// 键盘收起时底部悬浮栏向硬件底部安全区下沉的距离（pt）；仅在窗口挂载或屏幕旋转/安全区变化时更新，
   /// 键盘动画期间保持不变，避免引发外层容器额外重组。
-  private(set) var bottomSafeAreaSink: CGFloat = 0
+  @KettuTracked private(set) var bottomSafeAreaSink: CGFloat = 0
 
-  @ObservationIgnored private var state = KeyboardInsetState()
-  @ObservationIgnored private weak var anchorView: KeyboardInsetAnchorView?
-  @ObservationIgnored private let bridge = NotificationBridge()
-  @ObservationIgnored private var publishedInset: CGFloat = 0
-  @ObservationIgnored private var publishedVisible = false
-  @ObservationIgnored private var publishedBottomSink: CGFloat = 0
-  @ObservationIgnored private var targetBottomSink: CGFloat = 0
-  @ObservationIgnored private var hasPendingPublish = false
-  @ObservationIgnored private var pendingPublishAnimation: KeyboardInsetAnimation = .immediate
-  @ObservationIgnored private var deferredReconcileTask: Task<Void, Never>?
-  @ObservationIgnored private var scrollRevealTask: Task<Void, Never>?
+  private var state = KeyboardInsetState()
+  private weak var anchorView: KeyboardInsetAnchorView?
+  private let bridge = NotificationBridge()
+  private var publishedInset: CGFloat = 0
+  private var publishedVisible = false
+  private var publishedBottomSink: CGFloat = 0
+  private var targetBottomSink: CGFloat = 0
+  private var hasPendingPublish = false
+  private var pendingPublishAnimation: KeyboardInsetAnimation = .immediate
+  private var deferredReconcileTask: Task<Void, Never>?
+  private var scrollRevealTask: Task<Void, Never>?
   /// 已挂接完成回调的模态转场协调器标识，避免重复注册同一个关闭动画回调。
-  @ObservationIgnored private var observedDismissCoordinatorID: ObjectIdentifier?
+  private var observedDismissCoordinatorID: ObjectIdentifier?
 
   init() {
     bridge.owner = self
@@ -188,12 +186,12 @@ final class KeyboardInsetObserver {
     deferredReconcileTask?.cancel()
     deferredReconcileTask = Task { @MainActor [weak self] in
       if delayMilliseconds > 0 {
-        try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+        try? await Task.kettuSleep(for: .milliseconds(delayMilliseconds))
       }
       guard !Task.isCancelled, let self else { return }
       self.reconcileNow()
       guard retryIfStillHidden, !self.state.isKeyboardVisible else { return }
-      try? await Task.sleep(for: .milliseconds(240))
+      try? await Task.kettuSleep(for: .milliseconds(240))
       guard !Task.isCancelled else { return }
       self.reconcileNow()
     }
@@ -497,7 +495,7 @@ final class KeyboardInsetObserver {
     scrollRevealTask?.cancel()
     scrollRevealTask = Task { @MainActor [weak self] in
       if delayMilliseconds > 0 {
-        try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+        try? await Task.kettuSleep(for: .milliseconds(delayMilliseconds))
       }
       guard !Task.isCancelled, let self else { return }
       self.scrollFocusedInputAboveKeyboardIfNeeded()
@@ -770,7 +768,8 @@ final class KeyboardInsetAnchorView: UIView {
     accessibilityElementsHidden = true
 
     keyboardLayoutGuide.followsUndockedKeyboard = false
-    keyboardLayoutGuide.usesBottomSafeArea = false
+    // Earlier guides include the bottom safe area. KeyboardInsetState already subtracts it.
+    if #available(iOS 17.0, *) { keyboardLayoutGuide.usesBottomSafeArea = false }
 
     guideSpacer.backgroundColor = .clear
     guideSpacer.isUserInteractionEnabled = false
@@ -884,6 +883,10 @@ struct KeyboardInsetSpacer: View {
   var fill: Color = Palette.app
 
   var body: some View {
+    observingProperties([observer.$bottomInset, observer.$isVisible]) { spacer }
+  }
+
+  @ViewBuilder private var spacer: some View {
     let height = CGFloat(
       KeyboardInsetState.effectiveSpacerHeight(
         keyboardInset: Double(observer.bottomInset),
@@ -934,6 +937,10 @@ struct KeyboardSafeBottomBar<Content: View>: View {
   }
 
   var body: some View {
+    observingProperties([observer.$bottomSafeAreaSink]) { bar }
+  }
+
+  @ViewBuilder private var bar: some View {
     let bottomSink = observer.bottomSafeAreaSink
     VStack(spacing: 0) {
       content()
@@ -970,6 +977,10 @@ struct KeyboardBottomPadding: ViewModifier {
   let base: CGFloat
 
   func body(content: Content) -> some View {
+    observingProperties([observer.$bottomSafeAreaSink, observer.$bottomInset, observer.$isVisible]) { padded(content) }
+  }
+
+  @ViewBuilder private func padded(_ content: Content) -> some View {
     let bottomSink = observer.bottomSafeAreaSink
     let spacerHeight = CGFloat(
       KeyboardInsetState.effectiveSpacerHeight(
@@ -989,11 +1000,15 @@ struct KeyboardShowFollow: View {
   let onShow: () -> Void
 
   var body: some View {
+    observingProperties([observer.$isVisible]) { visibility }
+  }
+
+  @ViewBuilder private var visibility: some View {
     Color.clear
       .frame(width: 0, height: 0)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
-      .onChange(of: observer.isVisible) { wasVisible, isVisible in
+      .kettuOnChange(of: observer.isVisible) { wasVisible, isVisible in
         if !wasVisible && isVisible { onShow() }
       }
   }

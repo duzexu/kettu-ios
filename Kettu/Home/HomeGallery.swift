@@ -47,7 +47,7 @@
         Task { @MainActor in
           for _ in 0..<120 {
             if !app.requests.items(in: app).isEmpty { break }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.kettuSleep(for: .milliseconds(100))
           }
           app.openNeeds()
         }
@@ -56,7 +56,7 @@
         Task { @MainActor in
           for _ in 0..<120 {
             if app.agentInbox.item(hostId: "gallery-macbook", itemId: "msg-pick") != nil { break }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.kettuSleep(for: .milliseconds(100))
           }
           app.open(.inboxDetail(.message(hostId: "gallery-macbook", itemId: "msg-pick")))
         }
@@ -65,7 +65,7 @@
         Task { @MainActor in
           for _ in 0..<120 {
             if app.agentInbox.item(hostId: "gallery-macbook", itemId: "msg-handoff") != nil { break }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.kettuSleep(for: .milliseconds(100))
           }
           app.open(.inboxDetail(.message(hostId: "gallery-macbook", itemId: "msg-handoff")))
         }

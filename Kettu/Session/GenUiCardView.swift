@@ -10,7 +10,7 @@ struct GenUiCardView: View {
   let entry: GenUiEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var draftState: GenUiState
   @State private var busy = false
   @State private var errorMessage: String?
@@ -46,6 +46,10 @@ struct GenUiCardView: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$state]) { cardContent }
+  }
+
+  @ViewBuilder private var cardContent: some View {
     Group {
       if entry.isSettled {
         settledBar
@@ -53,7 +57,7 @@ struct GenUiCardView: View {
         activeCard
       }
     }
-    .onChange(of: entry.state) { _, nextRemote in
+    .kettuOnChange(of: entry.state) { _, nextRemote in
       // Sync local state when the agent updates the card in place via `render_ui(id, patchState)`.
       if draftState != nextRemote {
         draftState = nextRemote
@@ -332,7 +336,7 @@ struct GenUiCardView: View {
     saveTask?.cancel()
     guard connected else { return }
     saveTask = Task {
-      try? await Task.sleep(for: .milliseconds(400))
+      try? await Task.kettuSleep(for: .milliseconds(400))
       guard !Task.isCancelled else { return }
       await model.genUiSaveState(entryId: entry.id, state: nextState)
     }

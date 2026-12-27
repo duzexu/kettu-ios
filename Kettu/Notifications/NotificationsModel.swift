@@ -1,4 +1,5 @@
 import ActivityKit
+import Combine
 import KettuKit
 import Observation
 import UIKit
@@ -6,13 +7,47 @@ import UserNotifications
 import WidgetKit
 import os
 
+@available(iOS 17.0, *)
+extension NotificationsModel: Observable {}
+
 /// This device's notifications from its hosts: the APNs token and the Live Activity's, sent with
 /// each host's choices to every host whose welcome offers `Push.feature`, the keys that check what
 /// the hosts send, kept where the extensions read them, and the notifications on screen that no
 /// longer apply, cleared.
-@Observable
-final class NotificationsModel {
+final class NotificationsModel: @preconcurrency ObservableObject {
   static let shared = NotificationsModel()
+
+  // The preferences below have their own backing stores. Track their original
+  // access and mutation sites without caching a second copy of a setting.
+  private let preferenceObservation: Any = {
+    if #available(iOS 17.0, *) { return ObservationRegistrar() }
+    return ObservableObjectPublisher()
+  }()
+
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $authorization, $states, $screenless, $soundPreferences,
+        preferenceObservation as? ObservableObjectPublisher,
+      ].compactMap { $0 })
+  }
+
+  private func access<Value>(keyPath: KeyPath<NotificationsModel, Value>) {
+    if #available(iOS 17.0, *), let registrar = preferenceObservation as? ObservationRegistrar {
+      registrar.access(self, keyPath: keyPath)
+    }
+  }
+
+  private func withMutation<Value>(
+    keyPath: KeyPath<NotificationsModel, Value>, _ mutation: () throws -> Void
+  ) rethrows {
+    if #available(iOS 17.0, *), let registrar = preferenceObservation as? ObservationRegistrar {
+      try registrar.withMutation(of: self, keyPath: keyPath, mutation)
+    } else {
+      (preferenceObservation as? ObservableObjectPublisher)?.send()
+      try mutation()
+    }
+  }
 
   static let liveActivityKey = "notificationsLiveActivity"
   static let liveActivityProgressKey = "notificationsLiveActivityProgress"
@@ -20,13 +55,14 @@ final class NotificationsModel {
   static let soundPreferencesKey = "notificationsSoundPreferences"
 
   /// iOS's permission for Kettu's notifications.
-  private(set) var authorization: UNAuthorizationStatus = .notDetermined
+  @KettuTracked private(set) var authorization: UNAuthorizationStatus = .notDetermined
   /// Each host's notifications as it last said them, by host id.
-  private(set) var states: [String: NotificationsState] = [:]
+  @KettuTracked private(set) var states: [String: NotificationsState] = [:]
   /// The hosts that cannot tell whether the user is at them, as the daemon, which has no screen.
-  private(set) var screenless: Set<String> = []
+  @KettuTracked private(set) var screenless: Set<String> = []
   /// Device-local notification sound preferences shared with `KettuNotifications` and hosts.
-  private(set) var soundPreferences: NotificationSoundPreferences = NotificationsModel.loadSoundPreferences()
+  @KettuTracked private(set) var soundPreferences: NotificationSoundPreferences =
+    NotificationsModel.loadSoundPreferences()
 
   /// The Live Activity while requests wait or sessions run, on every host; this device's, not a host's.
   var liveActivity: Bool {
@@ -154,21 +190,21 @@ final class NotificationsModel {
     }
   }
 
-  @ObservationIgnored private(set) weak var app: AppModel?
-  @ObservationIgnored private var waiting: [CheckedContinuation<AppModel, Never>] = []
-  @ObservationIgnored private var deviceToken: String?
-  @ObservationIgnored let activities = LiveActivities()
-  @ObservationIgnored private var lastAsks: PendingAsks?
-  @ObservationIgnored private var lastControlNeedsCount: Int?
+  private(set) weak var app: AppModel?
+  private var waiting: [CheckedContinuation<AppModel, Never>] = []
+  private var deviceToken: String?
+  let activities = LiveActivities()
+  private var lastAsks: PendingAsks?
+  private var lastControlNeedsCount: Int?
   /// The target last sent to each host since launch, so a connection sends it only when it changed.
-  @ObservationIgnored private var sent: [String: NotificationsUpdate.Target] = [:]
-  @ObservationIgnored private var sentLiveActivitySound: [String: Bool] = [:]
-  @ObservationIgnored private var sentLiveActivitySounds: [String: [String: String]] = [:]
-  @ObservationIgnored private var inMemorySoundLedger = NotificationSoundLedger()
-  @ObservationIgnored private var followed: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored private var syncing: Task<Void, Never>?
+  private var sent: [String: NotificationsUpdate.Target] = [:]
+  private var sentLiveActivitySound: [String: Bool] = [:]
+  private var sentLiveActivitySounds: [String: [String: String]] = [:]
+  private var inMemorySoundLedger = NotificationSoundLedger()
+  private var followed: [String: Task<Void, Never>] = [:]
+  private var syncing: Task<Void, Never>?
   /// Serializes `push-hosts.json` writes and supports synchronous flushing before backgrounding.
-  @ObservationIgnored private let pushHostsQueue = DispatchQueue(label: "sh.kettu.ios.push-hosts", qos: .utility)
+  private let pushHostsQueue = DispatchQueue(label: "sh.kettu.ios.push-hosts", qos: .utility)
 
   private init() {}
 
@@ -316,7 +352,7 @@ final class NotificationsModel {
   #if DEBUG
     /// A gallery's permission from iOS and its computers' choices, in place of what iOS and the
     /// computers say.
-    @ObservationIgnored private var galleryAuthorization: UNAuthorizationStatus?
+    private var galleryAuthorization: UNAuthorizationStatus?
 
     func showGallery(authorization: UNAuthorizationStatus, states: [String: NotificationsState]) {
       galleryAuthorization = authorization
@@ -388,7 +424,7 @@ final class NotificationsModel {
   func syncAll() {
     guard syncing == nil else { return }
     syncing = Task {
-      try? await Task.sleep(for: .milliseconds(300))
+      try? await Task.kettuSleep(for: .milliseconds(300))
       syncing = nil
       guard let app else { return }
       for host in app.hosts where host.state == .connected {
@@ -442,6 +478,11 @@ final class NotificationsModel {
     }
   }
 
+  private var systemActivitiesEnabled: Bool {
+    if #available(iOS 16.1, *) { return ActivityAuthorizationInfo().areActivitiesEnabled }
+    return false
+  }
+
   /// What a host should send to: nothing in Local, which reaches no push service, or while iOS
   /// refuses Kettu's notifications, and the same while the APNs token is still to come.
   private func target(for hostId: String) -> NotificationsUpdate.Target {
@@ -452,7 +493,7 @@ final class NotificationsModel {
     default: break
     }
     guard let deviceToken else { return .keep }
-    let enabled = liveActivity && ActivityAuthorizationInfo().areActivitiesEnabled
+    let enabled = liveActivity && systemActivitiesEnabled
     let liveKey = enabled ? LiveActivityKeyStore.shared.publicKeyBase64URL : nil
     return .set(
       PushTarget(
@@ -531,7 +572,7 @@ final class NotificationsModel {
       // 待审批请求减少（如桌面端刚选完卡片）时立刻整理通知与灵动岛，不再多等 2 秒；
       // 其余常规状态变化保留 2 秒防抖合并，避免流式输出期高频触发主线程 IPC。
       if currentNeedsYou < previousNeedsYou { continue }
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
     }
   }
 
@@ -610,7 +651,7 @@ final class NotificationsModel {
     }
     if lastControlNeedsCount != needsCount {
       lastControlNeedsCount = needsCount
-      ControlCenter.shared.reloadControls(ofKind: "sh.kettu.ios.control.requests")
+      if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: "sh.kettu.ios.control.requests") }
     }
   }
 
@@ -759,11 +800,13 @@ extension HostModel {
 struct TimedOut: Error {}
 
 /// The work's result, or `TimedOut` once `limit` passes first.
-func withTimeout<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+func withTimeout<T: Sendable>(_ limit: KettuDuration, _ work: @escaping @Sendable () async throws -> T) async throws
+  -> T
+{
   try await withThrowingTaskGroup(of: T.self) { group in
     group.addTask { try await work() }
     group.addTask {
-      try await Task.sleep(for: limit)
+      try await Task.kettuSleep(for: limit)
       throw TimedOut()
     }
     defer { group.cancelAll() }

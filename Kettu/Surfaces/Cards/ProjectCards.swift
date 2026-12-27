@@ -36,7 +36,7 @@ struct ProjectSmallCard: View {
 
   @ViewBuilder private var counts: some View {
     if project.needs > 0 {
-      count(Text("\(project.needs) need you").foregroundStyle(inks.hot).fontWeight(.medium)) {
+      count(Text("\(project.needs) need you").kettuTextColor(inks.hot).fontWeight(.medium)) {
         WaitMark(size: 8).padding(-3)
       }
     }

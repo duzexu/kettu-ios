@@ -4,7 +4,7 @@ import SwiftUI
 /// Unified Import sheet combining discovered external MCP servers and external agent skills
 /// so users can bring everything their agents set up into Kettu in one place.
 struct MarketUnifiedImportSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @Environment(\.dismiss) private var dismiss
 
   @State private var mcpPicks: [McpImportPick] = []
@@ -19,7 +19,11 @@ struct MarketUnifiedImportSheet: View {
   private var externalSkills: [AgentOwnSkill] { model.ownSkillsNotKept }
 
   var body: some View {
-    NavigationStack {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
+    KettuNavigationStack {
       Form {
         if library.discovery == nil && !started {
           Section {
@@ -83,39 +87,41 @@ struct MarketUnifiedImportSheet: View {
     if !fresh.isEmpty {
       Section {
         ForEach(fresh) { row in
-          if let idx = mcpPicks.firstIndex(where: { $0.rowId == row.id }) {
-            let pick = mcpPicks[idx]
-            Button {
-              mcpPicks[idx].checked.toggle()
-            } label: {
-              HStack(alignment: .center, spacing: 12) {
-                MarketCheckbox(on: pick.checked)
-                McpTiles.found(name: row.name, spec: row.spec, size: .row)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(verbatim: MarketText.title(row.name))
-                    .font(Typography.scaled(15, .medium, relativeTo: .callout))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                  Text(verbatim: sourceSummary(row.sources))
-                    .font(Typography.scaled(12.5, relativeTo: .caption))
-                    .foregroundStyle(Palette.ink3)
-                    .lineLimit(1)
-                  if !row.differentKeys.isEmpty || row.nameConflict {
-                    Text(
-                      !row.differentKeys.isEmpty
-                        ? "Keys differ in \(row.sources.count) places"
-                        : "Name already exists in Kettu"
-                    )
-                    .font(Typography.scaled(12, relativeTo: .caption))
-                    .foregroundStyle(Palette.warning)
+          observingReads {
+            if let idx = mcpPicks.firstIndex(where: { $0.rowId == row.id }) {
+              let pick = mcpPicks[idx]
+              Button {
+                mcpPicks[idx].checked.toggle()
+              } label: {
+                HStack(alignment: .center, spacing: 12) {
+                  MarketCheckbox(on: pick.checked)
+                  McpTiles.found(name: row.name, spec: row.spec, size: .row)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: MarketText.title(row.name))
+                      .font(Typography.scaled(15, .medium, relativeTo: .callout))
+                      .foregroundStyle(Palette.ink)
+                      .lineLimit(1)
+                    Text(verbatim: sourceSummary(row.sources))
+                      .font(Typography.scaled(12.5, relativeTo: .caption))
+                      .foregroundStyle(Palette.ink3)
+                      .lineLimit(1)
+                    if !row.differentKeys.isEmpty || row.nameConflict {
+                      Text(
+                        !row.differentKeys.isEmpty
+                          ? "Keys differ in \(row.sources.count) places"
+                          : "Name already exists in Kettu"
+                      )
+                      .font(Typography.scaled(12, relativeTo: .caption))
+                      .foregroundStyle(Palette.warning)
+                    }
                   }
+                  .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
               }
-              .padding(.vertical, 3)
-              .contentShape(Rectangle())
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
           }
         }
         if fresh.contains(where: { !$0.differentKeys.isEmpty || $0.nameConflict }) {
@@ -137,46 +143,48 @@ struct MarketUnifiedImportSheet: View {
     if !externalSkills.isEmpty {
       Section {
         ForEach(externalSkills, id: \.path) { skill in
-          let checked = selectedSkillPaths.contains(skill.path)
-          Button {
-            if checked {
-              selectedSkillPaths.remove(skill.path)
-            } else {
-              selectedSkillPaths.insert(skill.path)
-            }
-          } label: {
-            HStack(alignment: .center, spacing: 12) {
-              MarketCheckbox(on: checked)
-              MarketTile(art: .skillArt(skill.name), size: .row)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: MarketText.title(skill.name))
-                  .font(Typography.scaled(15, .medium, relativeTo: .callout))
-                  .foregroundStyle(Palette.ink)
-                  .lineLimit(1)
-                if !skill.description.isEmpty {
-                  Text(verbatim: skill.description)
-                    .font(Typography.scaled(12.5, relativeTo: .caption))
-                    .foregroundStyle(Palette.ink2)
-                    .lineLimit(1)
-                }
-                HStack(spacing: 5) {
-                  AgentMark(skill.agentId, size: 12)
-                  Text(verbatim: host.agentName(skill.agentId))
-                  Text(verbatim: "·").foregroundStyle(Palette.faint)
-                  Text(verbatim: InstalledList.homeShort(skill.path))
-                    .font(Typography.mono(11.5, relativeTo: .caption2))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-                .font(Typography.scaled(12, relativeTo: .caption))
-                .foregroundStyle(Palette.ink3)
+          observingReads {
+            let checked = selectedSkillPaths.contains(skill.path)
+            Button {
+              if checked {
+                selectedSkillPaths.remove(skill.path)
+              } else {
+                selectedSkillPaths.insert(skill.path)
               }
-              .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+              HStack(alignment: .center, spacing: 12) {
+                MarketCheckbox(on: checked)
+                MarketTile(art: .skillArt(skill.name), size: .row)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(verbatim: MarketText.title(skill.name))
+                    .font(Typography.scaled(15, .medium, relativeTo: .callout))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                  if !skill.description.isEmpty {
+                    Text(verbatim: skill.description)
+                      .font(Typography.scaled(12.5, relativeTo: .caption))
+                      .foregroundStyle(Palette.ink2)
+                      .lineLimit(1)
+                  }
+                  HStack(spacing: 5) {
+                    AgentMark(skill.agentId, size: 12)
+                    Text(verbatim: host.agentName(skill.agentId))
+                    Text(verbatim: "·").foregroundStyle(Palette.faint)
+                    Text(verbatim: InstalledList.homeShort(skill.path))
+                      .font(Typography.mono(11.5, relativeTo: .caption2))
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                  }
+                  .font(Typography.scaled(12, relativeTo: .caption))
+                  .foregroundStyle(Palette.ink3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .padding(.vertical, 3)
+              .contentShape(Rectangle())
             }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
         }
       } header: {
         MarketCountHeader(title: Text("Skills"), count: externalSkills.count)

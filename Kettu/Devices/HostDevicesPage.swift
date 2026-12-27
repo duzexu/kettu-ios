@@ -15,6 +15,10 @@ struct HostDevicesPage: View {
   private var model: MobileDevicesModel { .of(host) }
 
   var body: some View {
+    observingProperties(model.displayChanges + [host.$state, host.$summaries]) { devicesContent }
+  }
+
+  @ViewBuilder private var devicesContent: some View {
     Form {
       if model.offered == false {
         Section {
@@ -35,7 +39,7 @@ struct HostDevicesPage: View {
     }
     .formPage(Text("Devices"), computer: host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button {
           Task { await model.load() }
         } label: {
@@ -49,7 +53,7 @@ struct HostDevicesPage: View {
     .onDisappear { host.deviceListWatcher.release(watch) }
     .task(id: host.state.isConnected) { await model.load() }
     .refreshable { await model.load() }
-    .navigationDestination(item: $shown) { SurfacesPage(session: host.session($0), initialFocus: .device) }
+    .kettuNavigationDestination(item: $shown) { SurfacesPage(session: host.session($0), initialFocus: .device) }
     .drawer(item: $choosing) { device in
       SessionForDevice(host: host, device: device) { session in open(device, in: session) }
     }
@@ -69,7 +73,7 @@ struct HostDevicesPage: View {
           } label: {
             ChevronRow {
               TwoLineLabel(
-                title: Text(verbatim: device.name).foregroundStyle(Palette.ink), note: Text(verbatim: used(device)),
+                title: Text(verbatim: device.name).kettuTextColor(Palette.ink), note: Text(verbatim: used(device)),
                 icon: mark(device))
             }
           }
@@ -167,6 +171,10 @@ private struct SessionForDevice: View {
   @Environment(\.putAway) private var putAway
 
   var body: some View {
+    observingProperties([host.$summaries, host.$projects, host.$info]) { sessionPicker }
+  }
+
+  @ViewBuilder private var sessionPicker: some View {
     let sessions = host.visibleSessions.sorted { $0.updatedAt > $1.updatedAt }.prefix(12)
     VStack(spacing: 0) {
       DrawerBar(title: Text("Open \(device.name) in"))

@@ -5,6 +5,7 @@ import SwiftUI
 /// Waiting for the computer: displays the deterministic 6-digit verification code derived from
 /// the IKpsk1 handshake once connected so the user can compare it with the host before approving.
 struct ConfirmOnComputerView: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let model: PairingModel
   let cancel: () -> Void
 
@@ -17,6 +18,13 @@ struct ConfirmOnComputerView: View {
   }
 
   var body: some View {
+    observingProperties([
+      model.$step, model.$code, model.app.$chosenDeviceName,
+      model.app.account.$status, model.app.account.regionStatus.$snapshot,
+    ]) { confirmation }
+  }
+
+  private var confirmation: some View {
     StartPage(floating: true) {
       VStack(spacing: 0) {
         StartCenterHead(
@@ -30,7 +38,7 @@ struct ConfirmOnComputerView: View {
             )
         ) {
           Bubble(size: 56) {
-            Image(icon: .computer).font(Typography.icon(22)).foregroundStyle(Palette.ink)
+            Image(icon: .computer).font(Typography.icon(22)).foregroundStyle(surfaceColors.ink)
           }
         }
         PairCodeDigits(code: verificationCode)
@@ -100,20 +108,26 @@ struct ConfirmOnComputerView: View {
 /// Why pairing did not finish, in place of the waiting page, and the next step: try the same code
 /// again, scan a new one, or sign in for a code that reaches its computer only through the relay.
 struct PairingFailureView: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let model: PairingModel
   let error: PairingError
   let close: () -> Void
-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @Environment(\.kettuWebAuthenticationSession) private var webAuthenticationSession
   @Environment(\.openURL) private var openURL
 
   private var device: String { UIDevice.current.model }
 
   var body: some View {
+    observingProperties([model.app.account.$status]) { failure }
+  }
+
+  private var failure: some View {
     StartPage(floating: true) {
       VStack(spacing: 0) {
         StartCenterHead(title: title, detail: tag) {
           Bubble(size: 56) {
-            Image(icon: icon).font(Typography.icon(26)).foregroundStyle(warn ? Palette.warning : Palette.dangerStrong)
+            Image(icon: icon).font(Typography.icon(26)).foregroundStyle(
+              warn ? surfaceColors.warning : surfaceColors.dangerStrong)
           }
         }
         Group {

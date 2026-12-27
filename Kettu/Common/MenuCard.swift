@@ -57,7 +57,7 @@ struct MenuCard<Content: View, Header: View, Footer: View>: View {
           cardMaxHeight: maxHeight,
           fixedChromeHeight: estimatedChromeHeight
         )
-      MenuMaxHeightCapLayout(maxHeight: maxHeight) {
+      KettuMenuHeight(maxHeight: maxHeight) {
         VStack(alignment: .leading, spacing: 0) {
           if pinChrome {
             if hasHeader { header }
@@ -129,9 +129,25 @@ extension MenuCard where Header == EmptyView {
   }
 }
 
+/// Apply the same ceiling to the plan popover and to cards with optional pinned rows.
+struct KettuMenuHeight<Content: View>: View {
+  let maxHeight: CGFloat
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      MenuMaxHeightCapLayout(maxHeight: maxHeight) { content() }
+    } else {
+      let cap = GeometrySafety.nonNegativeFinite(maxHeight)
+      content().frame(idealHeight: cap, maxHeight: cap, alignment: .top)
+    }
+  }
+}
+
 /// Clamps the proposed and resulting height of its child to `maxHeight`, even when the parent
 /// proposes `nil` height, so `ViewThatFits(in: .vertical)` always switches to scrolling at the cap.
-struct MenuMaxHeightCapLayout: Layout {
+@available(iOS 16.0, *)
+private struct MenuMaxHeightCapLayout: Layout {
   let maxHeight: CGFloat
 
   init(maxHeight: CGFloat) {
@@ -176,18 +192,49 @@ struct MenuAdaptiveScroll<Content: View>: View {
   }
 
   var body: some View {
-    ViewThatFits(in: .vertical) {
-      VStack(alignment: .leading, spacing: 0) { content }
-      ScrollViewReader { proxy in
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) { content }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .onAppear {
-          if let scrollToID {
-            proxy.scrollTo(scrollToID, anchor: .center)
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .vertical) {
+        VStack(alignment: .leading, spacing: 0) { content }
+        ScrollViewReader { proxy in
+          FittingScrollView {
+            VStack(alignment: .leading, spacing: 0) { content }
+          }
+          .onAppear {
+            if let scrollToID {
+              proxy.scrollTo(scrollToID, anchor: .center)
+            }
           }
         }
+      }
+    } else {
+      LegacyMenuRows(scrollToID: scrollToID, content: content)
+    }
+  }
+}
+
+/// The parent offers the space left after pinned rows and padding. Measure the actual rows
+/// inside one scroll view so a short menu hugs its content and a long one reveals its selection.
+private struct LegacyMenuRows<Content: View>: View {
+  let scrollToID: AnyHashable?
+  let content: Content
+  @State private var natural: CGFloat?
+  @State private var viewport: CGFloat?
+
+  private var overflows: Bool {
+    guard let natural, let viewport else { return false }
+    return natural > viewport
+  }
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      FittingScrollView {
+        VStack(alignment: .leading, spacing: 0) { content }
+          .kettuGeometry(for: CGFloat.self, of: { $0.size.height }) { natural = $0 }
+      }
+      .frame(idealHeight: natural, maxHeight: natural)
+      .kettuGeometry(for: CGFloat.self, of: { $0.size.height }) { viewport = $0 }
+      .kettuOnChange(of: overflows, initial: true) { _, needed in
+        if needed, let scrollToID { proxy.scrollTo(scrollToID, anchor: .center) }
       }
     }
   }
@@ -223,7 +270,7 @@ extension View {
   /// only when it moves meaningfully, avoiding churn during scrolling or streaming updates.
   func measureMenuSafeTop(_ safeTop: Binding<CGFloat?>) -> some View {
     background {
-      Color.clear.onGeometryChange(for: CGFloat?.self) { proxy in
+      Color.clear.kettuGeometry(for: CGFloat?.self) { proxy in
         let frame = proxy.frame(in: .global)
         guard GeometrySafety.isValidRect(frame), proxy.safeAreaInsets.top.isFinite else { return nil }
         let top = frame.minY + proxy.safeAreaInsets.top

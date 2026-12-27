@@ -62,20 +62,22 @@ enum InboxDoneEntry: Identifiable, Hashable {
   }
 }
 
+@available(iOS 17.0, *)
+extension AgentInboxStore: Observable {}
+
 /// Multi-host reactive store for non-blocking `agentInbox` messages plus local Inbox state
 /// (blocking item `Later` deferral order, local `seen` tracking for blocking rows, and locally
 /// answered blocking records shown in the Done tab).
-@Observable
 @MainActor
 final class AgentInboxStore {
-  private(set) var state = AgentInboxReducerState()
+  @KettuTracked private(set) var state = AgentInboxReducerState()
   /// Blocking items answered during this app session, shown in Done tab beside `agentInbox` done items.
-  private(set) var doneBlocking: [DoneBlockingRecord] = []
+  @KettuTracked private(set) var doneBlocking: [DoneBlockingRecord] = []
   /// Per-message inline error when an RPC (`answer`, `archive`, `later`, `reopen`) fails.
-  private(set) var errors: [String: String] = [:]
+  @KettuTracked private(set) var errors: [String: String] = [:]
 
   /// Hosts currently syncing `agentInbox.list`, avoiding redundant duplicate calls.
-  @ObservationIgnored private var loadingHosts: Set<String> = []
+  private var loadingHosts: Set<String> = []
 
   // MARK: - Queries
 

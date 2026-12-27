@@ -71,7 +71,7 @@ struct PlanStrip: View {
             .fontWeight(.medium)
             .foregroundStyle(Palette.ink)
             .lineLimit(1)
-            .contentTransition(.opacity)
+            .kettuOpacityTransition()
         }
         Image(icon: .chevronDown)
           .font(Typography.icon(13))
@@ -91,9 +91,8 @@ struct PlanStrip: View {
     .buttonStyle(.plain)
     .kettuGlass(in: Capsule(), interactive: true)
     // 直接锚定在液态玻璃胶囊本体，确保系统气泡尖角精准指向胶囊底边中央。
-    .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+    .kettuPopover(isPresented: $open, arrowEdge: .top) {
       PlanListPopover(plan: plan, phase: phase, width: popoverWidth)
-        .presentationCompactAdaptation(.popover)
     }
     .padding(.horizontal, 16)
     .animation(.easeOut(duration: 0.2), value: plan.currentIndex)
@@ -114,7 +113,7 @@ struct PlanListPopover: View {
   var maxHeight: CGFloat = 332
 
   var body: some View {
-    MenuMaxHeightCapLayout(maxHeight: maxHeight) {
+    KettuMenuHeight(maxHeight: maxHeight) {
       VStack(alignment: .leading, spacing: 0) {
         MenuAdaptiveScroll(scrollToID: plan.currentIndex) {
           ForEach(Array(plan.items.enumerated()), id: \.offset) { index, item in

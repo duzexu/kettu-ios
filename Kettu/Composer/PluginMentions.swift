@@ -25,11 +25,10 @@ struct PluginMentionGroup: Identifiable {
 
 /// Asks the plugins' sources while the user types an `@` word, after a short pause, and keeps the
 /// answers that came for the latest word.
-@Observable
 @MainActor
 final class PluginMentionSearch {
-  private(set) var groups: [PluginMentionGroup] = []
-  @ObservationIgnored private var task: Task<Void, Never>?
+  @KettuTracked private(set) var groups: [PluginMentionGroup] = []
+  private var task: Task<Void, Never>?
 
   func search(_ query: String, host: HostModel) {
     task?.cancel()
@@ -40,7 +39,7 @@ final class PluginMentionSearch {
     }
     let client = host.client
     task = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(180))
+      try? await Task.kettuSleep(for: .milliseconds(180))
       guard !Task.isCancelled else { return }
       await withTaskGroup(of: PluginMentionGroup.self) { group in
         for (plugin, source) in sources {

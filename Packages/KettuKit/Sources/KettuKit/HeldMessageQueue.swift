@@ -19,18 +19,17 @@ public enum HeldMessageFailureDisposition: Equatable, Sendable {
 /// Coordinates offline-held messages for a single session so each message stays in the queue and on
 /// disk until the host confirms receipt, preventing data loss on crash/termination and preventing
 /// duplicate delivery from re-entrant or concurrent drain triggers.
-@Observable
 @MainActor
 public final class HeldMessageQueue<Message: Identifiable> where Message.ID: Hashable {
   /// Queued messages awaiting host confirmation, oldest first.
-  public private(set) var messages: [Message] = []
+  @KettuTracked public private(set) var messages: [Message] = []
 
   /// Identifier of the message currently awaiting host confirmation, if any.
-  public private(set) var inFlightId: Message.ID?
+  @KettuTracked public private(set) var inFlightId: Message.ID? = nil
 
   /// Active drain task; non-nil while a serialized drain loop is running so concurrent triggers are
   /// coalesced instead of issuing duplicate RPCs.
-  @ObservationIgnored private var drainTask: Task<Void, Never>?
+  private var drainTask: Task<Void, Never>?
 
   public init() {}
 
@@ -153,3 +152,6 @@ public final class HeldMessageQueue<Message: Identifiable> where Message.ID: Has
     }
   }
 }
+
+@available(iOS 17.0, *)
+extension HeldMessageQueue: Observable {}

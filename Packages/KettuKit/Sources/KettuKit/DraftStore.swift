@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Synchronization
 import os
 
 /// What a session's composer holds and has not sent: its text and the attachments the host keeps
@@ -115,11 +114,11 @@ public final class DraftStore: Sendable {
   public let folder: URL
   private let delay: TimeInterval
   private let queue = DispatchQueue(label: "sh.kettu.draft-store", qos: .utility)
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   /// `drafts` in the app's Application Support folder.
   public static var defaultFolder: URL {
-    URL.applicationSupportDirectory.appending(path: "drafts", directoryHint: .isDirectory)
+    URL.kettuApplicationSupportDirectory.kettuAppendingLocal(path: "drafts", directoryHint: .isDirectory)
   }
 
   /// `delay` gathers the saves of a burst of typing into one write.
@@ -311,14 +310,14 @@ public final class DraftStore: Sendable {
   }
 
   private func hostFolder(_ hostId: String) -> URL {
-    folder.appending(path: Self.fileName(hostId), directoryHint: .isDirectory)
+    folder.kettuAppendingLocal(path: Self.fileName(hostId), directoryHint: .isDirectory)
   }
 
   private func draftFile(_ sessionId: String, on hostId: String) -> URL {
-    hostFolder(hostId).appending(path: "\(Self.fileName(sessionId)).json")
+    hostFolder(hostId).kettuAppendingLocal(path: "\(Self.fileName(sessionId)).json")
   }
 
-  private var newSessionFile: URL { folder.appending(path: "new-session.json") }
+  private var newSessionFile: URL { folder.kettuAppendingLocal(path: "new-session.json") }
 
   private func readNewSession() -> (draft: SessionDraft, hostId: String?)? {
     // Missing, or unreadable while the phone is locked.

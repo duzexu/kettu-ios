@@ -109,8 +109,8 @@ public enum InboxRequestFormatter {
   }
 
   private static func stripListPrefix(_ line: String) -> String {
-    if let match = line.firstMatch(of: /^(?:\d{1,3}[.)]|[-*+])\s+(?:\[[ xX]\]\s+)?(.+)$/) {
-      return String(match.1).trimmingCharacters(in: .whitespacesAndNewlines)
+    if let match = line.kettuFirstMatch(of: #"^(?:\d{1,3}[.)]|[-*+])\s+(?:\[[ xX]\]\s+)?(.+)$"#) {
+      return String(match[1]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
     return line
   }

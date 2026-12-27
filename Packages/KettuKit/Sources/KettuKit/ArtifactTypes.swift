@@ -431,8 +431,8 @@ public enum Canvas {
 
   static func pageSize(_ value: String?) -> (width: Double, height: Double) {
     guard let value,
-      let match = value.wholeMatch(of: /\s*(\d{1,5})\s*[xX×]\s*(\d{1,5})\s*/),
-      let width = Double(match.1), let height = Double(match.2)
+      let match = value.kettuWholeMatch(of: #"\s*(\d{1,5})\s*[xX×]\s*(\d{1,5})\s*"#),
+      let width = Double(match[1]), let height = Double(match[2])
     else { return defaultPageSize }
     let clamp = { (n: Double) in min(8_000, max(64, n)) }
     return (clamp(width), clamp(height))
@@ -985,15 +985,15 @@ struct MarkupScanner {
 
   static func decodeEntities(_ value: String) -> String {
     guard value.contains("&") else { return value }
-    return value.replacing(/&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/) { match in
-      let body = String(match.1)
+    return value.kettuReplacing(#"&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);"#) { match in
+      let body = String(match[1])
       if body.hasPrefix("#x") || body.hasPrefix("#X") {
-        return UInt32(body.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map { String($0) } ?? String(match.0)
+        return UInt32(body.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map { String($0) } ?? String(match[0])
       }
       if body.hasPrefix("#") {
-        return UInt32(body.dropFirst()).flatMap(Unicode.Scalar.init).map { String($0) } ?? String(match.0)
+        return UInt32(body.dropFirst()).flatMap(Unicode.Scalar.init).map { String($0) } ?? String(match[0])
       }
-      return named[body] ?? String(match.0)
+      return named[body] ?? String(match[0])
     }
   }
 }

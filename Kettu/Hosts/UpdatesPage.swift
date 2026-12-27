@@ -4,7 +4,7 @@ import SwiftUI
 /// Updates on every computer at once: Kettu's own, each agent's once for all the computers that
 /// can take it, and how they go from now on. A computer's row opens its own updates in full.
 struct UpdatesPage: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var confirm: Confirmation?
   @State private var failure: String?
 
@@ -12,37 +12,45 @@ struct UpdatesPage: View {
   private var hosts: [HostModel] { app.hosts.filter(\.isMine) }
 
   var body: some View {
+    observingProperties([fleet.$checkingAll, fleet.$batchActive]) { updatesContent }
+  }
+
+  @ViewBuilder private var updatesContent: some View {
     TimelineView(.periodic(from: .now, by: 5)) { context in
-      let summary = fleet.summary(for: hosts, now: context.date)
-      let digest = UpdatesDigest(hosts)
-      Form {
-        if hosts.isEmpty {
-          Section { Text("No computers yet.").foregroundStyle(Palette.ink3) }
-        } else {
-          computers(summary)
-          agents(digest.agents)
-          fromNowOn
-        }
-      }
-      .formPage(
-        Text("Updates"),
-        subtitle: hosts.count > 1 ? Text("All computers") : Text(verbatim: hosts.first?.displayName ?? "")
-      )
-      .safeAreaInset(edge: .bottom, spacing: 0) { bar(summary, digest) }
-    }
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          Task { await check() }
-        } label: {
-          if fleet.checkingAll {
-            DotMatrix(phase: .fetch, size: 15, tint: Palette.ink)
+      observingReads {
+        let summary = fleet.summary(for: hosts, now: context.date)
+        let digest = UpdatesDigest(hosts)
+        Form {
+          if hosts.isEmpty {
+            Section { Text("No computers yet.").foregroundStyle(Palette.ink3) }
           } else {
-            Image(icon: .refresh)
+            computers(summary)
+            agents(digest.agents)
+            fromNowOn
           }
         }
-        .disabled(fleet.checkingAll || !hosts.contains { $0.state.isConnected })
-        .accessibilityLabel("Check for updates")
+        .formPage(
+          Text("Updates"),
+          subtitle: hosts.count > 1 ? Text("All computers") : Text(verbatim: hosts.first?.displayName ?? "")
+        )
+        .safeAreaInset(edge: .bottom, spacing: 0) { bar(summary, digest) }
+      }
+    }
+    .toolbar {
+      KettuTrailingIcon {
+        observingReads {
+          Button {
+            Task { await check() }
+          } label: {
+            if fleet.checkingAll {
+              DotMatrix(phase: .fetch, size: 15, tint: Palette.ink)
+            } else {
+              Image(icon: .refresh)
+            }
+          }
+          .disabled(fleet.checkingAll || !hosts.contains { $0.state.isConnected })
+          .accessibilityLabel("Check for updates")
+        }
       }
     }
     .refreshable { await check() }
@@ -66,7 +74,9 @@ struct UpdatesPage: View {
   private func computers(_ summary: FleetUpdateSummary) -> some View {
     Section {
       ForEach(summary.primaryHosts + summary.skippedHosts) { item in
-        if let host = app.host(item.id) { FleetHostRow(item: item, host: host) }
+        observingReads {
+          if let host = app.host(item.id) { FleetHostRow(item: item, host: host) }
+        }
       }
     } header: {
       HStack {
@@ -92,32 +102,34 @@ struct UpdatesPage: View {
     if !offers.isEmpty {
       Section {
         ForEach(offers) { offer in
-          HStack(spacing: 12) {
-            Label {
-              VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: "\(offer.name) \(offer.version)").lineLimit(1)
-                Text(verbatim: offer.note).font(Typography.facts)
-                  .foregroundStyle(offer.error == nil ? Palette.ink3 : Palette.dangerStrong).lineLimit(2)
+          observingReads {
+            HStack(spacing: 12) {
+              Label {
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(verbatim: "\(offer.name) \(offer.version)").lineLimit(1)
+                  Text(verbatim: offer.note).font(Typography.facts)
+                    .foregroundStyle(offer.error == nil ? Palette.ink3 : Palette.dangerStrong).lineLimit(2)
+                }
+              } icon: {
+                AgentMark(offer.mark, size: 21)
               }
-            } icon: {
-              AgentMark(offer.mark, size: 21)
-            }
-            Spacer(minLength: 8)
-            if offer.updating {
-              DotMatrix(phase: .chase, size: 15, tint: Palette.ink3)
-            } else if offer.waiting {
-              Text("Waiting").font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
-            } else {
-              Button(offer.error == nil ? "Update" : "Retry") { ask([offer]) }.buttonStyle(.primary(.small))
-            }
-          }
-          .contextMenu {
-            Button {
-              Task {
-                for host in offer.hosts { try? await HarnessUpdates.of(host).skip(offer.agentIds[host.id] ?? "") }
+              Spacer(minLength: 8)
+              if offer.updating {
+                DotMatrix(phase: .chase, size: 15, tint: Palette.ink3)
+              } else if offer.waiting {
+                Text("Waiting").font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
+              } else {
+                Button(offer.error == nil ? "Update" : "Retry") { ask([offer]) }.buttonStyle(.primary(.small))
               }
-            } label: {
-              Label("Skip this version", image: .skip)
+            }
+            .contextMenu {
+              Button {
+                Task {
+                  for host in offer.hosts { try? await HarnessUpdates.of(host).skip(offer.agentIds[host.id] ?? "") }
+                }
+              } label: {
+                Label("Skip this version", image: .skip)
+              }
             }
           }
         }
@@ -160,7 +172,7 @@ struct UpdatesPage: View {
           .row(Self.name(option), on: fleet.strategy == option) { fleet.strategy = option }
         }
       } label: {
-        LabeledContent {
+        KettuLabeledContent {
           MenuValue(text: Text(verbatim: Self.name(fleet.strategy)))
         } label: {
           Text("While sessions are running").foregroundStyle(Palette.ink)
@@ -187,7 +199,7 @@ struct UpdatesPage: View {
               },
             ]
           } label: {
-            LabeledContent {
+            KettuLabeledContent {
               MenuValue(text: beta ? Text("Beta") : Text("Stable"))
             } label: {
               Text("Channel").foregroundStyle(Palette.ink)
@@ -337,12 +349,16 @@ struct UpdatesDigest {
 private struct FleetHostRow: View {
   let item: FleetHostSnapshot
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var copied = false
 
   private var fleet: FleetUpdateModel { app.fleetUpdates }
 
   var body: some View {
+    observingReads { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     VStack(alignment: .leading, spacing: 10) {
       Button {
         app.open(.manage(host.id, .updates))
@@ -384,13 +400,13 @@ private struct FleetHostRow: View {
     }
     if item.busySessions > 0 {
       return Text(
-        LocalizedStringResource(
+        KettuTextResource(
           "Updates from a version while sessions run",
           defaultValue:
             "From \(item.currentVersion) · \(Inflected.text("^[\(item.busySessions) session](inflect: true) running"))"
         ))
     }
-    return Text(LocalizedStringResource("Updates from a version", defaultValue: "From \(item.currentVersion)"))
+    return Text(KettuTextResource("Updates from a version", defaultValue: "From \(item.currentVersion)"))
   }
 
   @ViewBuilder private var end: some View {

@@ -8,7 +8,7 @@ struct SessionDelegateSheet: View {
   let model: SessionModel
   let opened: (SessionRef) -> Void
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
 
   @State private var selectedHostId: String = ""
@@ -57,6 +57,10 @@ struct SessionDelegateSheet: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
 
@@ -76,10 +80,12 @@ struct SessionDelegateSheet: View {
           sectionHeading("Target computer")
           VStack(spacing: 0) {
             ForEach(Array(sortedHosts.enumerated()), id: \.element.id) { idx, host in
-              if idx > 0 {
-                Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 56)
+              observingReads {
+                if idx > 0 {
+                  Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 56)
+                }
+                hostRow(host)
               }
-              hostRow(host)
             }
           }
           .hairlineCard()
@@ -116,7 +122,7 @@ struct SessionDelegateSheet: View {
               TextEditor(text: $carriedContext)
                 .font(Typography.scaled(14, relativeTo: .subheadline))
                 .foregroundStyle(Palette.ink)
-                .scrollContentBackground(.hidden)
+                .kettuEditorBackground()
                 .frame(minHeight: 112)
                 .padding(10)
                 .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -145,14 +151,14 @@ struct SessionDelegateSheet: View {
           .padding(.bottom, 22)
         }
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
     }
     .drawerHeight(.full)
     .task {
       bootstrapSelections()
       await loadSameHostDelegateAgents()
     }
-    .onChange(of: selectedHostId) { _, _ in
+    .kettuOnChange(of: selectedHostId) { _, _ in
       syncDefaultsForSelectedHost()
     }
   }

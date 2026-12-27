@@ -5,7 +5,7 @@ import SwiftUI
 /// which one is shown and changes it.
 struct WorkflowsPage: View {
   let hosts: [HostModel]
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var hostId: String?
   @State private var settings: WorkflowSettings?
   @State private var failure: String?
@@ -15,6 +15,10 @@ struct WorkflowsPage: View {
   private var host: HostModel? { hosts.first { $0.id == hostId } ?? hosts.first }
 
   var body: some View {
+    observingProperties([host?.$state]) { observingReads { pageContent } }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     Group {
       if let host { page(host) } else { Color.clear }
     }
@@ -40,8 +44,8 @@ struct WorkflowsPage: View {
     }
     .deskForm()
     .toolbar {
-      ToolbarItem(placement: .principal) { title(host) }
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItem(placement: .principal) { observingReads { title(host) } }
+      KettuTrailingIcon {
         PopButton(items: { adds }) { Image(icon: .plus) }
           .disabled(!host.state.isConnected)
           .accessibilityLabel("Add a workflow")
@@ -137,9 +141,9 @@ struct WorkflowsPage: View {
   private func note(_ entry: WorkflowEntry, used: Int) -> Text {
     if let block = entry.block {
       return switch block {
-      case .pending: Text("Needs your approval").foregroundStyle(Palette.att)
-      case .changed: Text("Changed, needs your approval").foregroundStyle(Palette.att)
-      default: Text(block.label).foregroundStyle(Palette.danger)
+      case .pending: Text("Needs your approval").kettuTextColor(Palette.att)
+      case .changed: Text("Changed, needs your approval").kettuTextColor(Palette.att)
+      default: Text(block.label).kettuTextColor(Palette.danger)
       }
     }
     let steps = entry.workflow?.steps.count ?? 0
@@ -163,7 +167,7 @@ struct WorkflowsPage: View {
               .row(count.formatted(), on: count == atOnce) { limit(count, host) }
             }
           }) {
-            LabeledContent {
+            KettuLabeledContent {
               HStack(spacing: 7) {
                 Text(atOnce, format: .number).monospacedDigit()
                 Image(icon: .sort).font(Typography.icon(14)).foregroundStyle(Palette.faint)
@@ -180,8 +184,10 @@ struct WorkflowsPage: View {
           NavigationLink {
             StepAgentsPage(host: host, settings: $settings)
           } label: {
-            LabeledContent {
-              Text(verbatim: names(settings.agents.filter(\.allowed).map(\.agentId), host)).lineLimit(1)
+            KettuLabeledContent {
+              observingReads {
+                Text(verbatim: names(settings.agents.filter(\.allowed).map(\.agentId), host)).lineLimit(1)
+              }
             } label: {
               Text("Agents Auto can pick")
             }
@@ -224,6 +230,10 @@ private struct StepAgentsPage: View {
   @State private var resetting = false
 
   var body: some View {
+    observingProperties([host.$agents, host.$state, host.$info]) { agentList }
+  }
+
+  @ViewBuilder private var agentList: some View {
     let agents = settings?.agents ?? []
     Form {
       Section {

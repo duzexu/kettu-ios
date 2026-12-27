@@ -92,6 +92,10 @@ struct FilePreview: View {
   }
 
   var body: some View {
+    observingProperties([host.$state, host.$projects]) { previewContent }
+  }
+
+  @ViewBuilder private var previewContent: some View {
     content
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .overlay(alignment: .bottomTrailing) {
@@ -102,40 +106,32 @@ struct FilePreview: View {
         }
       }
       .panelPage(Text(verbatim: FilePath.name(target.path)), subtitle: folderLine, gradient: false)
-      .toolbar {
-        if blocks != nil {
-          ToolbarItem(placement: .topBarTrailing) { viewPicker }
-          KettuToolbarSpacer(placement: .topBarTrailing)
-        }
+      .kettuTrailingItems(spaced: true) {
+        if blocks != nil { viewPicker }
+      } last: {
         if let downloadedFile {
-          ToolbarItem(placement: .topBarTrailing) {
-            ShareLink(item: downloadedFile, preview: SharePreview(FilePath.name(target.path))) {
-              Label("Share", image: .share)
-            }
+          KettuShareLink(item: downloadedFile, preview: FilePath.name(target.path)) {
+            Label("Share", image: .share)
           }
         } else if let text {
           // The system's share sheet stands in for the desktop's copy and save as.
-          ToolbarItem(placement: .topBarTrailing) {
-            ShareLink(
-              item: TextFileExport(name: FilePath.name(target.path), text: text),
-              preview: SharePreview(FilePath.name(target.path))
-            ) {
-              Label("Share", image: .share)
-            }
+          KettuFileShareLink(
+            item: TextFileExport(name: FilePath.name(target.path), text: text),
+            preview: FilePath.name(target.path)
+          ) {
+            Label("Share", image: .share)
           }
         } else if case .downloadable = state {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button {
-              Task { await downloadAndShare() }
-            } label: {
-              if downloading {
-                ProgressView()
-              } else {
-                Label("Download", image: .download)
-              }
+          Button {
+            Task { await downloadAndShare() }
+          } label: {
+            if downloading {
+              ProgressView()
+            } else {
+              Label("Download", image: .download)
             }
-            .disabled(downloading)
           }
+          .disabled(downloading)
         }
       }
       .task(id: target) { await load() }
@@ -160,10 +156,10 @@ struct FilePreview: View {
         }
       }
       .failureAlert($downloadError)
-      .navigationDestination(isPresented: $showingChanges) {
+      .kettuNavigationDestination(isPresented: $showingChanges) {
         SingleFileDiffDestination(host: host, projectPath: projectPath, path: target.path, status: change ?? .modified)
       }
-      .navigationDestination(item: $linkedFile) { next in
+      .kettuNavigationDestination(item: $linkedFile) { next in
         FilePreview(host: host, projectPath: projectPath, target: next, change: nil)
       }
       .fullScreenCover(item: $viewingMedia) { media in
@@ -238,7 +234,7 @@ struct FilePreview: View {
             .environment(\.openFileLink, OpenFileLinkAction { url in openPreviewLink(url) })
             let facts = facts(code, changes, size: size)
             facts.dropFirst().reduce(facts[0]) { line, fact in
-              Text("\(line)\(Text(verbatim: "  ·  ").foregroundStyle(.tertiary))\(fact)")
+              Text("\(line)\(Text(verbatim: "  ·  ").kettuTertiaryText())\(fact)")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -253,7 +249,7 @@ struct FilePreview: View {
         .kettuScrollEdgeHardTop()
       } else {
         CodeView(code: code, marked: target.line, changes: changes, facts: facts(code, changes, size: size))
-          .safeAreaPadding(.bottom, 64)
+          .kettuBottomPadding(64)
       }
     case .quickLook(let url, _):
       QuickLookPreview(url: url)
@@ -309,7 +305,7 @@ struct FilePreview: View {
       viewChoice(source: false, icon: .bookOpen, label: "Reading view")
       viewChoice(source: true, icon: .sourceCode, label: "Source view")
     }
-    .sensoryFeedback(.selection, trigger: showsSource)
+    .kettuSensoryFeedback(.selection, trigger: showsSource)
   }
 
   private func viewChoice(source: Bool, icon: ImageResource, label: LocalizedStringKey) -> some View {
@@ -462,12 +458,12 @@ struct FilePreview: View {
       data.append(bytes)
     }
     guard !data.isEmpty else { return nil }
-    let folder = FileManager.default.temporaryDirectory.appending(
-      path: "kettu-ql-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = FileManager.default.temporaryDirectory.kettuExportPath(
+      "kettu-ql-\(UUID().uuidString)", directory: true)
     guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
       return nil
     }
-    let url = folder.appending(path: FilePath.name(target.path))
+    let url = folder.kettuExportPath(FilePath.name(target.path))
     guard (try? data.write(to: url)) != nil else { return nil }
     return url
   }
@@ -740,7 +736,7 @@ private struct ProjectInlinePicture: View {
         failure = (error as? MediaFailure, error.localizedDescription)
       }
     }
-    .onChange(of: mediaGeneration) { _, _ in
+    .kettuOnChange(of: mediaGeneration) { _, _ in
       guard item.isMutableFile else { return }
       refreshGeneration &+= 1
     }
@@ -755,18 +751,17 @@ private struct ProjectInlinePicture: View {
 }
 
 /// A text file to hand to the share sheet, under its own name.
-private struct TextFileExport: Transferable {
+private nonisolated struct TextFileExport: KettuFileExport {
   let name: String
   let text: String
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .plainText) { file in
-      let folder = FileManager.default.temporaryDirectory.appending(
-        path: UUID().uuidString, directoryHint: .isDirectory)
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let url = folder.appending(path: file.name)
-      try Data(file.text.utf8).write(to: url)
-      return SentTransferredFile(url)
-    }
+  static let contentType: UTType = .plainText
+
+  func file() async throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.kettuExportPath(UUID().uuidString, directory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let url = folder.kettuExportPath(name)
+    try Data(text.utf8).write(to: url)
+    return url
   }
 }

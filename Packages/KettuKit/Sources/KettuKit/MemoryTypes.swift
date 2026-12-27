@@ -512,7 +512,7 @@ public struct MemoryEntry: Codable, Hashable, Sendable, Identifiable {
       !raw.isEmpty,
       let url = URL(string: raw),
       url.scheme?.lowercased() == "https",
-      let host = url.host(), !host.isEmpty
+      let host = url.kettuHost(), !host.isEmpty
     else { return nil }
     return url
   }

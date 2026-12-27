@@ -1,6 +1,10 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
+
+@available(iOS 17.0, *)
+extension HomeBoard: Observable {}
 
 /// What Home's list shows, kept apart from the summaries it is made of. Sessions at work send
 /// theirs many times a second, and a list made again for each took the frames of a scroll, a tap
@@ -9,8 +13,10 @@ import SwiftUI
 ///
 /// What the user changes shows at once: a change of the `Key` in the same draw, and the first
 /// change after a quiet moment on the next turn of the run loop.
-@Observable
 final class HomeBoard {
+  private let tracking = KettuReadTracking()
+  var changes: ObservableObjectPublisher? { $version }
+
   /// What the user sets about the list, whose change is drawn with its animation.
   struct Key: Equatable {
     /// The computers themselves: one paired again is another object with the same id.
@@ -34,23 +40,23 @@ final class HomeBoard {
   }
 
   /// The least time between two makings of the list.
-  private static let beat = Duration.milliseconds(400)
-  @ObservationIgnored private static let boards = NSHashTable<HomeBoard>.weakObjects()
+  private static let beat = KettuDuration.milliseconds(400)
+  private static let boards = NSHashTable<HomeBoard>.weakObjects()
 
   /// Counts the lists made after the first, for the view that shows them.
-  private var version = 0
-  @ObservationIgnored private var kept = HomeContent()
-  @ObservationIgnored private var key: Key?
-  @ObservationIgnored private var make: (() -> HomeContent)?
+  @KettuTracked private var version = 0
+  private var kept = HomeContent()
+  private var key: Key?
+  private var make: (() -> HomeContent)?
   /// The reading whose changes count; an older one's are of a list already made again.
-  @ObservationIgnored private var reading = 0
-  @ObservationIgnored private var madeAt = ContinuousClock.now
-  @ObservationIgnored private var stale = false
-  @ObservationIgnored private var due: Task<Void, Never>?
+  private var reading = 0
+  private var madeAt = KettuClock.now
+  private var stale = false
+  private var due: Task<Void, Never>?
   /// The list is dragged or coasting.
-  @ObservationIgnored private var moving = false
+  private var moving = false
   /// Another page covers Home.
-  @ObservationIgnored private var covered = false
+  private var covered = false
 
   init() { Self.boards.add(self) }
 
@@ -95,7 +101,7 @@ final class HomeBoard {
     let reading = reading
     madeAt = .now
     stale = false
-    return withObservationTracking(make) { [weak self] in
+    return tracking.read(make) { [weak self] in
       // Before the new value is there, on the main actor with everything Home reads.
       MainActor.assumeIsolated { self?.changed(reading) }
     }
@@ -111,7 +117,7 @@ final class HomeBoard {
     guard stale, !moving, !covered, due == nil else { return }
     let at = madeAt + Self.beat
     due = Task { [weak self] in
-      if at > .now { try? await Task.sleep(until: at, clock: .continuous) }
+      if at > .now { try? await Task.kettuSleep(until: at) }
       guard !Task.isCancelled, let self else { return }
       due = nil
       // Held once the list moves or is covered, whose end asks for it again.

@@ -44,6 +44,7 @@ struct LocalActivityDraft: Equatable {
 ///   one-tap immediate dismissal with suppression persistence.
 @MainActor
 final class LiveActivities {
+  @available(iOS 16.1, *)
   private typealias Waiting = Activity<WaitingRequestsAttributes>
 
   private struct AppliedState {
@@ -79,18 +80,21 @@ final class LiveActivities {
   func start(changed: @escaping () -> Void, onActivityUpdate: @escaping () -> Void = {}) {
     self.changed = changed
     self.onActivityUpdate = onActivityUpdate
-    if let token = Waiting.pushToStartToken {
+    guard #available(iOS 16.1, *) else { return }
+    if #available(iOS 17.2, *), let token = Waiting.pushToStartToken {
       startToken = PushTarget.hex(token)
     }
     for activity in Waiting.activities { follow(activity) }
     cleanupInvalidNow()
-    Task { [weak self] in
-      for await token in Waiting.pushToStartTokenUpdates {
-        guard let self else { return }
-        let hex = PushTarget.hex(token)
-        guard hex != self.startToken else { continue }
-        self.startToken = hex
-        self.changed()
+    if #available(iOS 17.2, *) {
+      Task { [weak self] in
+        for await token in Waiting.pushToStartTokenUpdates {
+          guard let self else { return }
+          let hex = PushTarget.hex(token)
+          guard hex != self.startToken else { continue }
+          self.startToken = hex
+          self.changed()
+        }
       }
     }
     Task { [weak self] in
@@ -114,7 +118,10 @@ final class LiveActivities {
   }
 
   /// Whether at least one Live Activity is currently active.
-  var hasActive: Bool { !Waiting.activities.isEmpty }
+  var hasActive: Bool {
+    guard #available(iOS 16.1, *) else { return false }
+    return !Waiting.activities.isEmpty
+  }
 
   /// Resumes foreground local ownership and sweeps any invalid/stale activities.
   func enterForeground() {
@@ -134,7 +141,7 @@ final class LiveActivities {
     enqueue {
       if self.lastApplied?.hostId == host { self.lastApplied = nil }
       if self.authoritativeHostId == host { self.authoritativeHostId = nil }
-      await Self.end { Self.owner(of: $0) == .host(host) }
+      if #available(iOS 16.1, *) { await Self.end { Self.owner(of: $0) == .host(host) } }
       self.pruneLocalEntries(hostIds: [host])
     }
   }
@@ -160,7 +167,7 @@ final class LiveActivities {
         snapshot.previous.removeAll()
         try? file.write(snapshot)
       }
-      await Self.end { _ in true }
+      if #available(iOS 16.1, *) { await Self.end { _ in true } }
       self.changed()
     }
     enqueue { await task.value }
@@ -178,7 +185,7 @@ final class LiveActivities {
     heading: String,
     pill: String
   ) async -> Int {
-    guard let folder = AppGroup.container else { return 0 }
+    guard #available(iOS 16.1, *), let folder = AppGroup.container else { return 0 }
     let active = Waiting.activities
     guard let target = active.last else { return 0 }
 
@@ -199,7 +206,7 @@ final class LiveActivities {
     let hostKey: String =
       if let localHost = LocalActivitySnapshot.parseAttributesHostId(target.attributes.sealed) {
         localHost
-      } else if let marker = LocalActivitySnapshot.parseStateMarker(target.content.state.sealed) {
+      } else if let marker = LocalActivitySnapshot.parseStateMarker(target.kettuState.sealed) {
         marker.hostId
       } else {
         signingHostId
@@ -227,7 +234,7 @@ final class LiveActivities {
     }
 
     let token = String(UUID().uuidString.prefix(8)).lowercased()
-    let activeToken = LocalActivitySnapshot.parseStateMarker(target.content.state.sealed)?.token
+    let activeToken = LocalActivitySnapshot.parseStateMarker(target.kettuState.sealed)?.token
     let entry = LocalActivityEntry(
       token: token, appHostId: hostKey, platform: platform, payload: .object(payload))
     snapshot.set(entry, for: hostKey, preservingToken: activeToken)
@@ -235,7 +242,7 @@ final class LiveActivities {
 
     let state = WaitingRequestsAttributes.ContentState(
       sealed: LocalActivitySnapshot.stateMarker(hostId: hostKey, token: token))
-    let content = ActivityContent(
+    let content = KettuActivityContent(
       state: state, staleDate: Date.now.addingTimeInterval(30), relevanceScore: 100)
     await Self.update(id: target.id, content: content)
     lastApplied = nil
@@ -249,6 +256,7 @@ final class LiveActivities {
       #if DEBUG
         if SystemGallery.isOn { return }
       #endif
+      guard #available(iOS 16.1, *) else { return }
       let active = Waiting.activities
       guard !active.isEmpty else { return }
       let now = Date.now
@@ -262,7 +270,7 @@ final class LiveActivities {
         let invalid =
           owner == .nobody
           || LiveActivityReconciler.hasValidContent(
-            stateSealed: activity.content.state.sealed, staleDate: activity.content.staleDate,
+            stateSealed: activity.kettuState.sealed, staleDate: activity.kettuStaleDate,
             snapshot: snapshot, opener: opener, now: now) == false
         if invalid {
           idsToEnd.insert(activity.id)
@@ -285,6 +293,7 @@ final class LiveActivities {
 
   /// Ends an active waiting Live Activity when a background withdrawal clears its request(s).
   func endWaitingActivityIfWithdrawn(hostId: String, sessionId: String?) async -> Bool {
+    guard #available(iOS 16.1, *) else { return false }
     #if DEBUG
       if SystemGallery.isOn { return false }
     #endif
@@ -296,8 +305,8 @@ final class LiveActivities {
       let descriptor = LiveActivityDescriptor(
         id: activity.id,
         owner: Self.owner(of: activity, opener: opener, hosts: hosts),
-        stateSealed: activity.content.state.sealed,
-        staleDate: activity.content.staleDate)
+        stateSealed: activity.kettuState.sealed,
+        staleDate: activity.kettuStaleDate)
       if LiveActivityReconciler.shouldEndOnWithdraw(
         descriptor: descriptor, hostId: hostId, sessionId: sessionId, snapshot: snapshot, opener: opener)
       {
@@ -323,7 +332,7 @@ final class LiveActivities {
       self.expiryTask = nil
       self.throttleTask?.cancel()
       self.throttleTask = nil
-      await Self.end { _ in true }
+      if #available(iOS 16.1, *) { await Self.end { _ in true } }
       self.clearLocalEntriesSync()
     }
   }
@@ -357,6 +366,7 @@ final class LiveActivities {
     }
   }
 
+  @available(iOS 16.1, *)
   private func handleExternalActivity(_ activity: Waiting) {
     #if DEBUG
       if SystemGallery.isOn { return }
@@ -365,7 +375,7 @@ final class LiveActivities {
     let snapshot = AppGroup.container.flatMap { AppGroupFile.liveActivity(in: $0).read() } ?? LocalActivitySnapshot()
     let opener = PushOpener.sharedForLiveActivity()
     if LiveActivityReconciler.hasValidContent(
-      stateSealed: activity.content.state.sealed, staleDate: activity.content.staleDate,
+      stateSealed: activity.kettuState.sealed, staleDate: activity.kettuStaleDate,
       snapshot: snapshot, opener: opener, now: now
     ) == false {
       let id = activity.id
@@ -377,8 +387,9 @@ final class LiveActivities {
     onActivityUpdate()
   }
 
+  @available(iOS 16.1, *)
   private func handleContentUpdate(
-    activityId: String, content: ActivityContent<WaitingRequestsAttributes.ContentState>
+    activityId: String, state: WaitingRequestsAttributes.ContentState, staleDate: Date?
   ) {
     #if DEBUG
       if SystemGallery.isOn { return }
@@ -386,7 +397,7 @@ final class LiveActivities {
     let snapshot = AppGroup.container.flatMap { AppGroupFile.liveActivity(in: $0).read() } ?? LocalActivitySnapshot()
     let opener = PushOpener.sharedForLiveActivity()
     if LiveActivityReconciler.hasValidContent(
-      stateSealed: content.state.sealed, staleDate: content.staleDate,
+      stateSealed: state.sealed, staleDate: staleDate,
       snapshot: snapshot, opener: opener, now: .now
     ) == false {
       enqueue {
@@ -409,6 +420,7 @@ final class LiveActivities {
     if backgroundHandoverActive && !force && UIApplication.shared.applicationState == .background {
       return
     }
+    guard #available(iOS 16.1, *) else { return }
     let allowed = enabled && ActivityAuthorizationInfo().areActivitiesEnabled
     let now = Date.now
     let file = AppGroup.container.map { AppGroupFile.liveActivity(in: $0) }
@@ -422,8 +434,8 @@ final class LiveActivities {
       LiveActivityDescriptor(
         id: activity.id,
         owner: Self.owner(of: activity, opener: opener, hosts: hosts),
-        stateSealed: activity.content.state.sealed,
-        staleDate: activity.content.staleDate)
+        stateSealed: activity.kettuState.sealed,
+        staleDate: activity.kettuStaleDate)
     }
 
     let plan = LiveActivityReconciler.planGlobal(
@@ -554,7 +566,7 @@ final class LiveActivities {
           if persisted {
             let state = WaitingRequestsAttributes.ContentState(
               sealed: LocalActivitySnapshot.stateMarker(hostId: hostId, token: token))
-            let content = ActivityContent(state: state, staleDate: draft.staleDate, relevanceScore: 100)
+            let content = KettuActivityContent(state: state, staleDate: draft.staleDate, relevanceScore: 100)
             if let primary {
               let alertConfiguration: AlertConfiguration?
               if case .alert(_, let resolvedSound, let dedupeKey) = soundDecision {
@@ -579,7 +591,7 @@ final class LiveActivities {
               do {
                 let attributes = WaitingRequestsAttributes(
                   sealed: LocalActivitySnapshot.attributesMarker(hostId: hostId))
-                let activity = try Waiting.request(attributes: attributes, content: content, pushType: .token)
+                let activity = try Waiting.kettuRequest(attributes: attributes, content: content, pushType: .token)
                 localActivityIds.insert(activity.id)
                 follow(activity)
                 lastApplied = AppliedState(
@@ -645,7 +657,7 @@ final class LiveActivities {
     throttleTask = nil
     guard let delay else { return }
     throttleTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(max(0.25, delay)))
+      try? await Task.kettuSleep(for: .seconds(max(0.25, delay)))
       guard let self, !Task.isCancelled else { return }
       self.onActivityUpdate()
     }
@@ -657,7 +669,7 @@ final class LiveActivities {
     guard let nextDate else { return }
     let delay = max(1, nextDate.timeIntervalSince(now) + 0.5)
     expiryTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(delay))
+      try? await Task.kettuSleep(for: .seconds(delay))
       guard let self, !Task.isCancelled else { return }
       self.onActivityUpdate()
     }
@@ -685,10 +697,11 @@ final class LiveActivities {
     try? file.write(snapshot)
   }
 
+  @available(iOS 16.1, *)
   private nonisolated static func inspectShown(
     activity: Waiting, snapshot: LocalActivitySnapshot, opener: PushOpener?
   ) -> LiveActivityShown {
-    let sealed = activity.content.state.sealed
+    let sealed = activity.kettuState.sealed
     if let marker = LocalActivitySnapshot.parseStateMarker(sealed),
       let entry = snapshot.entry(hostId: marker.hostId, token: marker.token),
       let content = PushContent(localJSON: entry.payload)
@@ -698,34 +711,46 @@ final class LiveActivities {
     return LiveActivityShown(opener?.open(sealed))
   }
 
+  @available(iOS 16.1, *)
   private nonisolated static func update(
     id: String,
-    content: ActivityContent<WaitingRequestsAttributes.ContentState>,
+    content: KettuActivityContent<WaitingRequestsAttributes.ContentState>,
     alertConfiguration: AlertConfiguration? = nil
   ) async {
     guard let activity = Waiting.activities.first(where: { $0.id == id }) else { return }
-    if let alertConfiguration {
-      await activity.update(content, alertConfiguration: alertConfiguration)
+    if #available(iOS 16.2, *) {
+      if let alertConfiguration {
+        await activity.update(content.activityContent, alertConfiguration: alertConfiguration)
+      } else {
+        await activity.update(content.activityContent)
+      }
     } else {
-      await activity.update(content)
+      await activity.update(using: content.state, alertConfiguration: alertConfiguration)
     }
   }
 
+  @available(iOS 16.1, *)
   private nonisolated static func end(where matches: (Waiting) -> Bool) async {
     let active = Waiting.activities
     guard !active.isEmpty else { return }
     for activity in active where matches(activity) {
-      await activity.end(nil, dismissalPolicy: .immediate)
+      if #available(iOS 16.2, *) {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      } else {
+        await activity.end(using: nil, dismissalPolicy: .immediate)
+      }
     }
   }
 
   /// Re-checks activities that could not be followed earlier (for example before first unlock).
   func followAgain() {
+    guard #available(iOS 16.1, *) else { return }
     let active = Waiting.activities
     guard !active.isEmpty else { return }
     for activity in active { follow(activity) }
   }
 
+  @available(iOS 16.1, *)
   private func follow(_ activity: Waiting) {
     guard !followed.contains(activity.id) else { return }
     #if DEBUG
@@ -760,9 +785,16 @@ final class LiveActivities {
       }
     }
     Task { [weak self] in
-      for await content in activity.contentUpdates {
-        guard let self else { return }
-        self.handleContentUpdate(activityId: activityId, content: content)
+      if #available(iOS 16.2, *) {
+        for await content in activity.contentUpdates {
+          guard let self else { return }
+          self.handleContentUpdate(activityId: activityId, state: content.state, staleDate: content.staleDate)
+        }
+      } else {
+        for await state in activity.contentStateUpdates {
+          guard let self else { return }
+          self.handleContentUpdate(activityId: activityId, state: state, staleDate: nil)
+        }
       }
     }
     Task { [weak self] in
@@ -785,10 +817,45 @@ final class LiveActivities {
   }
 
   /// Resolves which app host owns a Live Activity from its local marker or sealed remote attributes.
+  @available(iOS 16.1, *)
   private nonisolated static func owner(
     of activity: Waiting, opener: PushOpener? = PushOpener.sharedForLiveActivity(),
     hosts: PushHosts? = AppGroup.container.flatMap { AppGroupFile.pushHosts(in: $0).read() }
   ) -> LiveActivityOwner {
     LiveActivityOwner(attributes: activity.attributes.sealed, opener: opener, hosts: hosts)
+  }
+}
+
+/// ActivityKit 16.1 accepts only the state. Keep the original metadata for the 16.2+ APIs.
+nonisolated struct KettuActivityContent<State: Codable & Hashable & Sendable>: Sendable {
+  let state: State
+  let staleDate: Date?
+  var relevanceScore: Double = 0
+
+  @available(iOS 16.2, *)
+  var activityContent: ActivityContent<State> {
+    ActivityContent(state: state, staleDate: staleDate, relevanceScore: relevanceScore)
+  }
+}
+
+@available(iOS 16.1, *)
+nonisolated extension Activity where ContentState: Sendable {
+  fileprivate var kettuState: ContentState {
+    if #available(iOS 16.2, *) { return content.state } else { return contentState }
+  }
+
+  fileprivate var kettuStaleDate: Date? {
+    if #available(iOS 16.2, *) { return content.staleDate }
+    return nil
+  }
+
+  static func kettuRequest(
+    attributes: Attributes, content: KettuActivityContent<ContentState>, pushType: PushType? = nil
+  ) throws -> Activity<Attributes> {
+    if #available(iOS 16.2, *) {
+      return try request(attributes: attributes, content: content.activityContent, pushType: pushType)
+    } else {
+      return try request(attributes: attributes, contentState: content.state, pushType: pushType)
+    }
   }
 }

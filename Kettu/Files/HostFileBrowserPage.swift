@@ -9,7 +9,7 @@ struct HostFileBrowserPage: View {
   let host: HostModel
   /// The folder to open first; nil for the home folder.
   var start: String?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var roots: [HostFsRoot] = []
   @State private var home = ""
   @State private var sep = "/"
@@ -41,6 +41,10 @@ struct HostFileBrowserPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$state, host.$info, host.$projects]) { browser }
+  }
+
+  @ViewBuilder private var browser: some View {
     ScrollView {
       LazyVStack(spacing: 0) {
         SearchField(prompt: Text("Filter this folder"), text: $query)
@@ -70,7 +74,7 @@ struct HostFileBrowserPage: View {
         }
       }
     }
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
     .background(Palette.app)
     .kettuNavigationTitle(Text("Files")) {
       HStack(spacing: 4) {
@@ -82,7 +86,7 @@ struct HostFileBrowserPage: View {
     }
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         PopButton {
           menu
         } label: {
@@ -95,22 +99,22 @@ struct HostFileBrowserPage: View {
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if !currentPath.isEmpty, host.state.isConnected { bar }
     }
-    .refreshable { await reload() }
+    .kettuScrollRefreshable { await reload() }
     .task(id: host.state.isConnected) { if entries.isEmpty { await loadInitial() } }
-    .onChange(of: includeHidden) {
+    .kettuOnChange(of: includeHidden) {
       Task { await reload() }
     }
     .onDisappear { cleanupTemp() }
     .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { send($0) }
     .sheet(item: $previewItem) { item in
-      NavigationStack {
+      KettuNavigationStack {
         QuickLookPreview(url: item.url)
           .ignoresSafeArea(edges: .bottom)
           .navigationTitle(Text(verbatim: item.name))
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-              ShareLink(item: item.url, preview: SharePreview(item.name)) {
+            KettuTrailingIcon {
+              KettuShareLink(item: item.url, preview: item.name) {
                 Label("Share", image: .share)
               }
             }
@@ -124,35 +128,28 @@ struct HostFileBrowserPage: View {
       ActivityShareSheet(url: item.url)
     }
     .sheet(item: $editingEntry) { entry in
-      NavigationStack {
+      KettuNavigationStack {
         HostFsTextEditorPage(host: host, entry: entry) {
           Task { await reload() }
         }
       }
     }
-    .alert("New folder", isPresented: $newFolderPrompt) {
-      TextField("Folder name", text: $newFolderName)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-      Button("Cancel", role: .cancel) {}
-      Button("Create") {
-        let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        Task { await createFolder(named: trimmed) }
-      }
+    .kettuNameAlert(
+      "New folder", isPresented: $newFolderPrompt, text: $newFolderName, placeholder: "Folder name", confirm: "Create"
+    ) {
+      let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      Task { await createFolder(named: trimmed) }
     }
-    .alert("Rename", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })) {
-      TextField("New name", text: $renameDraft)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-      Button("Cancel", role: .cancel) { renameTarget = nil }
-      Button("Rename") {
-        if let target = renameTarget {
-          let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-          renameTarget = nil
-          if !next.isEmpty, next != target.name {
-            Task { await renameEntry(target, to: next) }
-          }
+    .kettuNameAlert(
+      "Rename", isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }),
+      text: $renameDraft, placeholder: "New name", confirm: "Rename"
+    ) {
+      if let target = renameTarget {
+        let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        renameTarget = nil
+        if !next.isEmpty, next != target.name {
+          Task { await renameEntry(target, to: next) }
         }
       }
     }
@@ -179,7 +176,7 @@ struct HostFileBrowserPage: View {
   private var crumbs: some View {
     let steps = steps
     return ScrollViewReader { proxy in
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll(margin: 20) {
         HStack(spacing: 6) {
           ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
             if index > 0 {
@@ -200,9 +197,7 @@ struct HostFileBrowserPage: View {
         }
         .font(Typography.scaled(14, relativeTo: .footnote))
       }
-      .scrollIndicators(.hidden)
-      .contentMargins(.horizontal, 20, for: .scrollContent)
-      .onChange(of: currentPath, initial: true) { proxy.scrollTo(steps.count - 1, anchor: .trailing) }
+      .kettuOnChange(of: currentPath, initial: true) { proxy.scrollTo(steps.count - 1, anchor: .trailing) }
     }
   }
 
@@ -300,7 +295,7 @@ struct HostFileBrowserPage: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(PanelRowStyle())
-    .contextMenu { actions(entry) }
+    .kettuShareMenu { actions(entry, menuShare: $0) }
   }
 
   /// "4 KB · yesterday"; a folder only says when it last changed.
@@ -310,12 +305,13 @@ struct HostFileBrowserPage: View {
       separator: " · ")
   }
 
-  @ViewBuilder private func actions(_ entry: HostFsEntry) -> some View {
+  @ViewBuilder private func actions(_ entry: HostFsEntry, menuShare: KettuMenuShare?) -> some View {
     if entry.isDirectory {
-      ShareLink(
+      KettuFileShareLink(
         item: HostFolderArchiveExport(
           client: host.client, projectPath: nil, paths: [entry.path], archiveName: "\(entry.name).zip"),
-        preview: SharePreview("\(entry.name).zip")
+        preview: "\(entry.name).zip",
+        menuShare: menuShare
       ) {
         Label("Save as ZIP…", image: .download)
       }
@@ -520,7 +516,13 @@ struct HostFileBrowserPage: View {
   /// This folder's path from its project's, ending in a separator; empty at the project itself.
   private var pathInProject: String? {
     guard let project else { return nil }
-    let rest = currentPath.dropFirst(project.count).trimmingPrefix(sep)
+    let relative = currentPath.dropFirst(project.count)
+    let rest: Substring
+    if #available(iOS 16.0, *) {
+      rest = relative.trimmingPrefix(sep)
+    } else {
+      rest = relative.starts(with: sep) ? relative.dropFirst(sep.count) : relative
+    }
     return rest.isEmpty ? "" : String(rest) + sep
   }
 
@@ -595,11 +597,11 @@ private struct HostFsTextEditorPage: View {
       ToolbarItem(placement: .cancellationAction) {
         Button("Close") { dismiss() }
       }
+    }
+    .kettuToolbarItem(placement: .confirmationAction) {
       if editable {
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { Task { await save() } }
-            .disabled(!isDirty || saving)
-        }
+        Button("Save") { Task { await save() } }
+          .disabled(!isDirty || saving)
       }
     }
     .task { await load() }

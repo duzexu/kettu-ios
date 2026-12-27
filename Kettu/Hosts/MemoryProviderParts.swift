@@ -102,7 +102,7 @@ struct MemoryDegradedCard: View {
 
   @State private var switching = false
   @State private var failure: String?
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
 
   private var memory: HostMemory { HostMemory.of(host) }
   private var connected: Bool { host.state.isConnected }
@@ -126,6 +126,10 @@ struct MemoryDegradedCard: View {
   }
 
   var body: some View {
+    observingProperties([memory.$overview, host.$state]) { providerContent }
+  }
+
+  @ViewBuilder private var providerContent: some View {
     VStack(spacing: 12) {
       Image(icon: status.state == "disabled" ? .plug : .alert)
         .font(Typography.icon(20, .medium))

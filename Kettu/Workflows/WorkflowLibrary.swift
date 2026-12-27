@@ -1,19 +1,26 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension WorkflowLibrary: Observable {}
+
 /// One host's workflow library as New session, the thread's cards and the Marketplace show it:
 /// read when a screen that needs it appears, and again on `workflows.changed` and each connection
 /// while one does.
-@Observable
 @MainActor
-final class WorkflowLibrary {
+final class WorkflowLibrary: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany([$entries, $loaded, $error].compactMap { $0 })
+  }
+
   let host: HostModel
-  private(set) var entries: [WorkflowEntry] = []
-  private(set) var loaded = false
-  private(set) var error: String?
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var following: Task<Void, Never>?
+  @KettuTracked private(set) var entries: [WorkflowEntry] = []
+  @KettuTracked private(set) var loaded = false
+  @KettuTracked private(set) var error: String? = nil
+  private var followers = 0
+  private var following: Task<Void, Never>?
 
   /// 使用弱键表绑定到 HostModel 生命周期，移除电脑后自动释放，防止永久内存泄漏。
   private static let libraries = NSMapTable<HostModel, WorkflowLibrary>.weakToStrongObjects()
@@ -39,7 +46,7 @@ final class WorkflowLibrary {
       following = Task { [weak self] in await self?.run() }
     }
     // Held until the screen goes, which cancels this task.
-    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     followers -= 1
     if followers == 0 {
       following?.cancel()

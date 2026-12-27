@@ -1,5 +1,4 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 /// The calls of the workflow tools of Kettu's MCP server that the thread draws as cards: an
@@ -115,7 +114,6 @@ enum SavedWorkflow {
 /// What the user answered on a workflow card, kept on this device only, as the desktop keeps it
 /// per window: the host keeps no answer for a tool call, and a task it started names only the
 /// session it came from. The latest 200 are kept.
-@Observable
 @MainActor
 final class WorkflowCardAnswers {
   enum Answer: Codable, Equatable {
@@ -133,7 +131,7 @@ final class WorkflowCardAnswers {
   static let shared = WorkflowCardAnswers()
   private static let defaultsKey = "workflowCardAnswers"
   private static let kept = 200
-  private var list: [Kept]
+  @KettuTracked private var list: [Kept]
 
   private init() {
     let data = UserDefaults.standard.data(forKey: Self.defaultsKey)

@@ -18,9 +18,13 @@ struct ComputerAsk: Identifiable {
 struct ComputerMenu: View {
   let host: HostModel
   @Binding var asking: ComputerAsk?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     ForEach(Array(host.wholeActions(app: app, ask: { asking = $0 }).enumerated()), id: \.offset) { _, action in
       Button(role: action.danger ? .destructive : nil, action: action.run) {
         Label(action.name, image: action.icon)
@@ -84,22 +88,28 @@ extension View {
 
 private struct ComputerAsks: ViewModifier {
   @Binding var asking: ComputerAsk?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   func body(content: Content) -> some View {
+    observingReads { observedContent(content) }
+  }
+
+  @ViewBuilder private func observedContent(_ content: Content) -> some View {
     let model = UIDevice.current.model
     content
       .sheet(item: only(.rename)) { ask in
-        let host = ask.host
-        NavigationStack {
-          NameEditPage(
-            title: String(localized: "Rename"), initial: host.admin.remote?.hostName ?? host.info.name,
-            note: String(localized: "Every device of yours shows this name for the computer.")
-          ) { name in
-            try await host.admin.update(HostSettingsPatch().hostName(name))
+        observingReads {
+          let host = ask.host
+          KettuNavigationStack {
+            NameEditPage(
+              title: String(localized: "Rename"), initial: host.admin.remote?.hostName ?? host.info.name,
+              note: String(localized: "Every device of yours shows this name for the computer.")
+            ) { name in
+              try await host.admin.update(HostSettingsPatch().hostName(name))
+            }
           }
+          .kettuSheet(desk: true)
         }
-        .kettuSheet(desk: true)
       }
       .alert(
         Text("Remove \(asking?.host.displayName ?? "") from this \(model)?"),

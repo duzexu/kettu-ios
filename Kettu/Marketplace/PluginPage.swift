@@ -10,7 +10,7 @@ extension InstalledKettuPlugin {
   @MainActor func publisher(model: MarketplaceModel) -> String {
     switch source {
     case .kettu:
-      if let handle = origin?.firstMatch(of: /^@([^\/]+)\//)?.1 { return "@\(handle)" }
+      if let handle = origin?.kettuFirstMatch(of: #"^@([^\/]+)\/"#)?[1] { return "@\(handle)" }
       return String(localized: "Kettu Marketplace")
     case .github(let url): return githubShort(url)
     case .local: return contents.author ?? String(localized: "A folder on this computer")
@@ -35,7 +35,7 @@ extension InstalledKettuPlugin {
 /// The page a plugin opens on: its listing's page when it came from the Kettu Marketplace, else
 /// its own.
 struct PluginDestination: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   var body: some View {
@@ -132,7 +132,7 @@ struct PluginHeldBanner: View {
 
 /// "From <plugin>" on a skill or server the plugin brought, which leaves only with it.
 struct PluginOriginSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   var body: some View {
@@ -162,6 +162,10 @@ struct PluginRouteView: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     KettuPluginPage(model: model, pluginId: pluginId)
       .task(id: host.state.isConnected) {
         guard host.state.isConnected else { return }
@@ -172,9 +176,9 @@ struct PluginRouteView: View {
 
 /// An installed plugin on one computer, with the others that have it too.
 struct KettuPluginPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let pluginId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var open: MarketOpen?
   @State private var removing: HostModel?
   @Environment(\.dismiss) private var dismiss
@@ -184,6 +188,10 @@ struct KettuPluginPage: View {
   private var models: [MarketplaceModel] { app.hosts.map(MarketplaceModel.of) }
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     Form {
       if let plugin {
         content(plugin)
@@ -194,13 +202,13 @@ struct KettuPluginPage: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, -6, for: .scrollContent)
+    .kettuListMargin(.top, -6)
     .navigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      if let link = (plugin?.contents.repository ?? plugin?.contents.homepage).flatMap(URL.init(string:)) {
-        ToolbarItem(placement: .topBarTrailing) {
-          ShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
+    .kettuTrailingIcon {
+      observingReads {
+        if let link = (plugin?.contents.repository ?? plugin?.contents.homepage).flatMap(URL.init(string:)) {
+          KettuShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
         }
       }
     }
@@ -255,7 +263,9 @@ struct KettuPluginPage: View {
     Section {
       ForEach(models.filter { $0.host.state.isConnected && $0.kettuPlugins.plugin(pluginId) != nil }, id: \.host.id) {
         other in
-        MarketRemoveRow(title: Text("Remove from \(other.host.displayName)…")) { removing = other.host }
+        observingReads {
+          MarketRemoveRow(title: Text("Remove from \(other.host.displayName)…")) { removing = other.host }
+        }
       }
     }
   }
@@ -264,7 +274,7 @@ struct KettuPluginPage: View {
 /// A plugin's version, who publishes it, where it is from and its license, with the ways to change
 /// its version.
 struct PluginAbout: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   let publisher: String
 
@@ -273,11 +283,11 @@ struct PluginAbout: View {
     let busy = model.busy.contains(MarketplaceModel.pluginBusy(plugin.id))
     let day = plugin.updatedDate.formatted(.dateTime.month(.abbreviated).day())
     Section {
-      LabeledContent("Version") {
+      KettuLabeledContent("Version") {
         Text(verbatim: [contents.version, day].compactMap(\.self).joined(separator: " · ")).monospacedDigit()
       }
-      LabeledContent("Publisher") { Text(verbatim: publisher) }
-      if let license = contents.license { LabeledContent("License") { Text(verbatim: license) } }
+      KettuLabeledContent("Publisher") { Text(verbatim: publisher) }
+      if let license = contents.license { KettuLabeledContent("License") { Text(verbatim: license) } }
       if let site = contents.homepage.flatMap(URL.init(string:)) {
         MarketOutRow(title: Text("Website"), url: site)
       }

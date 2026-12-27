@@ -75,10 +75,12 @@ struct OverviewRow: Identifiable {
   }
 }
 
+@available(iOS 17.0, *)
+extension OverviewReads: Observable {}
+
 /// Cached session outputs & task views read on demand for Inbox task cards and last agent messages.
-@Observable
 final class OverviewReads {
-  private var outputs: [String: (updatedAt: Double, value: SessionOutputs)] = [:]
+  @KettuTracked private var outputs: [String: (updatedAt: Double, value: SessionOutputs)] = [:]
   let views = TaskViews()
 
   func outputs(hostId: String, sessionId: String) -> SessionOutputs? {

@@ -29,6 +29,10 @@ struct BotAvatarView: View {
   private var cornerRadius: CGFloat { size * 0.265 }
 
   var body: some View {
+    observingProperties([host?.$botAvatarVersions, host?.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     ZStack {
       content

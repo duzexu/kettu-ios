@@ -1,5 +1,4 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 // Sessions under a session: the ones its agent started with the session tools, the ones the user
@@ -83,10 +82,9 @@ struct SubSessionDetail {
 }
 
 /// The details of the sub-sessions a page or a card shows, each read again once its summary changes.
-@Observable
 final class SubSessionDetails {
-  private(set) var details: [String: SubSessionDetail] = [:]
-  @ObservationIgnored private var readAt: [String: String] = [:]
+  @KettuTracked private(set) var details: [String: SubSessionDetail] = [:]
+  private var readAt: [String: String] = [:]
 
   subscript(_ id: String) -> SubSessionDetail? { details[id] }
 
@@ -211,6 +209,10 @@ struct ThreadSessionCard: View {
   let host: HostModel
 
   var body: some View {
+    observingReads { sessionCardContent }
+  }
+
+  @ViewBuilder private var sessionCardContent: some View {
     let summary = host.summary(entry.sessionId)
     if entry.startedSession || summary.map({ $0.origin != .subagent }) == true {
       StartedSessionCard(sessionId: entry.sessionId, host: host)
@@ -226,11 +228,15 @@ struct ThreadSessionCard: View {
 struct StartedSessionCard: View {
   let sessionId: String
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var details = SubSessionDetails()
   @State private var answered = 0
 
   var body: some View {
+    observingReads { sessionCardContent }
+  }
+
+  @ViewBuilder private var sessionCardContent: some View {
     let summary = host.summary(sessionId)
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     let ask = summary.flatMap { $0.needsAnswer && host.state.isConnected ? details[$0.id]?.ask : nil }
@@ -246,7 +252,7 @@ struct StartedSessionCard: View {
       }
     }
     .sessionCard(attention: summary?.needsAnswer == true, in: shape)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .task(id: summary.map { SubSessionDetails.key(host, [$0]) }) {
       // Its thread is read only for the request it waits on, never for the mode alone.
       if let summary, summary.needsAnswer { await details.refresh(host, [summary]) }
@@ -270,7 +276,7 @@ struct StartedSessionCard: View {
         Group {
           if let summary {
             Text(
-              "\(Text("Started").fontWeight(.regular).foregroundStyle(Palette.threadMuted)) \(Text(verbatim: summary.shownTitle))"
+              "\(Text("Started").fontWeight(.regular).kettuTextColor(Palette.threadMuted)) \(Text(verbatim: summary.shownTitle))"
             )
           } else {
             Text("Started a session")
@@ -303,7 +309,7 @@ struct StartedSessionCard: View {
       } else {
         SubSessionStateMark(summary: summary, size: 11)
         (summary.endedInError
-          ? Text("Failed").foregroundStyle(Palette.dangerStrong) : running ? Text("Running") : Text("Done"))
+          ? Text("Failed").kettuTextColor(Palette.dangerStrong) : running ? Text("Running") : Text("Done"))
         Text(verbatim: "·")
       }
       Text(verbatim: parts.joined(separator: " · ")).lineLimit(1)

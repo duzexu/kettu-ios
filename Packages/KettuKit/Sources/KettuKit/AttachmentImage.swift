@@ -107,11 +107,18 @@ public enum AttachmentFile {
     if let named, !isText(named), named.hasPrefix("video/") || named.hasPrefix("audio/") {
       return named
     }
-    if !data.contains(0), String(validating: data, as: UTF8.self) != nil {
+    if !data.contains(0), isValidUTF8(data) {
       return named.flatMap { isText($0) ? $0 : nil } ?? "text/plain"
     }
     // 小体积非 UTF-8 文件避免被旧版主机误判为纯文本。
     return named.flatMap { isText($0) ? nil : $0 } ?? "application/octet-stream"
+  }
+
+  private static func isValidUTF8(_ data: Data) -> Bool {
+    if #available(iOS 18.0, *) {
+      return String(validating: data, as: UTF8.self) != nil
+    }
+    return String(data: data, encoding: .utf8) != nil
   }
 }
 

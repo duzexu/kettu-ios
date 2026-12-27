@@ -37,15 +37,15 @@ struct PathTimes: Sendable {
   /// Maximum jitter penalty in ms added to a path's score.
   static let maxJitterPenaltyMs: Double = 300
   /// How long a failure counts toward recent failure penalty and repeated-failure detection.
-  static let failureWindow: Duration = .seconds(600)
+  static let failureWindow: KettuDuration = .seconds(600)
   /// Maximum failure escalation steps (1 -> 120, 2 -> 240, 3+ -> 480).
   static let maxDoublings = 3
   /// Base additive penalty in ms for the first recent failure.
   static let failureBasePenaltyMs: Double = 120
   /// Immediate cooldown after a single failure so reconnects avoid the path that just dropped.
-  static let recentDropCooldown: Duration = .seconds(90)
+  static let recentDropCooldown: KettuDuration = .seconds(90)
   /// Extended cooldown after >= 2 failures within `failureWindow`.
-  static let repeatedFailureCooldown: Duration = .seconds(900)
+  static let repeatedFailureCooldown: KettuDuration = .seconds(900)
   /// A path without a relay ranks first while its score is within this factor of a relay's.
   static let noRelayMargin = 1.2
   /// A device moves when the best path's score is at most this share of the current one's.
@@ -83,12 +83,12 @@ struct PathTimes: Sendable {
 
   /// Milliseconds, oldest first.
   private var times: [String: [Double]] = [:]
-  private var failures: [String: [ContinuousClock.Instant]] = [:]
-  private var repeatedCooldownUntil: [String: ContinuousClock.Instant] = [:]
+  private var failures: [String: [KettuClock.Instant]] = [:]
+  private var repeatedCooldownUntil: [String: KettuClock.Instant] = [:]
 
   /// A round trip measured on `key`; true when it is over `slowRatio` times the median before it.
   @discardableResult
-  mutating func sample(_ key: String, _ rtt: Duration) -> Bool {
+  mutating func sample(_ key: String, _ rtt: KettuDuration) -> Bool {
     let ms = Double(rtt.components.seconds) * 1000 + Double(rtt.components.attoseconds) / 1e15
     guard ms.isFinite, ms >= 0 else { return false }
     let before = self.rtt(key)
@@ -100,7 +100,7 @@ struct PathTimes: Sendable {
   }
 
   /// The path failed or timed out.
-  mutating func failed(_ key: String, at now: ContinuousClock.Instant = .now) {
+  mutating func failed(_ key: String, at now: KettuClock.Instant = .now) {
     if let until = repeatedCooldownUntil[key], now >= until {
       repeatedCooldownUntil[key] = nil
     }
@@ -136,7 +136,7 @@ struct PathTimes: Sendable {
   }
 
   /// Number of failures on `key` within `failureWindow` (10 min).
-  func recentFailureCount(_ key: String, at now: ContinuousClock.Instant = .now) -> Int {
+  func recentFailureCount(_ key: String, at now: KettuClock.Instant = .now) -> Int {
     retainedFailures(key, at: now).reduce(0) { count, recorded in
       let age = now - recorded
       return count + (age >= .zero && age <= Self.failureWindow ? 1 : 0)
@@ -144,14 +144,14 @@ struct PathTimes: Sendable {
   }
 
   /// True when >= 2 failures within `failureWindow` triggered an active 15-minute cooldown.
-  func isRepeatedFailureCoolingDown(_ key: String, at now: ContinuousClock.Instant = .now) -> Bool {
+  func isRepeatedFailureCoolingDown(_ key: String, at now: KettuClock.Instant = .now) -> Bool {
     guard let until = repeatedCooldownUntil[key] else { return false }
     return now < until
   }
 
   /// True when `key` should be deprioritized on reconnect: within 90s of its last failure, or
   /// within 15m of a repeated failure (>= 2 failures within 10m).
-  func isCoolingDown(_ key: String, at now: ContinuousClock.Instant = .now) -> Bool {
+  func isCoolingDown(_ key: String, at now: KettuClock.Instant = .now) -> Bool {
     if isRepeatedFailureCoolingDown(key, at: now) { return true }
     guard let last = retainedFailures(key, at: now).last else { return false }
     let age = now - last
@@ -159,7 +159,7 @@ struct PathTimes: Sendable {
   }
 
   /// Composite stability score of `path`, or nil when unknown. Lower is better.
-  func score(_ path: PathRef, at now: ContinuousClock.Instant = .now) -> Double? {
+  func score(_ path: PathRef, at now: KettuClock.Instant = .now) -> Double? {
     guard let rtt = rtt(path.key) else { return nil }
     let base =
       Self.effectiveRtt(rtt)
@@ -173,7 +173,7 @@ struct PathTimes: Sendable {
   }
 
   /// The paths best first; those whose score is unknown last, in the order given.
-  func rank(_ paths: [PathRef], at now: ContinuousClock.Instant = .now) -> [PathRef] {
+  func rank(_ paths: [PathRef], at now: KettuClock.Instant = .now) -> [PathRef] {
     paths.enumerated()
       .map { (path: $0.element, order: $0.offset, score: score($0.element, at: now)) }
       .sorted { a, b in
@@ -189,7 +189,7 @@ struct PathTimes: Sendable {
 
   /// Whether to move from `current` to `best`: off a failing path, or to one clearly better by score.
   func shouldMove(
-    from current: PathRef, to best: PathRef, failing: Bool, at now: ContinuousClock.Instant = .now
+    from current: PathRef, to best: PathRef, failing: Bool, at now: KettuClock.Instant = .now
   ) -> Bool {
     guard best.key != current.key else { return false }
     if failing { return true }
@@ -198,7 +198,7 @@ struct PathTimes: Sendable {
     return to <= from * Self.moveRatio && (from - to) >= Self.minMoveGain
   }
 
-  private func retainedFailures(_ key: String, at now: ContinuousClock.Instant) -> [ContinuousClock.Instant] {
+  private func retainedFailures(_ key: String, at now: KettuClock.Instant) -> [KettuClock.Instant] {
     (failures[key] ?? []).filter { recorded in
       let age = now - recorded
       return age >= .zero && age <= Self.repeatedFailureCooldown
@@ -211,29 +211,29 @@ struct PathTimes: Sendable {
 /// 未满间隔时延迟排到满间隔时刻再比。网络切换、回到前台或当前路径失败等主动事件不受冷却限制（零等待）。
 struct CompareSchedule: Sendable {
   /// 单次慢 ping 触发路径比较的默认最小间隔（120 秒）。
-  static let slowCompareGap: Duration = .seconds(120)
+  static let slowCompareGap: KettuDuration = .seconds(120)
 
-  let slowGap: Duration
-  private(set) var lastStartedAt: ContinuousClock.Instant?
+  let slowGap: KettuDuration
+  private(set) var lastStartedAt: KettuClock.Instant?
 
-  init(slowGap: Duration = Self.slowCompareGap) {
+  init(slowGap: KettuDuration = Self.slowCompareGap) {
     self.slowGap = slowGap
   }
 
   /// 记录一次路径比较正式开始探测的时间。
-  mutating func started(at now: ContinuousClock.Instant = .now) {
+  mutating func started(at now: KettuClock.Instant = .now) {
     lastStartedAt = now
   }
 
   /// 计算由单次慢 ping 触发路径比较时的等待时长：未满 `slowGap` 则返回剩余冷却时间，否则立刻返回 `.zero`。
-  func slowPingDelay(at now: ContinuousClock.Instant = .now) -> Duration {
+  func slowPingDelay(at now: KettuClock.Instant = .now) -> KettuDuration {
     guard let lastStartedAt else { return .zero }
     let elapsed = now - lastStartedAt
     return elapsed >= slowGap ? .zero : slowGap - elapsed
   }
 
   /// 计算主动事件（切网、回到前台、当前路径失败）的延迟：始终零等待。
-  func immediateDelay() -> Duration { .zero }
+  func immediateDelay() -> KettuDuration { .zero }
 }
 
 extension HostReach {

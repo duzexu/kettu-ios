@@ -3,11 +3,14 @@ import SwiftUI
 import UIKit
 import WebKit
 
+// This object has no tracked fields. Per-key observation belongs to the original drawn slots.
+@available(iOS 17.0, *)
+extension BlockRenderer: Observable {}
+
 /// Formulas, Mermaid diagrams and SVG pictures drawn as images by the desktop's own KaTeX and
 /// Mermaid, bundled with the app, in one web view nobody sees. It loads with the first reply that
 /// has such a block, draws one at a time, keeps up to 64 off-screen results within 64 MB, and
 /// protects on-screen views from cache eviction.
-@Observable
 final class BlockRenderer: NSObject, WKNavigationDelegate {
   static let shared = BlockRenderer()
 
@@ -57,31 +60,31 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
   }
 
   /// By key, so a picture drawn draws again only the views that show it.
-  @ObservationIgnored let drawn = ObservedByKey<Key, Drawn>()
-  @ObservationIgnored private var cache = BlockRenderCacheIndex<Key>(
+  let drawn = ObservedByKey<Key, Drawn>()
+  private var cache = BlockRenderCacheIndex<Key>(
     maxKept: 64,
     maxBytes: 64 * 1024 * 1024
   )
-  @ObservationIgnored private var webView: WKWebView?
-  @ObservationIgnored private var loaded: CheckedContinuation<Bool, Never>?
-  @ObservationIgnored private var loadTimeoutTask: Task<Void, Never>?
-  @ObservationIgnored private var ready = false
-  @ObservationIgnored private var queue: [Key] = []
-  @ObservationIgnored private var inFlightKey: Key?
-  @ObservationIgnored private var waiters: [Key: [CheckedContinuation<Drawn?, Never>]] = [:]
-  @ObservationIgnored private var deferred: [Key] = []
-  @ObservationIgnored private var working = false
-  @ObservationIgnored private var retryTask: Task<Void, Never>?
-  @ObservationIgnored private var becomeActiveObserver: NSObjectProtocol?
+  private var webView: WKWebView?
+  private var loaded: CheckedContinuation<Bool, Never>?
+  private var loadTimeoutTask: Task<Void, Never>?
+  private var ready = false
+  private var queue: [Key] = []
+  private var inFlightKey: Key?
+  private var waiters: [Key: [CheckedContinuation<Drawn?, Never>]] = [:]
+  private var deferred: [Key] = []
+  private var working = false
+  private var retryTask: Task<Void, Never>?
+  private var becomeActiveObserver: NSObjectProtocol?
 
   /// The largest side a picture is drawn at, in points.
   private static let largest = CGFloat(BlockSnapshotSizing.largestPointSide)
   private static let defaultViewportSide = CGFloat(BlockViewportSizing.defaultSide)
   private static let offscreenOrigin = CGPoint(x: -largest - 100, y: 0)
-  private static let loadTimeout: Duration = .seconds(10)
-  private static let scriptTimeout: Duration = .seconds(15)
-  private static let viewportSyncTimeout: Duration = .seconds(3)
-  private static let snapshotTimeout: Duration = .seconds(10)
+  private static let loadTimeout: KettuDuration = .seconds(10)
+  private static let scriptTimeout: KettuDuration = .seconds(15)
+  private static let viewportSyncTimeout: KettuDuration = .seconds(3)
+  private static let snapshotTimeout: KettuDuration = .seconds(10)
 
   override init() {
     super.init()
@@ -113,7 +116,7 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
     request(key)
     defer { release(key) }
     while !Task.isCancelled {
-      try? await Task.sleep(for: .seconds(3600))
+      try? await Task.kettuSleep(for: .seconds(3600))
     }
   }
 
@@ -130,7 +133,7 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
       for key in unique { release(key) }
     }
     while !Task.isCancelled {
-      try? await Task.sleep(for: .seconds(3600))
+      try? await Task.kettuSleep(for: .seconds(3600))
     }
   }
 
@@ -234,7 +237,7 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
   private func scheduleDeferredRetry() {
     guard retryTask == nil, !deferred.isEmpty else { return }
     retryTask = Task {
-      try? await Task.sleep(for: .milliseconds(250))
+      try? await Task.kettuSleep(for: .milliseconds(250))
       retryTask = nil
       guard activeWindow() != nil, UIApplication.shared.applicationState != .background else { return }
       retryDeferred()
@@ -460,7 +463,7 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
 
   /// Races an async MainActor operation against a bounded deadline without blocking on a hung WebKit callback.
   private func withTimeout<T: Sendable>(
-    _ duration: Duration,
+    _ duration: KettuDuration,
     operation: @escaping @MainActor () async throws -> T
   ) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
@@ -471,7 +474,7 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
         continuation.resume(with: result)
       }
       let timer = Task { @MainActor in
-        try? await Task.sleep(for: duration)
+        try? await Task.kettuSleep(for: duration)
         guard !Task.isCancelled else { return }
         finish(.failure(TimeoutError()))
       }
@@ -551,11 +554,11 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
       resumeLoaded(false)
       loaded = continuation
       loadTimeoutTask = Task { @MainActor [weak self, weak view] in
-        try? await Task.sleep(for: Self.loadTimeout)
+        try? await Task.kettuSleep(for: Self.loadTimeout)
         guard !Task.isCancelled, let self, let view, self.webView === view, !self.ready else { return }
         self.resetWebView()
       }
-      view.loadFileURL(bundle.appending(path: "render.html"), allowingReadAccessTo: bundle)
+      view.loadFileURL(bundle.kettuAppendingLocal(path: "render.html"), allowingReadAccessTo: bundle)
     }
   }
 

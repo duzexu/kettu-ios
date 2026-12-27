@@ -9,7 +9,7 @@ struct BotAboutView: View {
   let botId: String
   var close: (() -> Void)?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.openBotPage) private var openPage
   @State private var space: BotSpaceList?
   @State private var routinesOn: Int?
@@ -20,15 +20,23 @@ struct BotAboutView: View {
   private var online: Bool { host.state.isConnected }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let bot { page(bot) } else { BotMissing() }
     }
     .task(id: "\(host.id)/\(botId)/\(online)") { await read() }
     .drawer(isPresented: $dispatching) {
-      if let bot { BotJobDrawer(host: host, bot: bot) }
+      observingReads {
+        if let bot { BotJobDrawer(host: host, bot: bot) }
+      }
     }
     .drawer(isPresented: $turnedAway) {
-      if let bot { BotPausedCallsDrawer(bot: bot) }
+      observingReads {
+        if let bot { BotPausedCallsDrawer(bot: bot) }
+      }
     }
     .trackBotVisibility(host: host, botId: botId)
   }
@@ -61,20 +69,20 @@ struct BotAboutView: View {
       }
     }
     .formPage(Text(verbatim: ""))
-    .contentMargins(.top, 0, for: .scrollContent)
+    .kettuListMargin(.top, 0)
     .shrinkingHead(Text(verbatim: bot.name), note: bot.handle.isEmpty ? nil : Text(verbatim: "@\(bot.handle)")) {
       BotAvatarView(
         avatar: bot.avatar, size: 76, status: bot.status, unread: bot.unread, isPrivate: bot.isPrivate,
         offline: !online, host: host, botId: bot.id, fallbackName: bot.name, ground: Palette.desk, showStatusDot: false)
     }
     .refreshable { await read() }
-    .toolbar {
+    .kettuToolbarItem(placement: .topBarLeading) {
       if let close {
-        ToolbarItem(placement: .topBarLeading) {
-          Button(action: close) { Image(icon: .close) }.accessibilityLabel("Close")
-        }
+        Button(action: close) { Image(icon: .close) }.accessibilityLabel("Close")
       }
-      ToolbarItem(placement: .topBarTrailing) {
+    }
+    .toolbar {
+      KettuTrailingIcon {
         PopButton(items: { menu(bot) }) { Image(icon: .more) }.accessibilityLabel("More")
       }
     }
@@ -135,8 +143,9 @@ struct BotAboutView: View {
     let memory: String =
       check > 0
       ? String(localized: "\(bot.memoryCount) · \(check) to check") : bot.memoryCount.formatted(.number)
-    return ViewThatFits(in: .horizontal) {
+    return KettuHorizontalFit {
       HStack(alignment: .top, spacing: 9) { tileList(waiting: waiting, working: working, memory: memory) }
+    } narrow: {
       VStack(spacing: 9) { tileList(waiting: waiting, working: working, memory: memory) }
     }
   }
@@ -188,8 +197,8 @@ struct BotAboutView: View {
   private func row(
     _ name: LocalizedStringKey, _ icon: ImageResource, _ value: String?, _ page: BotSettingsRoute.Tab
   ) -> some View {
-    NavigationLink(value: AppRoute.botSettings(BotSettingsRoute(hostId: host.id, botId: botId, tab: page))) {
-      LabeledContent {
+    KettuRouteLink(value: AppRoute.botSettings(BotSettingsRoute(hostId: host.id, botId: botId, tab: page))) {
+      KettuLabeledContent {
         if let value { Text(verbatim: value) }
       } label: {
         Label(name, image: icon)

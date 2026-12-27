@@ -11,6 +11,10 @@ struct ControlAskCard: View {
   @Environment(\.answersInDock) private var answersInDock
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 7) {
         RequestHeading(
@@ -41,7 +45,7 @@ struct ControlAskCard: View {
     }
     .requestCard()
     .waitingCard(answersInDock)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Step to do")
   }
@@ -64,6 +68,10 @@ struct ControlAskLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(
       entry.outcome == .done ? .ok : .no, title, subject: entry.target, device: model.otherDevice(entry.device))
   }
@@ -110,10 +118,10 @@ struct ControlNoteDivider: View {
   }
 
   private var text: Text {
-    let agent = Text(verbatim: agentName).fontWeight(.medium).foregroundStyle(Palette.threadText)
+    let agent = Text(verbatim: agentName).fontWeight(.medium).kettuTextColor(Palette.threadText)
     switch entry.event {
     case .handedBack(let ms):
-      let time = Text(verbatim: Elapsed.text(ms / 1000)).fontWeight(.medium).foregroundStyle(Palette.threadText)
+      let time = Text(verbatim: Elapsed.text(ms / 1000)).fontWeight(.medium).kettuTextColor(Palette.threadText)
       return switch entry.surface {
       case .browser: Text("You used the browser for \(time) and handed it back")
       case .device: Text("You used the device for \(time) and handed it back")
@@ -122,10 +130,10 @@ struct ControlNoteDivider: View {
       }
     case .paused(let app):
       return Text(
-        "You clicked in \(Text(verbatim: app).fontWeight(.medium).foregroundStyle(Palette.threadText)), so \(agentName) paused"
+        "You clicked in \(Text(verbatim: app).fontWeight(.medium).kettuTextColor(Palette.threadText)), so \(agentName) paused"
       )
     case .used(let name):
-      let subject = Text(verbatim: name).fontWeight(.medium).foregroundStyle(Palette.threadText)
+      let subject = Text(verbatim: name).fontWeight(.medium).kettuTextColor(Palette.threadText)
       return switch entry.surface {
       case .terminal: Text("\(agent) started using your terminal \(subject)")
       case .browser: Text("\(agent) started using your tab \(subject)")

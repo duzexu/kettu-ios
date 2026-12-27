@@ -82,9 +82,9 @@ private struct SshTargetListView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      WrapLayout(spacing: 6, lineSpacing: 6) {
+      KettuFlow(spacing: 6, lineSpacing: 6) {
         ForEach(shown) { target in
-          SshTargetChip(target: target)
+          SshTargetChip(target: target).kettuFlowItem()
         }
       }
       if targets.count > collapseLimit {
@@ -184,14 +184,13 @@ private struct SshCommandBlock: View {
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
     VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .top, spacing: 8) {
-        ScrollView {
+        FittingScrollView {
           Text(verbatim: command)
             .font(Typography.mono(13, relativeTo: .footnote))
             .foregroundStyle(Palette.threadInk)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
 
@@ -232,7 +231,7 @@ private struct SshCommandBlock: View {
     copied = true
     onCopied?()
     Task {
-      try? await Task.sleep(for: .seconds(1.5))
+      try? await Task.kettuSleep(for: .seconds(1.5))
       copied = false
     }
   }
@@ -256,7 +255,7 @@ private struct SshHighRiskBanner: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if !matches.isEmpty {
-        WrapLayout(spacing: 5, lineSpacing: 5) {
+        KettuFlow(spacing: 5, lineSpacing: 5) {
           ForEach(matches) { match in
             Text(verbatim: match.label)
               .font(Typography.scaled(11, .medium, relativeTo: .caption2))
@@ -268,6 +267,7 @@ private struct SshHighRiskBanner: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                   .strokeBorder(Palette.dangerBorder, lineWidth: 0.5)
               )
+              .kettuFlowItem()
           }
         }
       }
@@ -332,14 +332,13 @@ private struct SshOutputPreviewBox: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-    ScrollView {
+    FittingScrollView {
       Text(verbatim: text)
         .font(Typography.mono(11.5, relativeTo: .caption2))
         .foregroundStyle(Palette.threadInk)
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
     }
-    .scrollBounceBehavior(.basedOnSize)
     .frame(maxHeight: maxHeight)
     .fixedSize(horizontal: false, vertical: true)
     .padding(.horizontal, 10)
@@ -398,6 +397,10 @@ struct SshAccessCard: View {
   private var disabled: Bool { busy || !model.host.state.isConnected }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     SshCardSurface(danger: entry.hasProduction) {
       SshAccessHeaderView(entry: entry, agentName: model.agentName, hostName: model.host.displayName)
 
@@ -505,13 +508,13 @@ private struct SshAccessHeaderView: View {
           Spacer(minLength: 4)
           SshWaitingPill()
         }
-        WrapLayout(spacing: 5, lineSpacing: 5) {
-          SshAccessLevelPill(level: entry.requestedLevel)
+        KettuFlow(spacing: 5, lineSpacing: 5) {
+          SshAccessLevelPill(level: entry.requestedLevel).kettuFlowItem()
           if let group = entry.groupLabel, !group.isEmpty {
-            KindTag(Text(verbatim: group))
+            KindTag(Text(verbatim: group)).kettuFlowItem()
           }
           if entry.hasProduction {
-            Pill(Text(verbatim: "PROD"), tone: .bad)
+            Pill(Text(verbatim: "PROD"), tone: .bad).kettuFlowItem()
           }
         }
         Text("\(entry.targets.count) servers on \(hostName)")
@@ -564,6 +567,12 @@ struct SshAccessLine: View {
   }
 
   var body: some View {
+    observingProperties(
+      [model.host.$activeSshLeaseIds, model.host.$deviceName, model.host.$state]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .center, spacing: 8) {
         Button {
@@ -678,6 +687,10 @@ struct SshExecEntryView: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     switch entry.phase {
     case .pendingExec:
       SshExecApprovalCard(entry: entry, model: model)
@@ -728,6 +741,10 @@ struct SshExecApprovalCard: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     SshCardSurface(danger: entry.isHighRisk || entry.hasProduction) {
       SshExecHeaderView(entry: entry, agentName: model.agentName, hostName: model.host.displayName)
 
@@ -823,10 +840,10 @@ private struct SshExecHeaderView: View {
           SshWaitingPill()
         }
         if entry.isHighRisk || entry.hasProduction || entry.fullAccessOverride {
-          WrapLayout(spacing: 5, lineSpacing: 5) {
-            if entry.isHighRisk { Pill("High risk", tone: .bad) }
-            if entry.hasProduction { Pill(Text(verbatim: "PROD"), tone: .bad) }
-            if entry.fullAccessOverride { Pill("Full Access guard", tone: .warn) }
+          KettuFlow(spacing: 5, lineSpacing: 5) {
+            if entry.isHighRisk { Pill("High risk", tone: .bad).kettuFlowItem() }
+            if entry.hasProduction { Pill(Text(verbatim: "PROD"), tone: .bad).kettuFlowItem() }
+            if entry.fullAccessOverride { Pill("Full Access guard", tone: .warn).kettuFlowItem() }
           }
         }
         Text("Requested by \(agentName) via \(hostName)")
@@ -915,6 +932,10 @@ struct SshCanaryReviewCard: View {
   private var disabled: Bool { busy || !model.host.state.isConnected }
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let codeText = canary?.exitCode.map(String.init) ?? "—"
     let msText = String(Int((canary?.durationMs ?? 0).rounded()))
     SshCardSurface(danger: failed) {
@@ -1308,7 +1329,7 @@ private struct SshUnverifiedHostCard: View {
 /// 底部 Dock：SSH 访问租约申请（支持选授权时长、允许访问、仅允许只读与拒绝）。
 struct SshAccessDock<Trail: View>: View {
   let entry: SshAccessEntry
-  @Bindable var drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   let answerer: RequestAnswerer
   let agentName: String
   let computer: String
@@ -1334,13 +1355,13 @@ struct SshAccessDock<Trail: View>: View {
     } content: {
       DockScroll {
         VStack(alignment: .leading, spacing: 8) {
-          WrapLayout(spacing: 5, lineSpacing: 5) {
-            SshAccessLevelPill(level: entry.requestedLevel)
+          KettuFlow(spacing: 5, lineSpacing: 5) {
+            SshAccessLevelPill(level: entry.requestedLevel).kettuFlowItem()
             if let group = entry.groupLabel, !group.isEmpty {
-              KindTag(Text(verbatim: group))
+              KindTag(Text(verbatim: group)).kettuFlowItem()
             }
             if entry.hasProduction {
-              Pill(Text(verbatim: "PROD"), tone: .bad)
+              Pill(Text(verbatim: "PROD"), tone: .bad).kettuFlowItem()
             }
           }
 
@@ -1419,7 +1440,7 @@ struct SshAccessDock<Trail: View>: View {
 /// 底部 Dock：SSH 命令执行审批（支持命令复制、高危提示、试跑开关与系统 Picker 选择节点）。
 struct SshExecDock<Trail: View>: View {
   let entry: SshExecEntry
-  @Bindable var drafts: RequestDrafts
+  @ObservedObject var drafts: RequestDrafts
   let answerer: RequestAnswerer
   @ViewBuilder let trail: Trail
   @Binding var answered: Int
@@ -1463,10 +1484,10 @@ struct SshExecDock<Trail: View>: View {
       DockScroll {
         VStack(alignment: .leading, spacing: 8) {
           if entry.isHighRisk || entry.hasProduction || entry.fullAccessOverride {
-            WrapLayout(spacing: 5, lineSpacing: 5) {
-              if entry.isHighRisk { Pill("High risk", tone: .bad) }
-              if entry.hasProduction { Pill(Text(verbatim: "PROD"), tone: .bad) }
-              if entry.fullAccessOverride { Pill("Full Access guard", tone: .warn) }
+            KettuFlow(spacing: 5, lineSpacing: 5) {
+              if entry.isHighRisk { Pill("High risk", tone: .bad).kettuFlowItem() }
+              if entry.hasProduction { Pill(Text(verbatim: "PROD"), tone: .bad).kettuFlowItem() }
+              if entry.fullAccessOverride { Pill("Full Access guard", tone: .warn).kettuFlowItem() }
             }
           }
 

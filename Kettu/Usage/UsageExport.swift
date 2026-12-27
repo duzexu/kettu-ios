@@ -22,10 +22,11 @@ struct UsageExport {
 
   /// Writes the file into the temporary folder.
   func write(_ format: Format) throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "usage-export", directoryHint: .isDirectory)
+    let folder = FileManager.default.temporaryDirectory.kettuAppendingLocal(
+      path: "usage-export", directoryHint: .isDirectory)
     try? FileManager.default.removeItem(at: folder)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let file = folder.appending(path: "\(stem).\(format.rawValue)")
+    let file = folder.kettuAppendingLocal(path: "\(stem).\(format.rawValue)")
     try (format == .csv ? csv() : json()).write(to: file, options: .completeFileProtection)
     return file
   }
@@ -155,7 +156,7 @@ struct UsageExport {
   private static func cell(_ text: String) -> String {
     let safe = text.first.map { "=+-@\t\r".contains($0) } == true ? "'\(text)" : text
     guard safe.contains(where: { ",\"\r\n".contains($0) }) else { return safe }
-    return "\"\(safe.replacing("\"", with: "\"\""))\""
+    return "\"\(safe.kettuReplacingLiteral("\"", with: "\"\""))\""
   }
 
   private static func number(_ value: Double?, _ digits: Int) -> String {

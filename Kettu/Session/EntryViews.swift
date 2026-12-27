@@ -6,7 +6,7 @@ struct ConversationItemView: View, Equatable {
   let model: SessionModel
   /// The last item of a thread whose turn still runs.
   var latest = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dockedAsks) private var dockedAsks
 
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -21,7 +21,11 @@ struct ConversationItemView: View, Equatable {
     }
   }
 
-  @ViewBuilder private var drawn: some View {
+  private var drawn: some View {
+    observingReads { entryContent }
+  }
+
+  @ViewBuilder private var entryContent: some View {
     switch item {
     case .user(let entry):
       if let event = entry.kettuEvent, event.isKettuDivider {
@@ -233,7 +237,7 @@ extension EnvironmentValues {
 struct UserMessage: View {
   let entry: UserEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.sessionUserBubbleLeadingInset) private var bubbleLeadingInset
   @State private var expanded = false
   @State private var whole: CGFloat = 0
@@ -241,6 +245,10 @@ struct UserMessage: View {
   @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 16
 
   var body: some View {
+    observingReads { messageContent }
+  }
+
+  @ViewBuilder private var messageContent: some View {
     let attachments = entry.content.attachments
     let text = entry.content.plainText
     let genUiNotice = (attachments.isEmpty && !carries) ? GenUiActionNotice.parse(text) : nil
@@ -271,7 +279,9 @@ struct UserMessage: View {
     }
     .frame(maxWidth: .infinity, alignment: .trailing)
     .drawer(isPresented: $full) {
-      FullMessage(text: text, projectPath: model.folder, sessionProject: model.summary?.projectPath)
+      observingReads {
+        FullMessage(text: text, projectPath: model.folder, sessionProject: model.summary?.projectPath)
+      }
     }
   }
 
@@ -420,18 +430,23 @@ struct UserMessage: View {
           case .text(let raw):
             let text = index == firstTextIndex ? BotContextPreamble.strip(from: raw) : raw
             if !text.isEmpty {
-              let (shown, sent) = SentSessions.read(text, in: model.summary?.projectPath)
+              observingReads {
+                let (shown, sent) = SentSessions.read(text, in: model.summary?.projectPath)
+                MarkdownText(
+                  markdown: shown, font: .system(size: size), projectPath: model.folder, selectsText: false,
+                  chips: true,
+                  sent: sent
+                )
+                .fixedSize(horizontal: false, vertical: true)
+              }
+            }
+          case .command(let text, _):
+            observingReads {
               MarkdownText(
-                markdown: shown, font: .system(size: size), projectPath: model.folder, selectsText: false, chips: true,
-                sent: sent
+                markdown: text, font: .system(size: size), projectPath: model.folder, selectsText: false, chips: true
               )
               .fixedSize(horizontal: false, vertical: true)
             }
-          case .command(let text, _):
-            MarkdownText(
-              markdown: text, font: .system(size: size), projectPath: model.folder, selectsText: false, chips: true
-            )
-            .fixedSize(horizontal: false, vertical: true)
           case .ref(.attachment):
             EmptyView()
           case .ref(let ref):
@@ -478,7 +493,7 @@ struct UserMessage: View {
           // Only the agent's replies get the command bar.
           .environment(\.replyRuns, nil)
           .fixedSize(horizontal: false, vertical: true)
-          .onGeometryChange(for: CGFloat.self) {
+          .kettuGeometry(for: CGFloat.self) {
             $0.size.height
           } action: {
             if abs(whole - $0) > 0.5 { whole = $0 }
@@ -545,6 +560,10 @@ struct SubagentInstructions: View {
   let model: SessionModel
 
   var body: some View {
+    observingReads { instructions }
+  }
+
+  @ViewBuilder private var instructions: some View {
     let parentAgentId = model.parentAgentId
     QuotedMessage(
       entry: entry, model: model, wide: true,
@@ -576,6 +595,7 @@ private struct FullMessage: View {
 /// An agent's reply: the media files it names under the passage that names them, as the desktop
 /// draws them, then what the agent attached to it.
 struct AgentMessage: View {
+  @Environment(\.threadReplyWidth) private var threadReplyWidth
   private let entryId: String
   private let markdown: String
   private let streaming: Bool
@@ -606,6 +626,10 @@ struct AgentMessage: View {
   }
 
   var body: some View {
+    observingReads { replyContent }
+  }
+
+  @ViewBuilder private var replyContent: some View {
     VStack(alignment: .leading, spacing: 8) {
       MarkdownText(
         markdown: markdown, projectPath: model.folder,
@@ -614,7 +638,8 @@ struct AgentMessage: View {
         onReply: model.origin == .subagent ? nil : { model.replyQuote = $0 },
         streaming: streaming,
         mediaUnder: { [model] references in AnyView(BlockMedia(references: references, model: model)) },
-        follows: follows, formulasBefore: formulasBefore, mediaBefore: mediaBefore)
+        follows: follows, formulasBefore: formulasBefore, mediaBefore: mediaBefore,
+        replyWidth: threadReplyWidth)
       if !attachments.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
           ForEach(Array(attachments.enumerated()), id: \.offset) { index, ref in
@@ -704,6 +729,10 @@ struct TurnFooter: View {
   }
 
   var body: some View {
+    observingReads { footerContent }
+  }
+
+  @ViewBuilder private var footerContent: some View {
     HStack(spacing: 8) {
       HStack(spacing: 0) {
         Button {
@@ -715,7 +744,7 @@ struct TurnFooter: View {
             .contentShape(Rectangle().inset(by: -8))
         }
         .accessibilityLabel(copied ? "Copied" : "Copy")
-        .sensoryFeedback(.selection, trigger: copied)
+        .kettuSensoryFeedback(.selection, trigger: copied)
         if model.origin != .subagent && forksAtMessage {
           Button {
             if let forkFromReply {
@@ -756,9 +785,13 @@ struct TurnFooter: View {
 struct SubagentCard: View {
   let entry: SubagentEntry
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let summary = host.summary(entry.sessionId)
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     let running = summary?.status.isRunning == true
@@ -824,7 +857,7 @@ struct SubagentCard: View {
 struct NoticeCard: View {
   let entry: NoticeEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var opened = false
   @State private var resumed = false
 
@@ -880,15 +913,20 @@ struct NoticeCard: View {
   private var failure: Bool { entry.severity == .error || entry.cause != nil }
 
   var body: some View {
+    observingProperties([model.entryChanges, model.$status, model.host.$state, model.$origin]) { row }
+  }
+
+  @ViewBuilder private var row: some View {
     if failure {
       VStack(alignment: .leading, spacing: 0) {
         // One line says why, with what to do about it next to it, or under it where both do not fit.
-        ViewThatFits(in: .horizontal) {
+        KettuHorizontalFit {
           HStack(alignment: .firstTextBaseline, spacing: 10) {
             failureTitle.lineLimit(1)
             Spacer(minLength: 8)
             actions
           }
+        } narrow: {
           VStack(alignment: .leading, spacing: 8) {
             failureTitle.fixedSize(horizontal: false, vertical: true)
             actions
@@ -994,6 +1032,10 @@ struct TurnEndLine: View {
   }
 
   var body: some View {
+    observingProperties([model.entryChanges, model.$status, model.host.$state]) { observingReads { row } }
+  }
+
+  @ViewBuilder private var row: some View {
     if let (icon, text) = words {
       let editUserId = entry.stopReason == .cancelled ? model.canEditCancelledTurn(turnEndId: entry.id) : nil
       HStack(spacing: 8) {
@@ -1014,7 +1056,7 @@ struct TurnEndLine: View {
           Button {
             model.requestEditFrom(editUserId)
           } label: {
-            Text(LocalizedStringResource("Edit from here: confirm", defaultValue: "Edit"))
+            Text(KettuTextResource("Edit from here: confirm", defaultValue: "Edit"))
           }
           .buttonStyle(.ghost(.small))
         }
@@ -1113,7 +1155,7 @@ struct GitLine: View {
   }
 
   private static func mono(_ text: String) -> Text {
-    Text(verbatim: text).font(Typography.mono(12.5, relativeTo: .footnote)).foregroundStyle(Palette.threadText)
+    Text(verbatim: text).font(Typography.mono(12.5, relativeTo: .footnote)).kettuTextColor(Palette.threadText)
   }
 }
 
@@ -1126,6 +1168,10 @@ private struct PullRequestRow: View {
   @Environment(\.openURL) private var openURL
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let reference = GitHubReference(link: url)
     let found = reference.flatMap { references?.found[$0.url] }
     let look = reference.map { ReferenceLook($0, found: found, session: nil) }
@@ -1137,16 +1183,17 @@ private struct PullRequestRow: View {
           .foregroundStyle(look?.color ?? Palette.threadMuted)
         Group {
           if let reference {
-            Text(verbatim: "#\(reference.number)").fontWeight(.medium).foregroundStyle(Palette.threadInk)
+            Text(verbatim: "#\(reference.number)").underline(color: Palette.lineStrong).fontWeight(.medium)
+              .foregroundStyle(Palette.threadInk)
               .fixedSize()
             if let found {
-              Text(verbatim: found.title).foregroundStyle(Palette.threadMuted).lineLimit(1)
+              Text(verbatim: found.title).underline(color: Palette.lineStrong).foregroundStyle(Palette.threadMuted)
+                .lineLimit(1)
             }
           } else {
             Text(verbatim: url.absoluteString).foregroundStyle(Palette.threadInk).lineLimit(1)
           }
         }
-        .underline(color: Palette.lineStrong)
       }
       .threadFont(13.5, relativeTo: .footnote)
       .frame(minHeight: 20)
@@ -1158,7 +1205,7 @@ private struct PullRequestRow: View {
       guard let references, let reference else { return }
       references.show([reference])
       defer { references.hide([reference]) }
-      while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+      while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     }
   }
 }
@@ -1190,6 +1237,10 @@ struct TakeoverLine: View {
   @State private var whole = false
 
   var body: some View {
+    observingProperties([host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let agent = host.agentName(entry.agentId)
     let carried = entry.carried.flatMap { $0.isEmpty ? nil : $0 }
     VStack(spacing: 0) {
@@ -1237,7 +1288,7 @@ struct TakeoverLine: View {
         } else {
           ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
             Text(
-              "\(Text(verbatim: turn.speaker ?? String(localized: "You")).fontWeight(.medium).foregroundStyle(Palette.threadInk))  \(Text(verbatim: turn.text))"
+              "\(Text(verbatim: turn.speaker ?? String(localized: "You")).fontWeight(.medium).kettuTextColor(Palette.threadInk))  \(Text(verbatim: turn.text))"
             )
           }
         }
@@ -1367,7 +1418,7 @@ private struct CompactionSummary: View {
 struct ThreadArtifactCard: View {
   let entry: ArtifactEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var artifact: ArtifactSummary?
   @State private var standing: Standing = .live
   @State private var versions: [VersionSummary]?
@@ -1381,6 +1432,10 @@ struct ThreadArtifactCard: View {
   private var isWriting: Bool { live && artifact?.editing.contains(model.id) == true }
 
   var body: some View {
+    observingProperties([model.$session, host.$state]) { artifactEntry }
+  }
+
+  @ViewBuilder private var artifactEntry: some View {
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     Group {
       if live {
@@ -1708,21 +1763,23 @@ struct RunStatusLine: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      HStack(spacing: 8) {
-        let tokens = tokens
-        if session.status == .awaitingPermission {
-          WaitDot()
-          line([elapsed(at: context.date), waiting, tokens]).monospacedDigit().lineLimit(1)
-        } else {
-          let (phase, text) = activity
-          DotMatrix(phase: phase, size: 14)
-          line([text, elapsed(at: context.date), tokens]).monospacedDigit().lineLimit(1)
+      observingReads {
+        HStack(spacing: 8) {
+          let tokens = tokens
+          if session.status == .awaitingPermission {
+            WaitDot()
+            line([elapsed(at: context.date), waiting, tokens]).monospacedDigit().lineLimit(1)
+          } else {
+            let (phase, text) = activity
+            DotMatrix(phase: phase, size: 14)
+            line([text, elapsed(at: context.date), tokens]).monospacedDigit().lineLimit(1)
+          }
+          Spacer(minLength: 0)
         }
-        Spacer(minLength: 0)
+        .threadFont(14, relativeTo: .subheadline)
+        .foregroundStyle(Palette.threadMuted)
+        .frame(minHeight: 24)
       }
-      .threadFont(14, relativeTo: .subheadline)
-      .foregroundStyle(Palette.threadMuted)
-      .frame(minHeight: 24)
     }
     .accessibilityElement(children: .combine)
   }
@@ -1772,7 +1829,7 @@ struct RunStatusLine: View {
   private func line(_ parts: [String?]) -> Text {
     let parts = parts.compactMap(\.self)
     return parts.dropFirst().reduce(Text(verbatim: parts.first ?? "")) { line, part in
-      Text("\(line)\(Text(verbatim: "  ·  ").foregroundStyle(Palette.threadMuted.opacity(0.5)))\(Text(verbatim: part))")
+      Text("\(line)\(Text(verbatim: "  ·  ").kettuTextColor(Palette.threadMuted.opacity(0.5)))\(Text(verbatim: part))")
     }
   }
 
@@ -1939,6 +1996,10 @@ struct AnsweredStep: View {
   }
 
   var body: some View {
+    observingProperties([model.toolDisclosureChanges(tool.id), model.host.$deviceName]) { row }
+  }
+
+  @ViewBuilder private var row: some View {
     let preview = (!open && tool.isActive) ? toolOutputTailPreview(from: tool.content, maxLines: 2) : []
     VStack(alignment: .leading, spacing: 4) {
       AnsweredLine(

@@ -2,27 +2,28 @@ import AuthenticationServices
 import KettuKit
 import Observation
 import SwiftUI
-import Synchronization
 import os
 
 /// The signed-in account's id, which every connection's hello names, readable off the main thread.
 nonisolated final class SignedInAccountId: Sendable {
-  private let id: Mutex<String?>
+  private let id: KettuMutex<String?>
 
-  init(_ id: String?) { self.id = Mutex(id) }
+  init(_ id: String?) { self.id = KettuMutex(id) }
 
   var value: String? { id.withLock { $0 } }
   func set(_ value: String?) { id.withLock { $0 = value } }
   var read: @Sendable () -> String? { { [self] in self.value } }
 }
 
+@available(iOS 17.0, *)
+extension AccountModel: Observable {}
+
 /// The Kettu account as the screens show it. `status` is all a screen draws from: signed out
 /// (with why, after a sign-in that did not finish or one the service ended), signing in, or signed
 /// in with the account's name, email, avatar, plan and what it uses. The actions run the website's
 /// sign-in in the system's web sign-in, read the account again, and sign out.
-@Observable
 final class AccountModel {
-  private(set) var status: AccountStatus
+  @KettuTracked private(set) var status: AccountStatus
 
   /// The signed-in account, nil while signed out or signing in.
   var account: SignedInAccount? { status.account }
@@ -72,11 +73,11 @@ final class AccountModel {
   nonisolated static let preferredRelayKey = "preferredRelay"
   /// Whether this iPhone uses the Kettu relay, kept on it; off, only its own network, VPN, or
   /// owner-hosted relays reach the computers.
-  var relayOn = UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true {
+  @KettuTracked var relayOn = UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true {
     didSet { UserDefaults.standard.set(relayOn, forKey: Self.relayKey) }
   }
   /// User-selected relay preference across automatic, official regions, and owner-hosted relays.
-  var preferredRelay = RelayPreference(
+  @KettuTracked var preferredRelay = RelayPreference(
     rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey)
   ) {
     didSet {
@@ -93,10 +94,10 @@ final class AccountModel {
   /// The account's id for each hello, from the sign-in kept on this device until the account is read.
   let signedInId: SignedInAccountId
 
-  @ObservationIgnored let services: CloudServices
-  @ObservationIgnored private let core: KettuAccount
-  @ObservationIgnored private var signing: Task<AccountStatus, Never>?
-  @ObservationIgnored private var watching: Task<Void, Never>?
+  let services: CloudServices
+  private let core: KettuAccount
+  private var signing: Task<AccountStatus, Never>?
+  private var watching: Task<Void, Never>?
 
   init(services: CloudServices = .current) {
     self.services = services
@@ -110,7 +111,8 @@ final class AccountModel {
       rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey))
     let regions = RelayRegionService(
       main: services.relay, keys: services.regionKeys,
-      file: (AppGroup.container ?? URL.applicationSupportDirectory).appending(path: "relay-regions.json"),
+      file: (AppGroup.container ?? URL.kettuApplicationSupportDirectory).kettuAppendingLocal(
+        path: "relay-regions.json"),
       accessToken: { await core.accessToken(refused: $0) }, exchange: { try await core.relayToken() },
       preference: initialPreference)
     self.regions = regions
@@ -135,14 +137,12 @@ final class AccountModel {
   /// Opens the website's sign-in in the system's web sign-in from `session`, the view's
   /// `webAuthenticationSession`, and returns how it ended.
   @discardableResult
-  func signIn(using session: WebAuthenticationSession) async -> AccountStatus {
+  func signIn(using session: KettuWebAuthenticationSession) async -> AccountStatus {
     if let signing { return await signing.value }
     let core = core
     let web: KettuAccount.WebSignIn = { @MainActor url in
       do {
-        return try await session.authenticate(
-          using: url, callback: .customScheme(AccountService.callbackScheme), preferredBrowserSession: .shared,
-          additionalHeaderFields: [:])
+        return try await session.authenticate(url, AccountService.callbackScheme)
       } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
         throw SignInCancelled()
       }
@@ -194,7 +194,7 @@ final class AccountModel {
   #if DEBUG
     /// A gallery's account and the apps signed in to it, in place of the service's; nothing is
     /// asked of the service while it shows.
-    @ObservationIgnored private var gallery: [AccountClient]?
+    private var gallery: [AccountClient]?
 
     func showGallery(_ account: SignedInAccount?, clients: [AccountClient]) {
       gallery = clients

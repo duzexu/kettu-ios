@@ -6,9 +6,19 @@ import SwiftUI
 struct StatsView: View {
   let model: UsagePageModel
   let hosts: [HostModel]
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties(
+      [
+        model.$board, model.$isImporting, model.$metric, model.$group, model.$status, model.$error,
+        model.$missing, model.$focus, model.$range, model.$window, model.$scope, model.$modelFilter,
+        model.$projectFilter,
+      ]
+    ) { observingReads { statistics } }
+  }
+
+  @ViewBuilder private var statistics: some View {
     LazyVStack(alignment: .leading, spacing: 0) {
       if let progress = model.importing {
         UsageImporting(progress: progress, logs: model.status?.logs ?? [], names: UsageNames(hosts: hosts))
@@ -166,6 +176,10 @@ private struct UsageCountLogs: View {
   @State private var busy = false
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     UsageAction(title: Text("Count usage on \(host.displayName)"), busy: busy) {
       Task {
         busy = true
@@ -184,6 +198,10 @@ struct UsageRangeBar: View {
   let dates: () -> Void
 
   var body: some View {
+    observingProperties([model.$range, model.$window]) { rangeContent }
+  }
+
+  @ViewBuilder private var rangeContent: some View {
     let custom = if case .custom = model.range, model.window == nil { true } else { false }
     HStack(spacing: 8) {
       Segmented(
@@ -226,18 +244,24 @@ struct UsageTools: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    let layout =
-      typeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
-    return VStack(alignment: .leading, spacing: 0) {
-      layout {
+    observingProperties(
+      [
+        model.$board, model.$focus, model.$modelFilter, model.$projectFilter, model.$scope,
+        model.$status, model.$used, model.$window,
+      ]
+    ) { observingReads { toolContent } }
+  }
+
+  private var toolContent: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      KettuAdaptiveStack(vertical: typeSize.isAccessibilitySize, rowSpacing: 12, columnSpacing: 0) {
         if let focus = model.focus {
           UsageChip {
             model.choose(focus: nil)
           } label: {
             AgentMark(focus.agentId, size: 15)
-            Text(verbatim: focus.name).fontWeight(.medium)
-            if let tier = focus.tier { Text(verbatim: tier).opacity(0.75) }
+            Text(verbatim: focus.name).tracking(-0.14).fontWeight(.medium)
+            if let tier = focus.tier { Text(verbatim: tier).tracking(-0.14).opacity(0.75) }
           }
           .layoutPriority(1)
           if !windows.isEmpty { windowPick }
@@ -314,23 +338,25 @@ struct UsageTools: View {
   }
 
   private var drills: some View {
-    UsageWrap(spacing: 8) {
+    KettuFlow(.filters, spacing: 8) {
       if let id = model.modelFilter {
         UsageChip {
           model.choose(model: id)
         } label: {
-          Text("Model")
-          Text(verbatim: id.isEmpty ? String(localized: "Unknown model") : id).fontWeight(.medium)
+          Text("Model").tracking(-0.14)
+          Text(verbatim: id.isEmpty ? String(localized: "Unknown model") : id).tracking(-0.14).fontWeight(.medium)
         }
+        .kettuFlowItem()
       }
       if let path = model.projectFilter {
         UsageChip {
           model.choose(project: path)
         } label: {
-          Text("Project")
+          Text("Project").tracking(-0.14)
           Text(verbatim: path.isEmpty ? String(localized: "No project") : UsageNames(hosts: hosts).projectName(path))
-            .fontWeight(.medium)
+            .tracking(-0.14).fontWeight(.medium)
         }
+        .kettuFlowItem()
       }
     }
     .padding(.bottom, 6)
@@ -364,6 +390,7 @@ struct UsageWindowNote: View {
 }
 
 /// Chips in a row that go on to the next line.
+@available(iOS 16.0, *)
 struct UsageWrap: Layout {
   var spacing: CGFloat
 
@@ -424,7 +451,7 @@ struct UsageFigureGrid: View {
       cache
     }
     .padding(.bottom, 8)
-    .sensoryFeedback(.selection, trigger: metric)
+    .kettuSensoryFeedback(.selection, trigger: metric)
   }
 
   private func figure(_ its: UsageMetric) -> some View {
@@ -441,11 +468,12 @@ struct UsageFigureGrid: View {
         value((bar?.value ?? figure?.value).map { UsageWords.value($0, kind) } ?? "–")
         Spacer(minLength: 6)
         UsageSpark(values: bars.map(\.value), current: board.current, height: 34, read: read[its])
-        (bar.map { Text(verbatim: UsageWords.bar($0, board.calendar)) } ?? line(its)).modifier(FigureLine())
+        (bar.map { Text(verbatim: UsageWords.bar($0, board.calendar)) } ?? line(its)).tracking(-0.19).modifier(
+          FigureLine())
       }
     }
     .buttonStyle(.plain)
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.size.width
     } action: {
       width = $0
@@ -521,19 +549,19 @@ struct UsageFigureGrid: View {
           if index > 2 { Spacer(minLength: 0) }
           HStack(spacing: 3) {
             dot(index)
-            Text(verbatim: UsageWords.part(index))
+            Text(verbatim: UsageWords.part(index)).tracking(-0.22)
           }
         }
       }
-      .font(Typography.scaled(11, relativeTo: .caption2)).tracking(-0.22).foregroundStyle(Palette.ink3)
+      .font(Typography.scaled(11, relativeTo: .caption2)).foregroundStyle(Palette.ink3)
       .lineLimit(1).minimumScaleFactor(0.75)
       UsageMixBar(values: kinds.map(Double.init)).padding(.top, 7)
       HStack(spacing: 4) {
         dot(0)
-        Text("\(Text.figure(UsageFormat.figure(Double(parts.cacheRead)))) read")
+        Text("\(Text.figure(UsageFormat.figure(Double(parts.cacheRead)))) read").tracking(-0.19)
         if parts.cacheWrite > 0 {
           dot(1).padding(.leading, 5)
-          Text("\(Text.figure(UsageFormat.figure(Double(parts.cacheWrite)))) write")
+          Text("\(Text.figure(UsageFormat.figure(Double(parts.cacheWrite)))) write").tracking(-0.19)
         }
       }
       .modifier(FigureLine())
@@ -549,7 +577,7 @@ struct UsageFigureGrid: View {
 
 private struct FigureLine: ViewModifier {
   func body(content: Content) -> some View {
-    content.font(Typography.scaled(12.5, relativeTo: .caption)).tracking(-0.19).monospacedDigit()
+    content.font(Typography.scaled(12.5, relativeTo: .caption)).monospacedDigit()
       .foregroundStyle(Palette.ink3).lineLimit(1).minimumScaleFactor(0.7).padding(.top, 9)
   }
 }
@@ -628,6 +656,10 @@ struct UsageImporting: View {
   let names: UsageNames
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text("Reading the agents’ logs: \(progress.doneFiles) of \(progress.files)")
         .font(Typography.scaled(15, .semibold, relativeTo: .subheadline)).tracking(-0.22).monospacedDigit()

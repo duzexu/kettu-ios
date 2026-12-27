@@ -8,29 +8,33 @@ import SwiftUI
 enum Tone {
   case neutral, ok, warn, bad, fox, blue, violet, merged
 
-  var ink: Color {
+  var ink: Color { ink(in: .standard) }
+
+  func ink(in surfaceColors: SurfacePalette) -> Color {
     switch self {
-    case .neutral: Palette.info
-    case .ok: Palette.success
-    case .warn: Palette.warning
-    case .bad: Palette.danger
-    case .fox: Palette.att
-    case .blue: Palette.primaryInk
+    case .neutral: surfaceColors.info
+    case .ok: surfaceColors.success
+    case .warn: surfaceColors.warning
+    case .bad: surfaceColors.danger
+    case .fox: surfaceColors.att
+    case .blue: surfaceColors.primaryInk
     case .violet: Palette.violet
-    case .merged: Palette.merged
+    case .merged: surfaceColors.merged
     }
   }
 
-  var tint: Color {
+  var tint: Color { tint(in: .standard) }
+
+  func tint(in surfaceColors: SurfacePalette) -> Color {
     switch self {
-    case .neutral: Palette.infoTint
-    case .ok: Palette.successTint
-    case .warn: Palette.warningTint
-    case .bad: Palette.dangerTint
-    case .fox: Palette.attTint
-    case .blue: Palette.primaryBg
+    case .neutral: surfaceColors.infoTint
+    case .ok: surfaceColors.successTint
+    case .warn: surfaceColors.warningTint
+    case .bad: surfaceColors.dangerTint
+    case .fox: surfaceColors.attTint
+    case .blue: surfaceColors.primaryBg
     case .violet: Palette.violetTint
-    case .merged: Palette.mergedTint
+    case .merged: surfaceColors.mergedTint
     }
   }
 }
@@ -38,6 +42,7 @@ enum Tone {
 /// A state in words on its tint (`.pill`), such as Done, Needs you, Your step, Failed or Auto;
 /// `outline` draws only the hairline.
 struct Pill: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let text: Text
   var tone: Tone = .neutral
   var icon: ImageResource?
@@ -64,14 +69,14 @@ struct Pill: View {
       text.lineLimit(1)
     }
     .font(Typography.pill)
-    .foregroundStyle(outline ? Palette.ink2 : tone.ink)
+    .foregroundStyle(outline ? surfaceColors.ink2 : tone.ink(in: surfaceColors))
     .padding(.horizontal, 8)
     .frame(minHeight: 22)
     .background {
       if outline {
-        shape.strokeBorder(Palette.lineStrong, lineWidth: 0.5)
+        shape.strokeBorder(surfaceColors.lineStrong, lineWidth: 0.5)
       } else {
-        shape.fill(tone.tint)
+        shape.fill(tone.tint(in: surfaceColors))
       }
     }
     .fixedSize()
@@ -138,6 +143,7 @@ struct FilterChip: View {
 /// An icon on a rounded tile (`.tile`): 40 points, or `.small` 28, `.tiny` 22, `.large` 56,
 /// `.xlarge` 64.
 struct Tile: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   enum Size {
     case tiny, small, regular, large, xlarge
 
@@ -173,13 +179,14 @@ struct Tile: View {
     let shape = RoundedRectangle(cornerRadius: size.radius, style: .continuous)
     Image(icon: icon)
       .font(.system(size: size.side * 0.48))
-      .foregroundStyle(tone?.ink ?? Palette.ink2)
+      .foregroundStyle(tone?.ink(in: surfaceColors) ?? surfaceColors.ink2)
       .frame(width: size.side, height: size.side)
       .background {
         if white {
           Color.clear.raised(.card, in: shape)
         } else {
-          shape.fill(tone?.tint ?? Palette.subtle).overlay(shape.strokeBorder(Palette.lineSubtle, lineWidth: 0.5))
+          shape.fill(tone?.tint(in: surfaceColors) ?? surfaceColors.subtle).overlay(
+            shape.strokeBorder(surfaceColors.lineSubtle, lineWidth: 0.5))
         }
       }
   }
@@ -187,6 +194,7 @@ struct Tile: View {
 
 /// A mark of its own on the tile's shape, such as a computer's system or an agent's mark.
 struct MarkTile<Content: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var size: Tile.Size = .regular
   var white = false
   @ViewBuilder var content: Content
@@ -194,13 +202,13 @@ struct MarkTile<Content: View>: View {
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: size.radius, style: .continuous)
     content
-      .foregroundStyle(Palette.ink2)
+      .foregroundStyle(surfaceColors.ink2)
       .frame(width: size.side, height: size.side)
       .background {
         if white {
           Color.clear.raised(.card, in: shape)
         } else {
-          shape.fill(Palette.subtle).overlay(shape.strokeBorder(Palette.lineSubtle, lineWidth: 0.5))
+          shape.fill(surfaceColors.subtle).overlay(shape.strokeBorder(surfaceColors.lineSubtle, lineWidth: 0.5))
         }
       }
   }
@@ -231,7 +239,7 @@ private struct SegmentedItemButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .onChange(of: configuration.isPressed) { _, pressed in
+      .kettuOnChange(of: configuration.isPressed) { _, pressed in
         onPressedChanged(pressed)
       }
   }
@@ -404,10 +412,10 @@ struct Segmented<Value: Hashable, Label: View>: View {
       trackWidth = width
       syncPill(animated: false)
     }
-    .onChange(of: selection) { _, _ in
+    .kettuOnChange(of: selection) { _, _ in
       syncPill(animated: true)
     }
-    .onChange(of: options) { _, _ in
+    .kettuOnChange(of: options) { _, _ in
       syncPill(animated: false)
     }
     .simultaneousGesture(
@@ -432,7 +440,7 @@ struct Segmented<Value: Hashable, Label: View>: View {
         RoundedRectangle(cornerRadius: 11, style: .continuous).fill(track)
       }
     }
-    .sensoryFeedback(.selection, trigger: selection)
+    .kettuSensoryFeedback(.selection, trigger: selection)
     // 将外层容器标记为统一的无障碍容器，避免每个分段重复朗读标题。
     .accessibilityElement(children: .contain)
   }
@@ -495,6 +503,7 @@ struct Segmented<Value: Hashable, Label: View>: View {
 
 /// A note in a tinted box (`.banner`): an icon and a line or two.
 struct Banner<Content: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var tone: Tone?
   var icon: ImageResource?
   @ViewBuilder var content: Content
@@ -508,14 +517,17 @@ struct Banner<Content: View>: View {
       content.frame(maxWidth: .infinity, alignment: .leading)
     }
     .font(Typography.scaled(14, relativeTo: .subheadline))
-    .foregroundStyle(tone?.ink ?? Palette.ink2)
+    .foregroundStyle(tone?.ink(in: surfaceColors) ?? surfaceColors.ink2)
     .padding(.horizontal, 13)
     .padding(.vertical, 11)
-    .background(tone?.tint ?? Palette.subtle, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    .background(
+      tone?.tint(in: surfaceColors) ?? surfaceColors.subtle,
+      in: RoundedRectangle(cornerRadius: radius, style: .continuous))
   }
 }
 
 private struct KitCardModifier: ViewModifier {
+  @Environment(\.kettuPalette) private var surfaceColors
   let padding: CGFloat?
   let sunk: Bool
   let attention: Bool
@@ -530,13 +542,13 @@ private struct KitCardModifier: ViewModifier {
       .padding(padding ?? 0)
       .background {
         if sunk {
-          shape.fill(Palette.subtle)
+          shape.fill(surfaceColors.subtle)
         } else {
           Color.clear.raised(.card, in: shape)
         }
       }
       .overlay {
-        if attention { shape.strokeBorder(Palette.attRing, lineWidth: 1) }
+        if attention { shape.strokeBorder(surfaceColors.attRing, lineWidth: 1) }
       }
   }
 }
@@ -553,6 +565,7 @@ extension View {
 
 /// A search field on the sunk gray (`.search`).
 struct SearchField: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let prompt: Text
   @Binding var text: String
   /// White with the card's ring, for a field on the gray desk.
@@ -565,15 +578,15 @@ struct SearchField: View {
   var body: some View {
     let radius = Palette.radii(dark: colorScheme == .dark, protected: protectedSurface).control
     HStack(spacing: 7) {
-      Image(icon: .search).font(Typography.icon(17)).foregroundStyle(Palette.ink3)
-      TextField(text: $text, prompt: prompt.foregroundStyle(Palette.faint)) { prompt }
+      Image(icon: .search).font(Typography.icon(17)).foregroundStyle(surfaceColors.ink3)
+      TextField(text: $text, prompt: prompt.kettuTextColor(surfaceColors.faint)) { prompt }
         .font(Typography.body)
-        .foregroundStyle(Palette.ink)
+        .foregroundStyle(surfaceColors.ink)
       if !text.isEmpty {
         Button {
           text = ""
         } label: {
-          Image(icon: .xCircle).font(Typography.icon(16)).foregroundStyle(Palette.faint)
+          Image(icon: .xCircle).font(Typography.icon(16)).foregroundStyle(surfaceColors.faint)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Clear")
@@ -583,12 +596,73 @@ struct SearchField: View {
     .frame(minHeight: 38)
     .background {
       let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-      if raised { Color.clear.raised(.card, in: shape) } else { shape.fill(desk ? Palette.selected : Palette.subtle) }
+      if raised {
+        Color.clear.raised(.card, in: shape)
+      } else {
+        shape.fill(desk ? surfaceColors.selected : surfaceColors.subtle)
+      }
     }
   }
 }
 
-extension ContentUnavailableView where Label == SwiftUI.Label<Text, Image>, Description == Text?, Actions == EmptyView {
+/// Keep the original labels, descriptions and action views on systems before iOS 17.
+struct KettuUnavailableView<Label: View, Description: View, Actions: View>: View {
+  private let label: Label
+  private let description: Description
+  private let actions: Actions
+
+  init(
+    @ViewBuilder label: () -> Label, @ViewBuilder description: () -> Description = { EmptyView() },
+    @ViewBuilder actions: () -> Actions = { EmptyView() }
+  ) {
+    self.label = label()
+    self.description = description()
+    self.actions = actions()
+  }
+
+  var body: some View {
+    if #available(iOS 17.0, *) {
+      ContentUnavailableView {
+        label
+      } description: {
+        description
+      } actions: {
+        actions
+      }
+    } else {
+      VStack(spacing: 8) {
+        label
+          .labelStyle(UnavailableLabelStyle())
+          .font(.title2.bold())
+          .accessibilityAddTraits(.isHeader)
+        description.font(.subheadline).foregroundStyle(.secondary)
+        actions
+      }
+      .multilineTextAlignment(.center)
+      .padding()
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+}
+
+private struct UnavailableLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack(spacing: 12) {
+      configuration.icon.font(.system(size: 48)).foregroundStyle(.secondary)
+      configuration.title
+    }
+  }
+}
+
+extension KettuUnavailableView where Label == SwiftUI.Label<Text, Image>, Description == Text?, Actions == EmptyView {
+  @ViewBuilder static func search(text: String) -> some View {
+    if #available(iOS 17.0, *) {
+      ContentUnavailableView.search(text: text)
+    } else {
+      Self("No results for “\(text)”", image: .search, description: Text("Try a different filter."))
+    }
+  }
+
   /// An empty or failed state led by a kit icon.
   init(_ title: LocalizedStringKey, image: ImageResource, description: Text? = nil) {
     self.init {
@@ -635,7 +709,7 @@ struct OptionStyle: ButtonStyle {
           shape.strokeBorder(Palette.lineStrong, lineWidth: 0.5)
         }
       }
-      .opacity(configuration.isPressed ? 0.75 : 1)
+      .opacity(configuration.kettuRowPressed ? 0.75 : 1)
       .contentShape(shape)
   }
 }

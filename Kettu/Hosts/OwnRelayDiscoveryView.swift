@@ -18,7 +18,7 @@ struct OwnRelayDiscoveryView: View {
     }
   }
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var editor: EditorTarget?
   @State private var multiResult: MultiOwnRelayHosts?
   @State private var loading = false
@@ -60,6 +60,10 @@ struct OwnRelayDiscoveryView: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if savedRelays.isEmpty {
         OwnRelayDiscoveryConfigForm(
@@ -106,7 +110,7 @@ struct OwnRelayDiscoveryView: View {
       }
     }
     .sheet(item: $editor) { target in
-      NavigationStack {
+      KettuNavigationStack {
         Form {
           OwnRelayDiscoveryConfigForm(
             existing: {
@@ -143,7 +147,7 @@ struct OwnRelayDiscoveryView: View {
         }
       }
     }
-    .onChange(of: pairing == nil) { _, closed in if closed { Task { await loadHosts() } } }
+    .kettuOnChange(of: pairing == nil) { _, closed in if closed { Task { await loadHosts() } } }
     .sheet(item: $group, onDismiss: { Task { await loadHosts() } }) { model in
       GroupPairSheet(model: model)
     }
@@ -185,7 +189,7 @@ struct OwnRelayDiscoveryView: View {
         HStack {
           Label("Add self-hosted relay…", image: .plus)
             .foregroundStyle(savedRelays.count < OwnRelayDiscoveryStore.maxEntries ? Palette.primaryInk : Palette.ink3)
-            .fontWeight(.medium)
+            .kettuMediumWeight()
           Spacer()
           Text(verbatim: "\(savedRelays.count)/\(OwnRelayDiscoveryStore.maxEntries)")
             .font(Typography.facts)
@@ -325,7 +329,7 @@ private struct OwnRelayDiscoveryHostListSection: View {
             Label("Connect all \(connectable.count) with one code", image: .link)
           }
           .labelStyle(TintedLabelStyle())
-          .fontWeight(.medium)
+          .kettuMediumWeight()
         }
 
       case .keyRefused:
@@ -402,7 +406,7 @@ private struct OwnRelayDiscoveryConfigForm: View {
   let onSaved: () -> Void
   let onCancel: (() -> Void)?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var alias = ""
   @State private var address = ""
   @State private var key = ""
@@ -434,7 +438,7 @@ private struct OwnRelayDiscoveryConfigForm: View {
         Text("Display name")
       }
       .focused($focused, equals: .alias)
-      .onChange(of: alias) { _, _ in errorMessage = nil }
+      .kettuOnChange(of: alias) { _, _ in errorMessage = nil }
     } header: {
       Text("Display name (optional)")
     }
@@ -449,7 +453,7 @@ private struct OwnRelayDiscoveryConfigForm: View {
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
       .focused($focused, equals: .address)
-      .onChange(of: address) { old, text in
+      .kettuOnChange(of: address) { old, text in
         handleAddressChange(old: old, new: text)
       }
 
@@ -461,7 +465,7 @@ private struct OwnRelayDiscoveryConfigForm: View {
       .labelStyle(TintedLabelStyle())
 
       if activePin != nil {
-        LabeledContent {
+        KettuLabeledContent {
           Pill("Cert pinned", tone: .blue)
         } label: {
           Text("Certificate")
@@ -490,7 +494,7 @@ private struct OwnRelayDiscoveryConfigForm: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .focused($focused, equals: .key)
-        .onChange(of: key) { old, text in
+        .kettuOnChange(of: key) { old, text in
           handleKeyChange(old: old, new: text)
         }
 

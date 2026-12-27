@@ -9,7 +9,7 @@ enum Raise {
 extension View {
   /// Draws `shape` filled with `fill`, raised as `raise`, behind the view. The shadow belongs to
   /// the shape alone, so text on it casts none.
-  func raised<S: InsettableShape>(_ raise: Raise, in shape: S, fill: Color = Palette.card) -> some View {
+  func raised<S: InsettableShape>(_ raise: Raise, in shape: S, fill: Color? = nil) -> some View {
     background { RaisedShape(raise: raise, shape: shape, fill: fill) }
   }
 }
@@ -17,12 +17,13 @@ extension View {
 private struct RaisedShape<S: InsettableShape>: View {
   let raise: Raise
   let shape: S
-  let fill: Color
+  let fill: Color?
+  @Environment(\.kettuPalette) private var surfaceColors
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     let dark = scheme == .dark
-    let base = shape.fill(fill)
+    let base = shape.fill(fill ?? surfaceColors.card)
       .shadow(color: .black.opacity(dark ? 0.3 : 0.05), radius: 1, y: 1)
     Group {
       if raise == .popover {

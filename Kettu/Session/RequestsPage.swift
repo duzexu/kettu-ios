@@ -43,7 +43,7 @@ struct RequestsPage: View {
       }
       .padding(.bottom, 24)
     }
-    .onScrollPhaseChange { _, phase in
+    .kettuScrollPhase { _, phase in
       if phase == .interacting { scrolled = true }
     }
     .panelPage(Text("Requests"), subtitle: subtitle)
@@ -196,14 +196,14 @@ struct RequestsPage: View {
     return HStack(alignment: .firstTextBaseline, spacing: 8) {
       Group {
         if let index {
-          Text("Turn \(index)")
+          Text("Turn \(index)").fontWeight(.semibold)
         } else if let start = turn.startedAt {
           Text("Turn at \(Date(timeIntervalSince1970: start / 1000).formatted(date: .omitted, time: .shortened))")
+            .fontWeight(.semibold)
         } else {
-          Text("Earlier turn")
+          Text("Earlier turn").fontWeight(.semibold)
         }
       }
-      .fontWeight(.semibold)
       .foregroundStyle(Palette.ink)
       .fixedSize()
       Text(turn.prompt.isEmpty ? "" : "You: \(turn.prompt)")
@@ -490,7 +490,7 @@ private struct RequestDetail: View {
     if let model = request.model { items.append((String(localized: "Model"), model)) }
     items += request.params.map { ($0.name, $0.value) }
     if let stop = request.stop { items.append((String(localized: "stop"), stop)) }
-    return WrapLayout(spacing: 6) {
+    return KettuFlow(spacing: 6) {
       ForEach(items.indices, id: \.self) { index in
         HStack(spacing: 4) {
           Text(verbatim: items[index].0).foregroundStyle(Palette.ink2)
@@ -501,6 +501,7 @@ private struct RequestDetail: View {
         .padding(.horizontal, 8)
         .frame(minHeight: 22)
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.lineStrong, lineWidth: 0.5))
+        .kettuFlowItem()
       }
     }
   }
@@ -530,12 +531,12 @@ private struct RequestDetail: View {
       .frame(height: 8)
       .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
       .accessibilityHidden(true)
-      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
-        GridRow {
+      KettuGrid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+        KettuGridRow {
           legend(parts[0].0, parts[0].1, Self.series[0])
           legend(parts[1].0, parts[1].1, Self.series[1])
         }
-        GridRow {
+        KettuGridRow {
           legend(parts[2].0, parts[2].1, Self.series[2])
           legend(parts[3].0, parts[3].1, Self.series[3])
         }
@@ -630,7 +631,7 @@ private struct RequestDetail: View {
       guard let records else { return }
       UIPasteboard.general.string = RawJSON.text(records.records)
       copied = true
-      try? await Task.sleep(for: .seconds(1.5))
+      try? await Task.kettuSleep(for: .seconds(1.5))
       copied = false
     }
   }

@@ -43,16 +43,14 @@ extension View {
       }
     } else {
       navigationTitle(title)
-        .toolbar {
+        .kettuToolbarItem(placement: .principal) {
           if let subtitle {
-            ToolbarItem(placement: .principal) {
-              NavTitleStack(title: title) {
-                subtitle
-                  .font(Typography.scaled(12.5, relativeTo: .caption))
-                  .foregroundStyle(Palette.ink3)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-              }
+            NavTitleStack(title: title) {
+              subtitle
+                .font(Typography.scaled(12.5, relativeTo: .caption))
+                .foregroundStyle(Palette.ink3)
+                .lineLimit(1)
+                .truncationMode(.middle)
             }
           }
         }
@@ -235,25 +233,113 @@ private struct KettuVerticalBarEdgeObserver: ViewModifier {
   }
 #endif
 
-extension ToolbarContent {
-  /// 兼容 iOS 26 隐藏工具栏共享玻璃底板；iOS 18 无共享玻璃底板，直接透传。
-  @ToolbarContentBuilder
-  func kettuSharedBackgroundHidden() -> some ToolbarContent {
-    if #available(iOS 26.0, *) {
-      sharedBackgroundVisibility(.hidden)
-    } else {
-      self
-    }
+/// A single trailing icon in an existing toolbar. Keep the original toolbar
+/// placement and let the button itself own the entire circular hit target.
+struct KettuTrailingIcon<Content: View>: ToolbarContent {
+  @ViewBuilder var content: Content
+
+  var body: some ToolbarContent {
+    ToolbarItem(placement: .topBarTrailing) { content.kettuBarIcon() }
   }
 }
 
-/// 兼容 iOS 26 `ToolbarSpacer(.fixed, ...)`；iOS 18 下由系统自带按钮间距处理。
-struct KettuToolbarSpacer: ToolbarContent {
-  var placement: ToolbarItemPlacement = .topBarTrailing
+private struct LegacyBarIconStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
 
-  var body: some ToolbarContent {
-    if #available(iOS 26.0, *) {
-      ToolbarSpacer(.fixed, placement: placement)
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+      .modifier(LegacyBarIconLabel())
+  }
+}
+
+/// Native Menu supplies its own button style, so it shares the label only.
+struct LegacyBarIconLabel: ViewModifier {
+  @Environment(\.verticalSizeClass) private var size
+
+  func body(content: Content) -> some View {
+    let side: CGFloat = size == .compact ? 32 : 44
+    content
+      .labelStyle(.iconOnly)
+      .font(Typography.icon(size == .compact ? 16 : 20))
+      .foregroundStyle(Palette.ink)
+      .frame(width: side, height: side)
+      .background(Palette.card, in: Circle())
+      .overlay(Circle().strokeBorder(Palette.ink.opacity(0.08), lineWidth: 0.5))
+      .contentShape(Circle())
+  }
+}
+
+extension View {
+  @ViewBuilder func kettuBarIcon() -> some View {
+    if #available(iOS 16.0, *) {
+      self
+    } else {
+      buttonStyle(LegacyBarIconStyle())
+    }
+  }
+
+  /// Preserve the original conditional placement. An absent action must
+  /// not leave an empty circle in the navigation bar.
+  func kettuTrailingIcon<Item: View>(@ViewBuilder content: () -> Item?) -> some View {
+    kettuToolbarItem(placement: .topBarTrailing) {
+      content().map { $0.kettuBarIcon() }
+    }
+  }
+
+  /// iOS 15 supports conditional views inside a group, but not conditional toolbar items.
+  /// Keep a single placement and omit the button when its original condition is false.
+  @ViewBuilder
+  func kettuToolbarItem<Item: View>(
+    placement: ToolbarItemPlacement, hideBackground: Bool = false,
+    @ViewBuilder content: () -> Item?
+  ) -> some View {
+    if #available(iOS 16.0, *) {
+      toolbar {
+        if let item = content() {
+          if #available(iOS 26.0, *), hideBackground {
+            ToolbarItem(placement: placement) { item }.sharedBackgroundVisibility(.hidden)
+          } else {
+            ToolbarItem(placement: placement) { item }
+          }
+        }
+      }
+    } else {
+      toolbar { ToolbarItemGroup(placement: placement) { content() } }
+    }
+  }
+
+  /// Keep adjacent actions in a single toolbar so their order and spacing stay together.
+  @ViewBuilder
+  func kettuTrailingItems<First: View, Last: View>(
+    spaced: Bool = false, hideBackground: Bool = false,
+    @ViewBuilder first: () -> First?, @ViewBuilder last: () -> Last?
+  ) -> some View {
+    if #available(iOS 16.0, *) {
+      toolbar {
+        if let item = first() {
+          if #available(iOS 26.0, *), hideBackground {
+            ToolbarItem(placement: .topBarTrailing) { item }.sharedBackgroundVisibility(.hidden)
+          } else {
+            ToolbarItem(placement: .topBarTrailing) { item }
+          }
+          if #available(iOS 26.0, *), spaced { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
+        }
+        if let item = last() {
+          if #available(iOS 26.0, *), hideBackground {
+            ToolbarItem(placement: .topBarTrailing) { item }.sharedBackgroundVisibility(.hidden)
+          } else {
+            ToolbarItem(placement: .topBarTrailing) { item }
+          }
+        }
+      }
+    } else {
+      toolbar {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          first()
+          if hideBackground { last() } else { last()?.kettuBarIcon() }
+        }
+      }
     }
   }
 }
@@ -282,7 +368,7 @@ private struct AnchoredBottomBarModifier<Bar: View>: ViewModifier {
     if ignoresKeyboardOnContent {
       content
         .environment(\.kettuAnchoredBottomBarHeight, barHeight)
-        .contentMargins(.bottom, resolvedBottomMargin, for: .scrollContent)
+        .kettuListMargin(.bottom, resolvedBottomMargin)
         .overlay(alignment: .bottom) {
           measuredBar
         }
@@ -290,7 +376,7 @@ private struct AnchoredBottomBarModifier<Bar: View>: ViewModifier {
     } else {
       content
         .environment(\.kettuAnchoredBottomBarHeight, barHeight)
-        .contentMargins(.bottom, resolvedBottomMargin, for: .scrollContent)
+        .kettuListMargin(.bottom, resolvedBottomMargin)
         .overlay {
           VStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -305,7 +391,7 @@ private struct AnchoredBottomBarModifier<Bar: View>: ViewModifier {
     VStack(spacing: 0) {
       bar()
     }
-    .onGeometryChange(for: CGFloat.self) { proxy in
+    .kettuGeometry(for: CGFloat.self) { proxy in
       GeometrySafety.nonNegativeFinite(proxy.size.height)
     } action: { height in
       let measured = ceil(height)

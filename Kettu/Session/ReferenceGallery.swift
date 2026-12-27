@@ -66,7 +66,7 @@
     /// Opens the thread once the lists are read, as a tap on its row would.
     static func stage(_ app: AppModel) {
       Task {
-        for _ in 0..<100 where !app.hosts.allSatisfy(\.loaded) { try? await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<100 where !app.hosts.allSatisfy(\.loaded) { try? await Task.kettuSleep(for: .milliseconds(50)) }
         if page == "bot" {
           app.open(.botChat(BotChatRoute(hostId: mac, botId: bot, chatId: "main")))
         } else {
@@ -272,7 +272,7 @@
     /// Changes a title and two states, and streams a reply, while the thread is open.
     private static func play(on channel: PanelChannel, _ now: Double) {
       Task {
-        try? await Task.sleep(for: .seconds(6))
+        try? await Task.kettuSleep(for: .seconds(6))
         channel.emit([
           "type": "session.summary",
           "summary": session(id(2), "Weekly grid view, ready to review", now, ["updatedAt": .double(now)]),
@@ -294,7 +294,7 @@
         while !rest.isEmpty {
           send(["op": "entry.appendText", "id": "m-live", "text": .string(String(rest.prefix(24)))])
           rest = rest.dropFirst(24)
-          try? await Task.sleep(for: .milliseconds(50))
+          try? await Task.kettuSleep(for: .milliseconds(50))
         }
         send(["op": "entry.update", "id": "m-live", "changes": ["streaming": false]])
       }

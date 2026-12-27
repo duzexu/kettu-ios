@@ -16,13 +16,15 @@ extension RelayUse {
   }
 }
 
+@available(iOS 17.0, *)
+extension RelayRegionStatus: Observable {}
+
 /// What the relay regions say for the screens: the regions of this device's list and its round
 /// trip to each, kept current from the region service. Settings' Connection row and the Connection
 /// page read it.
-@Observable
 final class RelayRegionStatus {
-  private(set) var snapshot = RelayRegionService.Snapshot()
-  @ObservationIgnored private var watching: Task<Void, Never>?
+  @KettuTracked private(set) var snapshot = RelayRegionService.Snapshot()
+  private var watching: Task<Void, Never>?
 
   init(_ service: RelayRegionService) {
     let changes = service.changes()
@@ -44,7 +46,7 @@ final class RelayRegionStatus {
   }
 
   #if DEBUG
-    @ObservationIgnored private var gallery = false
+    private var gallery = false
 
     /// A gallery's regions and round trips, in place of the service's.
     func showGallery(_ snapshot: RelayRegionService.Snapshot) {
@@ -195,7 +197,7 @@ final class RelayRegionStatus {
 /// The relay on this device: Kettu's own with its region, relays of the user's, the way each computer
 /// is reached now, and what a relay can see.
 struct ConnectionView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var showingRegionPicker = false
   @State private var confirmingClearOwnRelay = false
 
@@ -212,6 +214,10 @@ struct ConnectionView: View {
   }
 
   var body: some View {
+    observingReads { connectionSettings }
+  }
+
+  @ViewBuilder private var connectionSettings: some View {
     let use = RelayUse(app: app)
     let device = UIDevice.current.model
     let signedIn = app.account.isSignedIn
@@ -285,7 +291,7 @@ struct ConnectionView: View {
 
       if !app.hosts.isEmpty {
         Section {
-          ForEach(app.hosts) { computerRouteRow($0) }
+          ForEach(app.hosts) { host in observingReads { computerRouteRow(host) } }
         } header: {
           Text("Each computer now")
         } footer: {
@@ -492,7 +498,7 @@ struct ConnectionView: View {
 /// self-hosted relay is a computer's own setting and never shows here.
 private struct OfficialRelayRegionDrawer: View {
   let use: RelayUse
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var measuring = false
 
   private var main: String { app.account.services.relay }
@@ -506,6 +512,10 @@ private struct OfficialRelayRegionDrawer: View {
   }
 
   var body: some View {
+    observingReads { regionPicker }
+  }
+
+  @ViewBuilder private var regionPicker: some View {
     let grouped = groupedRegionOrigins()
     let paid = app.account.hasOfficialRelayEntitlement
     VStack(spacing: 0) {
@@ -540,7 +550,7 @@ private struct OfficialRelayRegionDrawer: View {
         }
         if !grouped.official.isEmpty {
           Section {
-            ForEach(grouped.official, id: \.self) { region($0, locked: !paid) }
+            ForEach(grouped.official, id: \.self) { origin in observingReads { region(origin, locked: !paid) } }
           } header: {
             SetHead(title: Text("Official relay"), count: nil) { Pill("Pro", tone: .fox) }
           } footer: {
@@ -555,7 +565,7 @@ private struct OfficialRelayRegionDrawer: View {
         }
         if !grouped.community.isEmpty {
           Section {
-            ForEach(grouped.community, id: \.self) { region($0, locked: false) }
+            ForEach(grouped.community, id: \.self) { origin in observingReads { region(origin, locked: false) } }
           } header: {
             SetHead(title: Text("Community pool"), count: nil) { Pill("Free", tone: .ok) }
           }
@@ -632,7 +642,7 @@ extension RelayUse {
 
 /// The relays of the user's own that this device searches for computers, without an account.
 private struct SelfHostedRelayDiscoverySection: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   let onRemove: () -> Void
 
   var body: some View {

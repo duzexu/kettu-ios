@@ -60,7 +60,7 @@ struct CodeView: View {
       .task {
         guard let marked else { return }
         proxy.scrollTo(marked, anchor: .center)
-        try? await Task.sleep(for: .seconds(1.6))
+        try? await Task.kettuSleep(for: .seconds(1.6))
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { flashing = false }
       }
     }
@@ -68,7 +68,7 @@ struct CodeView: View {
 
   private var factLine: some View {
     facts.dropFirst().reduce(facts[0]) { line, fact in
-      Text("\(line)\(Text(verbatim: "  ·  ").foregroundStyle(.tertiary))\(fact)")
+      Text("\(line)\(Text(verbatim: "  ·  ").kettuTertiaryText())\(fact)")
     }
     .font(.caption)
     .foregroundStyle(.secondary)
@@ -83,9 +83,9 @@ struct CodeView: View {
     let isMarked = marked == number && flashing
     return HStack(alignment: .firstTextBaseline, spacing: 0) {
       Text(verbatim: "\(number)")
+        .fontWeight(isMarked ? .semibold : .regular)
         .font(.system(size: 11, design: .monospaced))
         .foregroundStyle(isMarked ? AnyShapeStyle(Palette.control) : AnyShapeStyle(.tertiary))
-        .fontWeight(isMarked ? .semibold : .regular)
         .frame(width: numbers, alignment: .trailing)
         .accessibilityHidden(true)
       Text(code.lines[index].characters.isEmpty ? AttributedString(" ") : code.lines[index])

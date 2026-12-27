@@ -18,6 +18,10 @@ struct BotJobRow: View {
   private var status: BotRequestStatus { live?.status ?? written }
 
   var body: some View {
+    observingProperties([host.$botRequests]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 12) {
       BotRowTile(raised: true) { AgentMark(agentId, size: 16) }
       VStack(alignment: .leading, spacing: 1) {
@@ -95,7 +99,7 @@ struct BotJobsCard<Rows: View>: View {
 struct BotDispatchCard: View {
   let entry: BotDispatchEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var busyAction: BusyAction?
   @State private var confirmingDetach = false
@@ -161,6 +165,10 @@ struct BotDispatchCard: View {
   private var isBusy: Bool { busyAction != nil }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     BotJobsCard(
       title: Text("Handed out \(1)"),
       edge: status == .waitingUser ? Palette.attRing : status == .failed ? Palette.dangerBorder : nil
@@ -196,7 +204,7 @@ struct BotDispatchCard: View {
         .padding(.bottom, 12)
       }
     }
-    .contextMenu { contextMenuItems }
+    .contextMenu { observingReads { contextMenuItems } }
     .alert("Make it your session?", isPresented: $confirmingDetach) {
       Button("Make it mine") { if let sessionId { detach(sessionId: sessionId) } }
       Button("Cancel", role: .cancel) {}
@@ -305,9 +313,13 @@ struct BotDispatchCard: View {
 struct BotHandoffRow: View {
   let entry: BotHandoffEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Button {
       app.open(BotRef(hostId: model.host.id, botId: entry.botId))
     } label: {
@@ -395,11 +407,15 @@ struct BotHandoffRow: View {
 struct BotChangeCard: View {
   let entry: BotChangeEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.answersInDock) private var answersInDock
   @State private var busy: String?
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top, spacing: 10) {
         BotAvatarView(avatar: entry.bot.avatar, size: 32, fallbackName: entry.bot.name)
@@ -542,6 +558,10 @@ struct BotChangeDock: View {
   let host: HostModel
 
   var body: some View {
+    observingProperties([host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     DockFacts {
       DockFact(label: Text("Bot")) {
         Text(verbatim: "\(entry.bot.name) (@\(entry.bot.handle))").fontWeight(.medium)
@@ -597,6 +617,10 @@ struct BotChangeLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 7) {
       Image(icon: mark.icon)
         .font(Typography.icon(14))
@@ -622,7 +646,7 @@ struct BotChangeLine: View {
   }
 
   private var words: Text {
-    let name = Text(verbatim: entry.bot.name).fontWeight(.medium).foregroundStyle(Palette.threadText)
+    let name = Text(verbatim: entry.bot.name).fontWeight(.medium).kettuTextColor(Palette.threadText)
     switch entry.outcome {
     case .done?:
       switch entry.action {

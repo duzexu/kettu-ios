@@ -8,7 +8,7 @@ struct BotProjectsPage: View {
   let host: HostModel
   let bot: BotView
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var asks = PendingAsks()
   @State private var adding = false
   @State private var full: BotGrant?
@@ -32,6 +32,12 @@ struct BotProjectsPage: View {
   }
 
   var body: some View {
+    observingProperties(asks.changes + [host.$info, host.$sshServers, host.$state]) {
+      observingReads { requestContent }
+    }
+  }
+
+  @ViewBuilder private var requestContent: some View {
     let asking = asking
     Form {
       Section { BotLead(text: Text("\(bot.name) can only touch what is here. For anything else it asks you first.")) }
@@ -73,7 +79,7 @@ struct BotProjectsPage: View {
     }
     .botPage(Text("Projects and computers"), bot: bot, on: host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button {
           adding = true
         } label: {
@@ -229,7 +235,7 @@ struct BotAddPlacesDrawer: View {
   /// What stands at the top beside the column.
   private enum Head { case computer, search, folder }
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   /// The computer looked at, by its target's id; the Bot's own when nil.
   @State private var place: String?
@@ -248,6 +254,10 @@ struct BotAddPlacesDrawer: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let targets = targets
     let viewed = targets.first { $0.id == place } ?? targets.first(where: \.isSelf) ?? targets.first
     let several = targets.count > 1
@@ -257,14 +267,16 @@ struct BotAddPlacesDrawer: View {
         if several {
           ComputerRail(start: viewed?.id) {
             ForEach(targets) { target in
-              ComputerSlot(
-                info: BotPlaces.info(target, app: app), name: target.name, color: color(of: target),
-                looked: head != .search && target.id == viewed?.id,
-                away: away(target) ? String(localized: "Offline") : nil, count: picks(on: target).count
-              ) {
-                show(.computer) { place = target.id }
+              observingReads {
+                ComputerSlot(
+                  info: BotPlaces.info(target, app: app), name: target.name, color: color(of: target),
+                  looked: head != .search && target.id == viewed?.id,
+                  away: away(target) ? String(localized: "Offline") : nil, count: picks(on: target).count
+                ) {
+                  show(.computer) { place = target.id }
+                }
+                .id(target.id)
               }
-              .id(target.id)
             }
           }
           Rectangle().fill(Palette.line).frame(width: 0.5)
@@ -283,7 +295,7 @@ struct BotAddPlacesDrawer: View {
       bar
     }
     .drawerHeight(.half(height), fill: Palette.panel)
-    .sensoryFeedback(.selection, trigger: place)
+    .kettuSensoryFeedback(.selection, trigger: place)
     .task { await host.refreshBotTargets() }
   }
 
@@ -320,18 +332,18 @@ struct BotAddPlacesDrawer: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
-      ScrollView {
+      FittingScrollView(showsIndicators: false) {
         LazyVStack(spacing: 0) {
           ForEach(folders) { grant in
-            row(Text(verbatim: grant.displayName), note: BotPlaces.path(grant), grant: grant, inset: inset)
+            observingReads {
+              row(Text(verbatim: grant.displayName), note: BotPlaces.path(grant), grant: grant, inset: inset)
+            }
           }
           projects(target.projects, on: target, inset: inset)
         }
         .padding(.bottom, 6)
       }
-      .scrollIndicators(.hidden)
-      .scrollBounceBehavior(.basedOnSize)
-      .scrollDismissesKeyboard(.immediately)
+      .kettuFittingKeyboardDismissal(immediately: true)
       // Each computer's list starts at its top.
       .id(target.id)
     }
@@ -385,7 +397,7 @@ struct BotAddPlacesDrawer: View {
   private func folderBar(_ target: BotHostTarget, inset: CGFloat) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 0) {
-        TextField("Folder path", text: $folder, prompt: Text(verbatim: "~/notes").foregroundStyle(Palette.faint))
+        TextField("Folder path", text: $folder, prompt: Text(verbatim: "~/notes").kettuTextColor(Palette.faint))
           .font(Typography.mono(14, relativeTo: .callout))
           .foregroundStyle(Palette.ink)
           .textInputAutocapitalization(.never)
@@ -445,26 +457,27 @@ struct BotAddPlacesDrawer: View {
     .padding(.leading, inset - 1)
     .padding(.trailing, inset - 9)
     .padding(.bottom, 4)
-    ScrollView {
+    ScrollView(showsIndicators: false) {
       LazyVStack(alignment: .leading, spacing: 0) {
         if groups.isEmpty {
           Text("No projects match").font(Typography.facts).foregroundStyle(Palette.ink3)
             .frame(maxWidth: .infinity).padding(.vertical, 24)
         }
         ForEach(groups, id: \.target.id) { group in
-          if several {
-            ComputerGroupHead(
-              info: BotPlaces.info(group.target, app: app), name: group.target.name, color: color(of: group.target)
-            )
-            .padding(.horizontal, inset)
+          observingReads {
+            if several {
+              ComputerGroupHead(
+                info: BotPlaces.info(group.target, app: app), name: group.target.name, color: color(of: group.target)
+              )
+              .padding(.horizontal, inset)
+            }
+            projects(group.projects, on: group.target, inset: inset)
           }
-          projects(group.projects, on: group.target, inset: inset)
         }
       }
       .padding(.bottom, 6)
     }
-    .scrollIndicators(.hidden)
-    .scrollDismissesKeyboard(.immediately)
+    .kettuScrollKeyboardDismissal(immediately: true)
   }
 
   // MARK: Places
@@ -476,7 +489,9 @@ struct BotAddPlacesDrawer: View {
         hostId: target.hostId, hostName: target.name, path: project.path, name: project.name, level: level)
     }
     return ForEach(grants) { grant in
-      row(Text(verbatim: grant.displayName), note: BotPlaces.path(grant), grant: grant, inset: inset)
+      observingReads {
+        row(Text(verbatim: grant.displayName), note: BotPlaces.path(grant), grant: grant, inset: inset)
+      }
     }
   }
 
@@ -530,13 +545,14 @@ struct BotAddPlacesDrawer: View {
 
   private var bar: some View {
     // The words go over the switch where they do not fit beside it, since they say what it is for.
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(spacing: 10) {
         newOnesGet
         levelSwitch
         Spacer(minLength: 0)
         addButton
       }
+    } narrow: {
       VStack(alignment: .leading, spacing: 4) {
         newOnesGet
         HStack(spacing: 10) {
@@ -625,7 +641,7 @@ struct BotPickMark: View {
       }
       .frame(width: 22, height: 22)
       .animation(.snappy(duration: 0.18), value: on)
-      .sensoryFeedback(.selection, trigger: on)
+      .kettuSensoryFeedback(.selection, trigger: on)
       .accessibilityHidden(true)
   }
 }
@@ -646,6 +662,10 @@ struct BotServersPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$sshServers, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let grants = grants
     Form {
       Section { BotLead(text: Text("Once added, \(bot.name) can sign in and run any command.")) }
@@ -670,7 +690,7 @@ struct BotServersPage: View {
     }
     .botPage(Text("SSH servers"), bot: bot, on: host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button {
           adding = true
         } label: {
@@ -736,10 +756,14 @@ private struct BotAddServersDrawer: View {
   @State private var picked: Set<String> = []
 
   var body: some View {
+    observingProperties([host.$info, host.$sshServers]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Add for \(name)"))
       if host.sshServers.isEmpty {
-        ContentUnavailableView(
+        KettuUnavailableView(
           "No servers", image: .server, description: Text("Add one under \(host.displayName) in Computers first."))
       } else {
         Form {
@@ -778,7 +802,7 @@ private struct BotAddServersDrawer: View {
     } label: {
       HStack(spacing: 12) {
         TwoLineLabel(
-          title: Text(verbatim: server.alias.isEmpty ? server.host : server.alias).foregroundStyle(Palette.ink),
+          title: Text(verbatim: server.alias.isEmpty ? server.host : server.alias).kettuTextColor(Palette.ink),
           note: Text(
             verbatim: server.tier == .production
               ? "\(server.endpoint) · \(String(localized: "Production"))" : server.endpoint), icon: .server
@@ -804,10 +828,14 @@ struct BotWorkspacePage: View {
   @State private var files: Int?
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
-        NavigationLink(value: AppRoute.botPanel(BotPanelRoute(hostId: host.id, botId: bot.id, tab: .space))) {
-          LabeledContent {
+        KettuRouteLink(value: AppRoute.botPanel(BotPanelRoute(hostId: host.id, botId: bot.id, tab: .space))) {
+          KettuLabeledContent {
             if let files { Text(files, format: .number) }
           } label: {
             TwoLineLabel(
@@ -885,9 +913,13 @@ extension BotGrant {
 struct BotPlaceMark: View {
   let grant: BotGrant
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     switch grant {
     case .project(let id, _, let path, _, _):
       let home = id.flatMap { app.host($0) } ?? host

@@ -65,7 +65,7 @@ struct HomeBotRow: View {
   /// In the flat list, the computer it lives on.
   var place: String?
   var selected = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   /// The room the chats' button takes at the end of the second line.
   @ScaledMetric(relativeTo: .subheadline) private var chatsWidth: CGFloat = 84
 
@@ -73,6 +73,10 @@ struct HomeBotRow: View {
   private var host: HostModel { item.host }
 
   var body: some View {
+    observingProperties([app.folds.changes, host.$state]) { botRow }
+  }
+
+  @ViewBuilder private var botRow: some View {
     let line = HomeBotLine(item)
     let chats = bot.openChats.count
     let key = bot.chatsFoldKey(on: host.id)
@@ -177,9 +181,13 @@ struct HomeBotChatRow: View {
   let chat: BotChat
   let main: Bool
   var selected = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let summary = chat.sessionId.flatMap { item.host.summary($0) }
     Button {
       if main {
@@ -232,9 +240,13 @@ extension BotChat {
 /// A Bot's long press: start something, look at it, then what changes it.
 struct HomeBotMenu: View {
   let item: HostBot
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let bot = item.bot
     let host = item.host
     let live = host.state.isConnected

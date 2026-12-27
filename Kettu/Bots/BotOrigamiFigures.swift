@@ -591,7 +591,7 @@ struct BotOrigamiFigureView: View {
       )
     }
     .allowsHitTesting(false)
-    .onChange(of: status) { oldValue, newValue in
+    .kettuOnChange(of: status) { oldValue, newValue in
       if (oldValue == .running || oldValue == .needsYou) && newValue == .idle {
         triggerDoneFlourish()
       } else if newValue != .idle {
@@ -601,14 +601,14 @@ struct BotOrigamiFigureView: View {
         animationOrigin = Date()
       }
     }
-    .onChange(of: unread) { oldValue, newValue in
+    .kettuOnChange(of: unread) { oldValue, newValue in
       if !oldValue && newValue && (status == .idle || status == nil) {
         triggerDoneFlourish()
       }
     }
     .task(id: doneStartedAt) {
       guard doneStartedAt != nil else { return }
-      try? await Task.sleep(for: .milliseconds(Int(BotOrigamiMotion.doneDuration * 1000)))
+      try? await Task.kettuSleep(for: .milliseconds(Int(BotOrigamiMotion.doneDuration * 1000)))
       guard !Task.isCancelled else { return }
       doneStartedAt = nil
     }
@@ -619,15 +619,15 @@ struct BotOrigamiFigureView: View {
       }
       // 首次延迟随机错峰，避免同屏多个大头像整齐划一同频呼吸
       let initialDelay = Double.random(in: 2.5...7.5)
-      try? await Task.sleep(for: .seconds(initialDelay))
+      try? await Task.kettuSleep(for: .seconds(initialDelay))
       while !Task.isCancelled {
         let burst: TimeInterval = figureState == .paused ? 3.2 : 4.6
         beatStartedAt = Date()
-        try? await Task.sleep(for: .seconds(burst))
+        try? await Task.kettuSleep(for: .seconds(burst))
         guard !Task.isCancelled else { break }
         beatStartedAt = nil
         let rest = Double.random(in: 10.0...16.0)
-        try? await Task.sleep(for: .seconds(rest))
+        try? await Task.kettuSleep(for: .seconds(rest))
       }
       beatStartedAt = nil
     }
@@ -776,7 +776,7 @@ private struct BotOrigamiCanvas: View {
           zCtx.opacity = mark.opacity
           let text = Text(verbatim: "z")
             .font(.system(size: baseFontSize * mark.scale, weight: .heavy, design: .rounded))
-            .foregroundStyle(Palette.ink3)
+            .kettuTextColor(Palette.ink3)
           let pt = CGPoint(x: size.width * mark.xPct / 100.0, y: size.height * mark.yPct / 100.0)
           zCtx.draw(text, at: pt, anchor: .center)
         }

@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
@@ -42,34 +43,45 @@ struct AskSource {
   let changedAt: Double
 }
 
+@available(iOS 17.0, *)
+extension PendingAsks: Observable {}
+
 /// The requests waiting on Home and Overview Inbox, read for each waiting session, since the
 /// session list says only how many there are.
-@Observable
-final class PendingAsks {
+final class PendingAsks: @preconcurrency ObservableObject {
+  var changes: [ObservableObjectPublisher?] {
+    [$allAsks, $entryTimes, $times, $allSuggestions, $hidden, $hiddenEntries, $failures]
+  }
+
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(changes.compactMap { $0 })
+  }
+
   /// Every waiting (non-calm) request of a session in thread order.
-  private var allAsks: [SessionRef: [OpenRequest]] = [:]
+  @KettuTracked private var allAsks: [SessionRef: [OpenRequest]] = [:]
   /// Per-entry waiting start timestamps (ms) from hosts that report `askedAt`.
-  private var entryTimes: [SessionRef: [String: Double]] = [:]
+  @KettuTracked private var entryTimes: [SessionRef: [String: Double]] = [:]
   /// Latest waiting start timestamp per session, for fallback when an entry has none.
-  private var times: [SessionRef: Double] = [:]
+  @KettuTracked private var times: [SessionRef: Double] = [:]
   /// Workflow suggestions waiting in each session.
-  private var allSuggestions: [SessionRef: [KettuKit.WorkflowSuggestion]] = [:]
+  @KettuTracked private var allSuggestions: [SessionRef: [KettuKit.WorkflowSuggestion]] = [:]
 
   /// What each waiting session was last read at, so only the sessions that changed since are read
   /// again, coming back to Home or Overview too.
-  @ObservationIgnored private var readKeys: [SessionRef: String] = [:]
+  private var readKeys: [SessionRef: String] = [:]
   /// How many sessions' requests are read at once.
   private static let parallelReads = 4
   /// What a card hid as it was answered, until the requests are read again, to put back if the
   /// answer fails. Observed, so the request bar and Inbox drop a request the moment it is answered.
-  private var hidden: [SessionRef: (asks: [OpenRequest], suggestions: [KettuKit.WorkflowSuggestion])] = [:]
+  @KettuTracked private var hidden: [SessionRef: (asks: [OpenRequest], suggestions: [KettuKit.WorkflowSuggestion])] =
+    [:]
   /// Per-entry optimistic hides so answering one request keeps sibling requests in the same session.
-  private var hiddenEntries: [SessionRef: Set<String>] = [:]
+  @KettuTracked private var hiddenEntries: [SessionRef: Set<String>] = [:]
   /// Why the last answer on a session's card or Inbox row failed, keyed by session and entry id.
-  private var failures: [SessionRef: [String: String]] = [:]
+  @KettuTracked private var failures: [SessionRef: [String: String]] = [:]
 
   /// What is picked and written so far for the questions and plans on the card.
-  @ObservationIgnored let drafts = RequestDrafts()
+  let drafts = RequestDrafts()
 
   /// All visible waiting requests for a session, excluding optimistically hidden entries.
   func asks(for host: HostModel, _ sessionId: String) -> [OpenRequest] {
@@ -291,11 +303,17 @@ final class PendingAsks {
   }
 }
 
+@available(iOS 17.0, *)
+extension TaskViews: Observable {}
+
 /// The whole of the tasks Home shows more than a summary of: what one in Needs you waits for, and
 /// the rounds of one whose steps hang open. Read again whenever the task's summary changes.
-@Observable
-final class TaskViews {
-  private var views: [TaskRef: TaskView] = [:]
+final class TaskViews: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany([$views].compactMap { $0 })
+  }
+
+  @KettuTracked private var views: [TaskRef: TaskView] = [:]
 
   func view(_ host: HostModel, _ taskId: String) -> TaskView? {
     views[TaskRef(hostId: host.id, taskId: taskId)]

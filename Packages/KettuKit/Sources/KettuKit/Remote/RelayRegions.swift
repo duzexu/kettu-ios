@@ -410,16 +410,18 @@ public enum RelayRegions {
   static let maxName = 64
   static let maxLocalizedNames = 16
 
-  static func isKeyId(_ text: String) -> Bool { text.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,15}/) != nil }
-  static func isRegionId(_ text: String) -> Bool { text.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,31}/) != nil }
+  static func isKeyId(_ text: String) -> Bool { text.kettuWholeMatch(of: #"[a-z0-9][a-z0-9-]{0,15}"#) != nil }
+  static func isRegionId(_ text: String) -> Bool { text.kettuWholeMatch(of: #"[a-z0-9][a-z0-9-]{0,31}"#) != nil }
   static func isLocaleKey(_ text: String) -> Bool {
-    text.wholeMatch(of: /[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}/) != nil
+    text.kettuWholeMatch(of: #"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}"#) != nil
   }
   static func isValidName(_ text: String) -> Bool {
     (1...maxName).contains(text.utf16.count)
       && !text.unicodeScalars.contains(where: { $0.value < 0x20 || (0x7f...0x9f).contains($0.value) })
   }
-  static func isBase64URL(_ text: String) -> Bool { !text.isEmpty && text.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil }
+  static func isBase64URL(_ text: String) -> Bool {
+    !text.isEmpty && text.kettuWholeMatch(of: #"[A-Za-z0-9_-]+"#) != nil
+  }
 
   /// 按指定语言标签从多语言名称映射中选择最匹配的区域展示名，未命中时回退 `fallback`。
   public static func localizedName(fallback: String, names: [String: String], language: String?) -> String {
@@ -521,7 +523,7 @@ public enum RelayRegions {
       }
     }
     if let country = json["country"] {
-      guard country.stringValue?.wholeMatch(of: /[A-Z]{2}/) != nil else { return nil }
+      guard country.stringValue?.kettuWholeMatch(of: #"[A-Z]{2}"#) != nil else { return nil }
     }
     var pin: String?
     if let given = json["pin"] {
@@ -565,7 +567,7 @@ public enum RelayRegions {
 
   /// Whether a URL's host is an IPv4 or a bracketed IPv6 address.
   static func isIPHost(_ host: String) -> Bool {
-    host.wholeMatch(of: /(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}/) != nil
+    host.kettuWholeMatch(of: #"(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}"#) != nil
       || (host.hasPrefix("[") && host.hasSuffix("]"))
   }
 

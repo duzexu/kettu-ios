@@ -8,8 +8,8 @@ struct NeedsYouCard: View {
   let items: [NeedItem]
   /// The request open, by id; the newest when nil or once it is answered.
   @Binding var openId: String?
-  let asks: PendingAsks
-  let views: TaskViews
+  @ObservedObject var asks: PendingAsks
+  @ObservedObject var views: TaskViews
 
   var body: some View {
     let open = items.first { $0.id == openId } ?? items.first
@@ -42,13 +42,17 @@ struct NeedsYouCard: View {
 private struct NeedRow: View {
   let item: NeedItem
   let open: Bool
-  let asks: PendingAsks
+  @ObservedObject var asks: PendingAsks
   let view: TaskView?
   let choose: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   var body: some View {
+    observingProperties([item.host.$state]) { requestRow }
+  }
+
+  @ViewBuilder private var requestRow: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button(action: open ? openTarget : choose) {
         NeedHead(item: item, open: open, asks: asks, view: view)

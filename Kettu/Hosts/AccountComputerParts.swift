@@ -25,7 +25,7 @@ extension AccountComputer {
       return Text(
         verbatim: [String(localized: "Online"), info.system, relayName].compactMap { $0 }.joined(separator: " · "))
     case .added:
-      return waiting ? Text("Waiting for you").foregroundStyle(Palette.att) : Text("Added")
+      return waiting ? Text("Waiting for you").kettuTextColor(Palette.att) : Text("Added")
     case .remoteOff:
       return Text("Remote access is off")
     case .offline(let seen?):
@@ -68,7 +68,7 @@ struct AccountComputerRow: View {
             .padding(.top, 2)
         }
       }
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] - 2 }
+      .kettuSeparatorLeading(offset: -2)
       Spacer(minLength: 4)
       switch computer.state {
       case .connect:
@@ -82,10 +82,12 @@ struct AccountComputerRow: View {
   }
 }
 
+@available(iOS 17.0, *)
+extension GroupPairingModel: Observable {}
+
 /// Connecting several of the account's computers at once: each pairs on its own, and the code
 /// shown is worked out from all of them, so one Codes match confirms them all. Under it each
 /// computer shows its own code too, for confirming where only that computer's code shows.
-@Observable
 final class GroupPairingModel {
   struct Member: Identifiable {
     let host: AccountHost
@@ -112,11 +114,11 @@ final class GroupPairingModel {
   }
 
   let group: PairGroup
-  private(set) var members: [Member]
-  @ObservationIgnored private weak var app: AppModel?
-  @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+  @KettuTracked private(set) var members: [Member]
+  private weak var app: AppModel?
+  private var tasks: [Task<Void, Never>] = []
   /// A gallery's group, whose steps are drawn and never run.
-  @ObservationIgnored private var staged = false
+  private var staged = false
 
   init?(hosts: [AccountHost], app: AppModel) {
     guard let group = PairGroup(hosts: hosts.map(\.relayId)) else { return nil }
@@ -203,7 +205,11 @@ struct GroupPairSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    NavigationStack {
+    observingProperties([model.$members]) { pairSheet }
+  }
+
+  @ViewBuilder private var pairSheet: some View {
+    KettuNavigationStack {
       Form {
         Section {
           VStack(spacing: 12) {
@@ -298,10 +304,10 @@ private struct GroupMemberRow: View {
     case .connecting: Text("Connecting…")
     // Before it is matched, its row shows its code instead.
     case .compare: Text("Waiting to be added there or on another of your devices")
-    case .added: Text("Added").foregroundStyle(Palette.success)
+    case .added: Text("Added").kettuTextColor(Palette.success)
     case .failed(let failure):
       AccountPairingAlert(name: member.host.name, failure: failure, ownRelayOrigin: member.host.ownRelayOrigin)
-        .title.foregroundStyle(Palette.danger)
+        .title.kettuTextColor(Palette.danger)
     }
   }
 }

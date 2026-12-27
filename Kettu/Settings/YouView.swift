@@ -31,17 +31,22 @@ enum YouPage: Hashable {
 /// You, from the account's picture: the account and what is this device's own, each a tap away. What
 /// is a computer's sits on that computer's page.
 struct YouView: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   /// Opens a page beside this one in a split layout instead of over it.
   var onOpenRoute: ((AppRoute) -> Void)? = nil
-  @Environment(AppModel.self) private var app
-  @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+  @EnvironmentObject private var app: AppModel
+  @Environment(\.kettuWebAuthenticationSession) private var webAuthenticationSession
   @AppStorage(AppLock.unlockKey) private var faceID = false
   @State private var failure: SignInFailure?
   /// What this device keeps that its computers hold too, once measured.
   @State private var stored: Int64?
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let account = app.account.account
     Form {
       if let account { signedIn(account) } else { signedOut }
@@ -145,7 +150,7 @@ struct YouView: View {
     Section {
       row(
         .you(.notifications), Text("Notifications"), .bell,
-        NotificationsModel.shared.authorization.isAllowed ? Text("On") : Text("Off"))
+        notificationModel.authorization.isAllowed ? Text("On") : Text("Off"))
       row(.you(.appearance), Text("Appearance"), .appearance, Text(verbatim: themes.activeThemeName))
       row(.you(.input), Text("Conversation and input"), .chat)
       row(.language, Text("Language"), .language, app.language.shownName)
@@ -157,7 +162,7 @@ struct YouView: View {
         .you(.name), Text("Name"), UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone,
         Text(verbatim: app.deviceName))
     } header: {
-      Text("This \(UIDevice.current.model)")
+      Text("This \(UIDevice.current.model)").kettuFormHeading()
     }
   }
 
@@ -228,6 +233,7 @@ struct YouView: View {
 
 /// A picture, a name and a line under it, centered at a page's top (`.meh`).
 struct YouHead<Picture: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let name: Text
   var line: Text?
   @ViewBuilder var picture: Picture
@@ -238,13 +244,13 @@ struct YouHead<Picture: View>: View {
       name
         .font(Typography.scaled(22, .bold, relativeTo: .title2))
         .tracking(-0.45)
-        .foregroundStyle(Palette.ink)
+        .foregroundStyle(surfaceColors.ink)
         .multilineTextAlignment(.center)
         .padding(.top, 12)
       if let line {
         line
           .font(Typography.scaled(15, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(surfaceColors.ink3)
           .multilineTextAlignment(.center)
           .padding(.top, 2)
       }
@@ -338,7 +344,7 @@ extension View {
 /// This device's name on its computers, suggested from the account's name. The connected ones that
 /// call it by the name before follow the change; a name given on one computer's page stays.
 struct DeviceNameSettingView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
   @FocusState private var focused: Bool
@@ -346,6 +352,10 @@ struct DeviceNameSettingView: View {
   private var cleaned: String? { normalizedDeviceName(name) }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         TextField(app.suggestedDeviceName, text: $name)

@@ -15,6 +15,10 @@ struct ModelProvidersPage: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$agents, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let found = discovered.filter { $0.matchedProviderId == nil }
     Form {
       if unsupported {
@@ -67,17 +71,15 @@ struct ModelProvidersPage: View {
       }
     }
     .formPage(Text("Model providers"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if !unsupported {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            adding = true
-          } label: {
-            Image(icon: .plus)
-          }
-          .disabled(!host.state.isConnected)
-          .accessibilityLabel("Add model provider")
+        Button {
+          adding = true
+        } label: {
+          Image(icon: .plus)
         }
+        .disabled(!host.state.isConnected)
+        .accessibilityLabel("Add model provider")
       }
     }
     .refreshable { await load() }
@@ -194,6 +196,10 @@ struct NeedsNewerKettu: View {
   let icon: ImageResource
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     SetRow(
       Text("Needs a newer Kettu"), note: Text("Update Kettu on \(host.displayName) to use this."), lead: .icon(icon))
   }
@@ -288,6 +294,10 @@ struct ModelProviderDetailPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         SetHero(title: Text(verbatim: provider.name), line: line) {
@@ -312,7 +322,7 @@ struct ModelProviderDetailPage: View {
     }
     .heroPage(Text(verbatim: provider.name)) { ProviderMark(provider: provider) }
     .disabled(!host.state.isConnected)
-    .toolbar { ToolbarItem(placement: .topBarTrailing) { SetMore { menu } } }
+    .toolbar { KettuTrailingIcon { SetMore { menu } } }
     .confirmation($confirm)
     .failureAlert($failure)
     .drawer(isPresented: $settingKey) { ProviderSecretDrawer(host: host, provider: provider, onUpdated: apply) }
@@ -376,14 +386,16 @@ struct ModelProviderDetailPage: View {
     if !agents.isEmpty {
       Section {
         ForEach(agents) { agent in
-          let on = bindings[agent.id]?.bindings.contains { $0.providerId == provider.id } == true
-          let lacks = lacks(agent)
-          SetSwitch(
-            Text(verbatim: agent.name), note: lacks,
-            lead: .view(AgentMark(agent.id, size: 21).agentDot(host.agentColor(agent), size: 8)),
-            on: Binding(get: { on }, set: { use(agent, $0) })
-          )
-          .disabled((lacks != nil && !on) || changing.contains(agent.id))
+          observingReads {
+            let on = bindings[agent.id]?.bindings.contains { $0.providerId == provider.id } == true
+            let lacks = lacks(agent)
+            SetSwitch(
+              Text(verbatim: agent.name), note: lacks,
+              lead: .view(AgentMark(agent.id, size: 21).agentDot(host.agentColor(agent), size: 8)),
+              on: Binding(get: { on }, set: { use(agent, $0) })
+            )
+            .disabled((lacks != nil && !on) || changing.contains(agent.id))
+          }
         }
       } header: {
         Text("Agents that use it")
@@ -461,7 +473,7 @@ struct ModelProviderDetailPage: View {
                 }
               })
           ) { Text(verbatim: model.displayName) }
-          .labelsHidden()
+          .kettuToggleLabelsHidden()
         }
       }
     } header: {
@@ -676,6 +688,10 @@ private struct ProviderSecretDrawer: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("API key for \(provider.name)"))
       SetFieldCard {
@@ -785,7 +801,7 @@ private struct EditProviderDrawer: View {
             .padding(16)
         }
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
     }
     .drawerHeight(.full)
     .failureAlert($failure)
@@ -908,7 +924,7 @@ private struct ProviderModelSyncDrawer: View {
           }
         }
         .deskForm()
-        .contentMargins(.bottom, 80, for: .scrollContent)
+        .kettuListMargin(.bottom, 80)
         .overlay(alignment: .bottom) {
           SetPickBar(
             chosen: Text("\(add.count) to add, \(drop.count) to remove"), action: Text("Apply"), busy: applying,
@@ -981,6 +997,10 @@ private struct AddModelProviderDrawer: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       ZStack {
         DrawerBar(title: title)
@@ -1138,7 +1158,7 @@ private struct AddModelProviderDrawer: View {
       }
       .padding(.bottom, 20)
     }
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
   }
 
   private func outcome(_ result: ProviderTestResult) -> some View {
@@ -1201,7 +1221,7 @@ private struct AddModelProviderDrawer: View {
       }
     }
     .deskForm()
-    .contentMargins(.bottom, 80, for: .scrollContent)
+    .kettuListMargin(.bottom, 80)
     .overlay(alignment: .bottom) {
       SetPickBar(
         chosen: Text("\(models.count { $0.enabled }) selected"), action: Text("Add provider"), busy: saving,

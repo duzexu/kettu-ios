@@ -2,12 +2,40 @@ import AppIntents
 import KettuKit
 import SwiftUI
 
-/// What a snippet has at its foot: a tap opens Kettu there.
-private struct OpenButton: View {
-  let intent: OpenKettuFromSnippetIntent
+// Keep the same link available to the card preview when App Intents are unavailable.
+private struct SnippetAction {
+  let destination: String
+  var hostId = ""
+  var itemId = ""
+
+  @available(iOS 16.0, *)
+  var native: OpenKettuFromSnippetIntent {
+    OpenKettuFromSnippetIntent(destination: destination, hostId: hostId, itemId: itemId)
+  }
+}
+
+/// Snippets before iOS 17 can use the same destinations as the corresponding widget cards.
+private struct SnippetButton<Label: View>: View {
+  let intent: SnippetAction
+  let destination: URL
+  @ViewBuilder var label: Label
 
   var body: some View {
-    Button(intent: intent) {
+    if #available(iOS 17.0, *) {
+      Button(intent: intent.native) { label }
+    } else {
+      Link(destination: destination) { label }
+    }
+  }
+}
+
+/// What a snippet has at its foot: a tap opens Kettu there.
+private struct OpenButton: View {
+  let intent: SnippetAction
+  let destination: URL
+
+  var body: some View {
+    SnippetButton(intent: intent, destination: destination) {
       CardButtonLabel("Open in Kettu", role: .open)
     }
     .buttonStyle(.plain)
@@ -31,9 +59,9 @@ struct BotSnippetView: View {
   let sent: String
   let answer: String?
 
-  private var open: OpenKettuFromSnippetIntent {
+  private var open: SnippetAction {
     let place = key.split(separator: "/", maxSplits: 1).map(String.init)
-    return OpenKettuFromSnippetIntent(
+    return SnippetAction(
       destination: "bot", hostId: place.first ?? "", itemId: place.count == 2 ? place[1] : "")
   }
 
@@ -51,7 +79,7 @@ struct BotSnippetView: View {
         .lineSpacing(2)
         .foregroundStyle(answer == nil ? Palette.ink2 : Palette.ink)
         .lineLimit(8)
-      Button(intent: open) {
+      SnippetButton(intent: open, destination: CardLink.write(toBot: key) ?? CardLink.home) {
         Text("Message \(name)…")
           .font(.system(size: 15))
           .foregroundStyle(Palette.ink3)
@@ -80,7 +108,8 @@ struct ProjectSnippetView: View {
       }
       ForEach(project.rows.prefix(4)) { SnippetRow(row: $0, namesProject: false) }
       OpenButton(
-        intent: OpenKettuFromSnippetIntent(destination: "project", hostId: project.hostId, itemId: project.path))
+        intent: SnippetAction(destination: "project", hostId: project.hostId, itemId: project.path),
+        destination: project.url)
     }
     .snippet()
   }
@@ -108,9 +137,9 @@ struct NeedsSnippetView: View {
       }
       ForEach(waiting) { SnippetRow(row: $0) }
       if let first = waiting.first {
-        OpenButton(intent: first.openIntent)
+        OpenButton(intent: first.openIntent, destination: first.url)
       } else {
-        OpenButton(intent: OpenKettuFromSnippetIntent(destination: "home"))
+        OpenButton(intent: SnippetAction(destination: "home"), destination: CardLink.home)
       }
     }
     .snippet()
@@ -123,7 +152,7 @@ private struct SnippetRow: View {
   var namesProject = true
 
   var body: some View {
-    Button(intent: row.openIntent) {
+    SnippetButton(intent: row.openIntent, destination: row.url) {
       HStack(spacing: 10) {
         RowLead(row: row, size: 21).frame(width: 24)
         VStack(alignment: .leading, spacing: 1) {
@@ -148,8 +177,8 @@ private struct SnippetRow: View {
 }
 
 extension SessionsSnapshot.Row {
-  fileprivate var openIntent: OpenKettuFromSnippetIntent {
-    OpenKettuFromSnippetIntent(destination: isTask ? "task" : "session", hostId: hostId, itemId: itemId)
+  fileprivate var openIntent: SnippetAction {
+    SnippetAction(destination: isTask ? "task" : "session", hostId: hostId, itemId: itemId)
   }
 }
 
@@ -198,7 +227,9 @@ struct PlanLimitsSnippetView: View {
         }
       }
 
-      OpenButton(intent: OpenKettuFromSnippetIntent(destination: "usage", hostId: accounts.first?.hostId ?? ""))
+      OpenButton(
+        intent: SnippetAction(destination: "usage", hostId: accounts.first?.hostId ?? ""),
+        destination: CardLink.usage(hostId: accounts.first?.hostId))
     }
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)

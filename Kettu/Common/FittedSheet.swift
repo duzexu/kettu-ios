@@ -9,6 +9,45 @@ struct FittedSheet<Header: View, Content: View>: View {
   @ViewBuilder var content: Content
   @State private var headerHeight: CGFloat = 0
   @State private var contentHeight: CGFloat = 0
+
+  var body: some View {
+    VStack(spacing: 0) {
+      header.kettuGeometry(for: CGFloat.self) {
+        GeometrySafety.nonNegativeFinite($0.size.height)
+      } action: {
+        if GeometrySafety.valueChangedMeaningfully(from: headerHeight, to: $0) { headerHeight = $0 }
+      }
+      FittingScrollView {
+        content
+          .kettuGeometry(for: CGFloat.self) {
+            GeometrySafety.nonNegativeFinite($0.size.height)
+          } action: {
+            if GeometrySafety.valueChangedMeaningfully(from: contentHeight, to: $0) { contentHeight = $0 }
+          }
+      }
+    }
+    .modifier(FittedHeight(headerHeight: headerHeight, contentHeight: contentHeight))
+    .kettuSheet(desk: desk)
+  }
+}
+
+private struct FittedHeight: ViewModifier {
+  let headerHeight: CGFloat
+  let contentHeight: CGFloat
+
+  func body(content: Content) -> some View {
+    if #available(iOS 16.0, *) {
+      content.modifier(SelectableHeight(headerHeight: headerHeight, contentHeight: contentHeight))
+    } else {
+      content.background(SheetDetents())
+    }
+  }
+}
+
+@available(iOS 16.0, *)
+private struct SelectableHeight: ViewModifier {
+  let headerHeight: CGFloat
+  let contentHeight: CGFloat
   @State private var detent = PresentationDetent.medium
 
   private var fit: PresentationDetent {
@@ -18,25 +57,9 @@ struct FittedSheet<Header: View, Content: View>: View {
     return .medium
   }
 
-  var body: some View {
-    VStack(spacing: 0) {
-      header.onGeometryChange(for: CGFloat.self) {
-        GeometrySafety.nonNegativeFinite($0.size.height)
-      } action: {
-        if GeometrySafety.valueChangedMeaningfully(from: headerHeight, to: $0) { headerHeight = $0 }
-      }
-      ScrollView {
-        content
-          .onGeometryChange(for: CGFloat.self) {
-            GeometrySafety.nonNegativeFinite($0.size.height)
-          } action: {
-            if GeometrySafety.valueChangedMeaningfully(from: contentHeight, to: $0) { contentHeight = $0 }
-          }
-      }
-      .scrollBounceBehavior(.basedOnSize)
-    }
-    .presentationDetents([fit, .large], selection: $detent)
-    .onChange(of: fit) { if detent != .large { detent = fit } }
-    .kettuSheet(desk: desk)
+  func body(content: Content) -> some View {
+    content
+      .presentationDetents([fit, .large], selection: $detent)
+      .kettuOnChange(of: fit) { if detent != .large { detent = fit } }
   }
 }

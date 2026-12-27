@@ -1,3 +1,4 @@
+import KettuKit
 import Observation
 
 /// Values by key, each observed on its own: a view that read one key is drawn again when that key
@@ -25,9 +26,11 @@ final class ObservedByKey<Key: Hashable, Value> {
   }
 }
 
-@Observable
+@available(iOS 17.0, *)
+extension ObservedValue: Observable {}
+
 final class ObservedValue<Value> {
-  var value: Value?
+  @KettuTracked var value: Value? = nil
 
   // Explicit nonisolated deinit avoids the same Swift 6.3 EarlyPerfInliner crash on generic
   // classes with default MainActor isolation (swiftlang/swift#87462).

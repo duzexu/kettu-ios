@@ -2,28 +2,30 @@ import Foundation
 import KettuKit
 import Observation
 
+@available(iOS 17.0, *)
+extension FleetUpdateModel: Observable {}
+
 /// Coordinates one-click client updates across all paired computers from iOS.
 /// Reuses each host's `HostAdminModel` and `HostUpdateTracker` while applying the selected
 /// timing strategy, auto-answering safe confirmations (never with unsaved files), and isolating
 /// per-host failures.
 @MainActor
-@Observable
 final class FleetUpdateModel {
   /// What a computer with running sessions does, kept across launches.
-  var strategy: FleetUpdateStrategy =
+  @KettuTracked var strategy: FleetUpdateStrategy =
     UserDefaults.standard.string(forKey: "updates.whileRunning")
     .flatMap(FleetUpdateStrategy.init(rawValue:)) ?? .whenIdle
   {
     didSet { UserDefaults.standard.set(strategy.rawValue, forKey: "updates.whileRunning") }
   }
-  private(set) var checkingAll = false
-  private(set) var batchActive = false
-  private(set) var batchHostIds: Set<String> = []
-  private(set) var skippedHostIds: Set<String> = []
-  private(set) var localErrors: [String: String] = [:]
+  @KettuTracked private(set) var checkingAll = false
+  @KettuTracked private(set) var batchActive = false
+  @KettuTracked private(set) var batchHostIds: Set<String> = []
+  @KettuTracked private(set) var skippedHostIds: Set<String> = []
+  @KettuTracked private(set) var localErrors: [String: String] = [:]
 
-  @ObservationIgnored private var autoConfirmedRequestIds: Set<String> = []
-  @ObservationIgnored private var autoRestartedVersions: [String: String] = [:]
+  private var autoConfirmedRequestIds: Set<String> = []
+  private var autoRestartedVersions: [String: String] = [:]
 
   /// Attaches status listeners on all owner hosts so batch policy reacts immediately to events.
   func bind(hosts: [HostModel]) {

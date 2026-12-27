@@ -87,9 +87,15 @@ enum CarriedBytes {
 /// Files written for a player or a share, each in a folder of its own so it keeps its own name.
 nonisolated enum TemporaryFiles {
   static func write(_ data: Data, name: String) throws -> URL {
-    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let root: URL
+    if #available(iOS 16.0, *) {
+      root = URL.temporaryDirectory
+    } else {
+      root = FileManager.default.temporaryDirectory
+    }
+    let folder = root.kettuExportPath(UUID().uuidString, directory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let file = folder.appending(path: name.isEmpty ? "file" : name)
+    let file = folder.kettuExportPath(name.isEmpty ? "file" : name)
     try data.write(to: file)
     return file
   }

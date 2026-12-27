@@ -9,6 +9,7 @@ import SwiftUI
 /// `.danger` red on its tint for Stop and destructive confirms; `.ghost` and `.quiet` for the
 /// least; `.ink` only for the composer's Stop and the first run's Continue.
 struct KettuButtonStyle: ButtonStyle {
+  @Environment(\.kettuPalette) private var surfaceColors
   /// `allow` and `deny` answer a request: green lets it happen and red stops it. `allowOutline`
   /// allows something destructive.
   enum Kind { case primary, secondary, danger, destructiveOutline, ghost, quiet, ink, allow, allowOutline, deny }
@@ -44,18 +45,19 @@ struct KettuButtonStyle: ButtonStyle {
 
   @ViewBuilder private func ground(_ shape: RoundedRectangle, pressed: Bool) -> some View {
     switch kind {
-    case .primary: shape.fill(Palette.primaryBg)
+    case .primary: shape.fill(surfaceColors.primaryBg)
     case .secondary: Color.clear.raised(.control, in: shape)
-    case .danger: shape.fill(Palette.dangerTint).overlay(shape.strokeBorder(Palette.dangerBorder, lineWidth: 0.5))
+    case .danger:
+      shape.fill(surfaceColors.dangerTint).overlay(shape.strokeBorder(surfaceColors.dangerBorder, lineWidth: 0.5))
     case .destructiveOutline:
       if pressed {
-        shape.fill(Palette.dangerTint).overlay(shape.strokeBorder(Palette.dangerBorder, lineWidth: 0.5))
+        shape.fill(surfaceColors.dangerTint).overlay(shape.strokeBorder(surfaceColors.dangerBorder, lineWidth: 0.5))
       } else {
-        shape.fill(Palette.card).overlay(shape.strokeBorder(Palette.lineStrong, lineWidth: 0.5))
+        shape.fill(surfaceColors.card).overlay(shape.strokeBorder(surfaceColors.lineStrong, lineWidth: 0.5))
       }
     case .ghost: Color.clear
-    case .quiet: shape.fill(Palette.subtle)
-    case .ink: shape.fill(Palette.inkFill)
+    case .quiet: shape.fill(surfaceColors.subtle)
+    case .ink: shape.fill(surfaceColors.inkFill)
     case .allow: shape.fill(Palette.allowFill)
     case .allowOutline: shape.strokeBorder(Palette.allowEdge, lineWidth: 1.2)
     case .deny: shape.fill(Palette.denyFill)
@@ -64,11 +66,11 @@ struct KettuButtonStyle: ButtonStyle {
 
   private var ink: Color {
     switch kind {
-    case .primary: Palette.primaryInk
-    case .secondary, .quiet: Palette.ink
-    case .danger, .destructiveOutline: Palette.danger
-    case .ghost: Palette.ink2
-    case .ink: Palette.onFill
+    case .primary: surfaceColors.primaryInk
+    case .secondary, .quiet: surfaceColors.ink
+    case .danger, .destructiveOutline: surfaceColors.danger
+    case .ghost: surfaceColors.ink2
+    case .ink: surfaceColors.onFill
     case .allow, .allowOutline: Palette.allowInk
     case .deny: Palette.denyInk
     }
@@ -176,6 +178,7 @@ extension ButtonStyle where Self == KettuButtonStyle {
 
 /// The kit's round glass button in a bar (`.gbtn`), 42 points: an icon, or a short word.
 struct GlassButton<Label: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var prominent = false
   let action: () -> Void
   @ViewBuilder var label: Label
@@ -184,7 +187,7 @@ struct GlassButton<Label: View>: View {
     let button = Button(action: action) {
       label
         .font(.system(size: 17, weight: .medium))
-        .foregroundStyle(prominent ? Palette.primaryInk : Palette.ink)
+        .foregroundStyle(prominent ? surfaceColors.primaryInk : surfaceColors.ink)
         .frame(minWidth: 42, minHeight: 42)
         .contentShape(Capsule())
     }

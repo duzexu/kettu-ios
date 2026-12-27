@@ -85,7 +85,7 @@ struct FaceShelf {
   /// The picture no larger than it is shown, since a widget's memory is small.
   func image(_ key: String?, _ mood: BotMood, white: Bool, points: CGFloat) -> UIImage? {
     guard let folder, let file = face(key)?.file(mood, oneColor: white),
-      let image = UIImage(contentsOfFile: folder.appending(path: file).path)
+      let image = UIImage(contentsOfFile: folder.kettuAppendingLocal(path: file).path)
     else { return nil }
     let side = min(image.size.width, points * 3)
     return side < image.size.width ? image.preparingThumbnail(of: CGSize(width: side, height: side)) ?? image : image
@@ -205,7 +205,7 @@ struct StillDots: View {
           x: CGFloat(index % 3) * step + (step - dot) / 2, y: CGFloat(index / 3) * step + (step - dot) / 2,
           width: dot, height: dot)
         let shade =
-          isSolid ? Color.black.mix(with: color, by: shades[index], in: .device) : color.opacity(shades[index])
+          isSolid ? Color.black.kettuMix(with: color, by: shades[index], deviceRGB: true) : color.opacity(shades[index])
         context.fill(Path(ellipseIn: rect), with: .color(shade))
       }
     }
@@ -464,7 +464,11 @@ private struct CardTextStyle: ViewModifier {
 
   func body(content: Content) -> some View {
     let font = size.map { Font.system(size: $0, weight: weight, design: style == .code ? .monospaced : .default) }
-    content.font(font ?? style.font).tracking(style.tracking).foregroundStyle(ink ?? style.color(inks))
+    if #available(iOS 16.0, *) {
+      content.font(font ?? style.font).tracking(style.tracking).foregroundStyle(ink ?? style.color(inks))
+    } else {
+      content.font(font ?? style.font).foregroundStyle(ink ?? style.color(inks))
+    }
   }
 
   private var weight: Font.Weight {
@@ -478,7 +482,16 @@ private struct CardTextStyle: ViewModifier {
 
 extension View {
   func cardText(_ style: CardText, size: CGFloat? = nil, ink: Color? = nil) -> some View {
-    modifier(CardTextStyle(style: style, size: size, ink: ink))
+    let modifier = CardTextStyle(style: style, size: size, ink: ink)
+    return Group {
+      if #available(iOS 16.0, *) {
+        self.modifier(modifier)
+      } else if let text = self as? Text {
+        text.tracking(style.tracking).modifier(modifier)
+      } else {
+        self.modifier(modifier)
+      }
+    }
   }
 }
 
@@ -558,7 +571,7 @@ struct InlineAnswers: View {
   var font: CGFloat = 15
 
   var body: some View {
-    if let notice = row.inlineNotice {
+    if #available(iOS 17.0, *), let notice = row.inlineNotice {
       HStack(spacing: gap) {
         if notice.deny != nil {
           Button(intent: DenyRequestIntent(notice)) {
@@ -570,7 +583,7 @@ struct InlineAnswers: View {
         }
       }
       .buttonStyle(.plain)
-    } else if let notice = row.questionNotice, let options = row.options {
+    } else if #available(iOS 17.0, *), let notice = row.questionNotice, let options = row.options {
       OptionButtons(
         options: options, more: max(0, (row.optionsCount ?? 0) - options.count), notice: notice, url: row.url)
     } else {
@@ -584,6 +597,7 @@ struct InlineAnswers: View {
 }
 
 /// A question's answers in two columns; the last cell opens the app when there are more.
+@available(iOS 17.0, *)
 struct OptionButtons: View {
   let options: [SessionsSnapshot.Row.Option]
   let more: Int
@@ -637,6 +651,7 @@ struct OptionButtons: View {
 }
 
 /// A row whose parts are all as wide as the widest wants to be, or share the width there is.
+@available(iOS 17.0, *)
 private struct EqualRow: Layout {
   var spacing: CGFloat
 

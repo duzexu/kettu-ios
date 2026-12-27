@@ -363,7 +363,6 @@ extension HostClient {
 /// applies live `browser.tabs` watched-session events, coalesces on-demand `browser.tabs` RPC
 /// reads, gracefully falls back to an empty list on older hosts (`unknown_method`), and clears
 /// state on disconnect, reconnect, or session removal.
-@Observable
 @MainActor
 public final class SessionBrowserTabs {
   private struct InFlightLoad {
@@ -372,21 +371,21 @@ public final class SessionBrowserTabs {
   }
 
   /// Reported browser tabs keyed by session id; empty sessions are omitted.
-  public private(set) var bySession: [String: [SessionBrowserTab]] = [:]
+  @KettuTracked public private(set) var bySession: [String: [SessionBrowserTab]] = [:]
 
   /// Sessions that have already been synced from the host during the current connection.
-  @ObservationIgnored private var synced: Set<String> = []
+  private var synced: Set<String> = []
   /// Whether the host answered `browser.tabs` with `unknown_method` on the current connection.
-  @ObservationIgnored private var unsupported = false
+  private var unsupported = false
   /// Monotonic connection generation invalidating responses from a prior connection.
-  @ObservationIgnored private var connectionGeneration: UInt64 = 0
+  private var connectionGeneration: UInt64 = 0
   /// Monotonic request identifier for cleaning up `inFlight` entries safely.
-  @ObservationIgnored private var nextRequestToken: UInt64 = 0
+  private var nextRequestToken: UInt64 = 0
   /// Concurrent `browser.tabs` reads per session, deduplicated.
-  @ObservationIgnored private var inFlight: [String: InFlightLoad] = [:]
+  private var inFlight: [String: InFlightLoad] = [:]
   /// Per-session revision bumped on live events or `forget` so stale RPC answers never overwrite
   /// newer live `browser.tabs` events that arrived while the RPC was in flight.
-  @ObservationIgnored private var sessionRevision: [String: UInt64] = [:]
+  private var sessionRevision: [String: UInt64] = [:]
 
   public init() {}
 
@@ -497,3 +496,6 @@ public final class SessionBrowserTabs {
     }
   }
 }
+
+@available(iOS 17.0, *)
+extension SessionBrowserTabs: Observable {}

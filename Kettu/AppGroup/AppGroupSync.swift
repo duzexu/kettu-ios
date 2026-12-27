@@ -1,5 +1,4 @@
 import KettuKit
-import Observation
 import WidgetKit
 import os
 
@@ -75,7 +74,7 @@ extension AppModel {
         _ = shareBots
       }
       // 适当拉长合并间隔，避免活跃输出期间高频序列化与落盘抢占前台。
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
     }
   }
 
@@ -202,10 +201,12 @@ extension AppModel {
           let names = { (snapshot: SessionsSnapshot?) in
             (snapshot?.bots ?? []).map(\.name) + (snapshot?.projects ?? []).map(\.name).sorted()
           }
-          if names(snapshot) != names(written) { KettuAppShortcuts.updateAppShortcutParameters() }
+          if names(snapshot) != names(written), #available(iOS 16.0, *) {
+            KettuAppShortcuts.updateAppShortcutParameters()
+          }
           written = snapshot
           for kind in Self.sessionWidgets { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
-          ControlCenter.shared.reloadAllControls()
+          if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
         } catch {
           Logger.appGroup.error("Could not write the sessions widget's snapshot: \(error.localizedDescription)")
         }
@@ -232,7 +233,7 @@ extension AppModel {
         nodes: nextHosts.flatMap(\.homeTree), botWaiting: waitingBotMainSessions(on: nextHosts))
       // Refresh immediately whenever pending requests appear or resolve so approval buttons never lag.
       if nextNeedsCount != lastNeedsCount { continue }
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
     }
   }
 
@@ -318,7 +319,10 @@ extension AppModel {
   /// compiling it in this target.
   func nextChange(_ read: () -> Void) async {
     guard !Task.isCancelled else { return }
-    let gate = OSAllocatedUnfairLock(initialState: NextChangeGate())
+    // Keep this wait's subscription alive through both resumption and cancellation.
+    let tracking = KettuReadTracking()
+    defer { withExtendedLifetime(tracking) {} }
+    let gate = KettuUnfairLock(initialState: NextChangeGate())
     let trigger: @Sendable () -> Void = {
       let pending = gate.withLock { state -> CheckedContinuation<Void, Never>? in
         guard !state.triggered else { return nil }
@@ -340,7 +344,7 @@ extension AppModel {
           Task { @MainActor in continuation.resume() }
           return
         }
-        withObservationTracking(read) {
+        tracking.read(read) {
           trigger()
         }
       }

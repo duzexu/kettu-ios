@@ -88,28 +88,27 @@ struct TreeMark: View {
 /// A project or host file read from the host only when the share sheet asks for it.
 /// Prefers `file.read` (works for arbitrary binary, PDF, Office, media and large files), falling
 /// back to `files.read` / `media.read` for older hosts.
-struct HostFileExport: Transferable {
+nonisolated struct HostFileExport: KettuFileExport {
   let client: HostClient
   let projectPath: String?
   let path: String
 
   private static let legacyMediaLimit = 128 * 1024 * 1024
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .data) { file in
-      if let downloaded = try? await file.client.downloadFileToTemp(
-        path: file.path, projectPath: file.projectPath)
-      {
-        return SentTransferredFile(downloaded.url)
-      }
-      let data = try await file.readLegacy()
-      let folder = FileManager.default.temporaryDirectory.appending(
-        path: UUID().uuidString, directoryHint: .isDirectory)
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let url = folder.appending(path: FilePath.name(file.path))
-      try data.write(to: url)
-      return SentTransferredFile(url)
+  static let contentType: UTType = .data
+
+  func file() async throws -> URL {
+    if let downloaded = try? await client.downloadFileToTemp(
+      path: path, projectPath: projectPath)
+    {
+      return downloaded.url
     }
+    let data = try await readLegacy()
+    let folder = FileManager.default.temporaryDirectory.kettuExportPath(UUID().uuidString, directory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let url = folder.kettuExportPath(FilePath.name(path))
+    try data.write(to: url)
+    return url
   }
 
   private func readLegacy() async throws -> Data {
@@ -140,15 +139,13 @@ struct HostFileExport: Transferable {
 }
 
 /// Streams a remote folder (or path list) from the host as a live ZIP archive via `file.archive`.
-struct HostFolderArchiveExport: Transferable {
+nonisolated struct HostFolderArchiveExport: KettuFileExport {
   let client: HostClient
   let projectPath: String?
   let paths: [String]
   let archiveName: String?
 
-  static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .zip) { archive in SentTransferredFile(try await archive.file()) }
-  }
+  static let contentType: UTType = .zip
 
   /// Packs the folder on the host and saves the archive in a temporary folder of its own.
   func file() async throws -> URL {
@@ -157,15 +154,15 @@ struct HostFolderArchiveExport: Transferable {
       throw HostRequestError(
         code: "unavailable", message: String(localized: "Couldn't archive this folder on the host."))
     }
-    let folder = FileManager.default.temporaryDirectory.appending(
-      path: "kettu-zip-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = FileManager.default.temporaryDirectory.kettuExportPath(
+      "kettu-zip-\(UUID().uuidString)", directory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let leaf = (archiveName as NSString).lastPathComponent
     let baseName =
       (!leaf.isEmpty && leaf != "." && leaf != ".." && leaf != "/" && leaf.lowercased() != ".zip")
       ? leaf : "archive.zip"
     let safeName = baseName.lowercased().hasSuffix(".zip") ? baseName : "\(baseName).zip"
-    let url = folder.appending(path: safeName)
+    let url = folder.kettuExportPath(safeName)
     try bytes.write(to: url)
     return url
   }

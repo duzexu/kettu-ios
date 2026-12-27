@@ -5,10 +5,16 @@ import SwiftUI
 /// the owner's relay, and one it does not run on yet. The account adds no device by itself: the
 /// computer, or another device of its owner, confirms.
 struct AddComputerPage: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var discovery = ComputerDiscovery()
 
   var body: some View {
+    observingProperties([
+      discovery.$account, discovery.$relay, discovery.$failed, discovery.$ownRelay, discovery.$reading,
+    ]) { computerPage }
+  }
+
+  @ViewBuilder private var computerPage: some View {
     Form {
       if app.account.isSignedIn { account }
 
@@ -24,15 +30,15 @@ struct AddComputerPage: View {
         } label: {
           ChevronRow { Label("Type a code or paste a link", image: .keyboard) }
         }
-        NavigationLink(value: AppRoute.ownRelayDiscovery) {
-          LabeledContent {
+        KettuRouteLink(value: AppRoute.ownRelayDiscovery) {
+          KettuLabeledContent {
             if !app.ownRelayDiscoveries.isEmpty { Text(app.ownRelayDiscoveries.count, format: .number) }
           } label: {
             Label("Find it on your own relay", image: .relay)
           }
         }
       } header: {
-        Text("Kettu is already on it")
+        Text("Kettu is already on it").kettuFormHeading()
       } footer: {
         FormFootnoteMark {
           Text("On that computer: Settings › Remote control › Add device.")
@@ -46,9 +52,9 @@ struct AddComputerPage: View {
           TwoLineLabel(
             title: Text("Over SSH"), note: Text("Kettu installs itself there and connects back"), icon: .server)
         }
-        ShareLink(item: Self.download) {
+        KettuShareLink(item: Self.download) {
           ChevronRow {
-            LabeledContent {
+            KettuLabeledContent {
               Text(verbatim: "kettu.sh").fixedSize()
             } label: {
               Label("Send yourself the download link", image: .share)
@@ -56,7 +62,7 @@ struct AddComputerPage: View {
           }
         }
       } header: {
-        Text("Kettu isn’t on it yet")
+        Text("Kettu isn’t on it yet").kettuFormHeading()
       }
     }
     .foregroundStyle(Palette.ink)
@@ -155,7 +161,7 @@ struct OverSSHPage: View {
         }
       }
     }
-    .formPage(Text("Over SSH")).contentMargins(.top, 4, for: .scrollContent)
+    .formPage(Text("Over SSH")).kettuListMargin(.top, 4)
   }
 
   private func step(_ number: Int, _ text: Text) -> some View {

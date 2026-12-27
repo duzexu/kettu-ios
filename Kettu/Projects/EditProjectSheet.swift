@@ -74,7 +74,11 @@ struct EditProjectSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
+    observingProperties([host.$state, host.$info, host.$projects]) { editor }
+  }
+
+  @ViewBuilder private var editor: some View {
+    KettuNavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           if let errorMessage {
@@ -132,7 +136,7 @@ struct EditProjectSheet: View {
         }
       }
     }
-    .presentationDetents([.large])
+    .kettuSheetSizes()
     .kettuSheet(desk: true)
     .interactiveDismissDisabled(saving || removing)
     .sheet(isPresented: $pickingIcon) {
@@ -195,7 +199,7 @@ struct EditProjectSheet: View {
             .foregroundStyle(Palette.ink3)
           TextField(
             text: $displayName,
-            prompt: Text(verbatim: folderName).foregroundStyle(Palette.faint)
+            prompt: Text(verbatim: folderName).kettuTextColor(Palette.faint)
           ) {
             Text("Display name")
           }

@@ -8,7 +8,7 @@ struct AgentSignInDrawer: View {
   let host: HostModel
   let agent: AgentStatus
   var adding = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @Environment(\.openURL) private var openURL
   @State private var name = ""
@@ -42,6 +42,10 @@ struct AgentSignInDrawer: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$remoteDesktopStatus]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       switch step {
       case .ways: ways

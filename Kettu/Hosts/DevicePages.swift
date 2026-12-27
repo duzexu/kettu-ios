@@ -53,7 +53,7 @@ struct DeviceIcon: View {
 struct DevicePage: View {
   let host: HostModel
   let deviceId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var activity: [DeviceActivity]?
   @State private var renaming = false
@@ -65,6 +65,10 @@ struct DevicePage: View {
   private var model: String { UIDevice.current.model }
 
   var body: some View {
+    observingProperties([host.$state, host.$info, host.admin.$remote]) { observingReads { deviceContent } }
+  }
+
+  @ViewBuilder private var deviceContent: some View {
     Form {
       if let device {
         facts(device)
@@ -77,22 +81,22 @@ struct DevicePage: View {
       }
     }
     .formPage(Text(verbatim: device?.name ?? ""), subtitle: Text("Can reach \(host.displayName)"))
-    .toolbar {
+    .kettuToolbarItem(placement: .topBarTrailing) {
       if device != nil, host.isMine || isThis {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Rename") { renaming = true }.disabled(!host.state.isConnected)
-        }
+        Button("Rename") { renaming = true }.disabled(!host.state.isConnected)
       }
     }
     .confirmation($confirm)
     .failureAlert($failure)
     .sheet(isPresented: $renaming) {
-      NavigationStack {
-        NameEditPage(
-          title: String(localized: "Name"), initial: device?.name ?? "",
-          note: String(localized: "\(host.displayName) and every device of yours show this name.")
-        ) { name in
-          try await host.client.renameDevice(deviceId, name: name)
+      observingReads {
+        KettuNavigationStack {
+          NameEditPage(
+            title: String(localized: "Name"), initial: device?.name ?? "",
+            note: String(localized: "\(host.displayName) and every device of yours show this name.")
+          ) { name in
+            try await host.client.renameDevice(deviceId, name: name)
+          }
         }
       }
     }
@@ -101,8 +105,8 @@ struct DevicePage: View {
 
   private func facts(_ device: PairedDevice) -> some View {
     Section {
-      LabeledContent("Added", value: Self.day(device.addedAt))
-      LabeledContent {
+      KettuLabeledContent("Added", value: Self.day(device.addedAt))
+      KettuLabeledContent {
         if host.admin.remote?.online.contains(device.id) == true {
           HStack(spacing: 6) {
             ConnectionMark(signal: .online, size: 7)
@@ -116,8 +120,8 @@ struct DevicePage: View {
       } label: {
         Text("Last here")
       }
-      if isThis, let way = host.reachName(app) { LabeledContent("Comes in by", value: way) }
-      if !device.platformLine.isEmpty { LabeledContent("Device", value: device.platformLine) }
+      if isThis, let way = host.reachName(app) { KettuLabeledContent("Comes in by", value: way) }
+      if !device.platformLine.isEmpty { KettuLabeledContent("Device", value: device.platformLine) }
     }
   }
 
@@ -133,8 +137,8 @@ struct DevicePage: View {
           ActivityRow(event: event, host: host)
         }
         if activity.count > 6 {
-          NavigationLink(value: AppRoute.manage(host.id, .activity(deviceId))) {
-            LabeledContent("Everything") { Text(activity.count, format: .number) }
+          KettuRouteLink(value: AppRoute.manage(host.id, .activity(deviceId))) {
+            KettuLabeledContent("Everything") { Text(activity.count, format: .number) }
           }
         }
       } else {
@@ -219,7 +223,11 @@ private struct ActivityRow: View {
   let host: HostModel
 
   var body: some View {
-    LabeledContent {
+    observingProperties([host.$projects]) { activityContent }
+  }
+
+  @ViewBuilder private var activityContent: some View {
+    KettuLabeledContent {
       Text(verbatim: ActivityTime.text(event.at))
     } label: {
       Label {
@@ -295,7 +303,7 @@ struct DeviceActivityPage: View {
 /// new device is let in. A computer that opens codes only on its own screen says how to there.
 struct AddDevicePage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var opening = false
   @State private var hostOnly = false
@@ -308,6 +316,10 @@ struct AddDevicePage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$pairing, host.$info]) { addDeviceContent }
+  }
+
+  @ViewBuilder private var addDeviceContent: some View {
     Form {
       if hostOnly {
         hostOnlySection
@@ -340,7 +352,7 @@ struct AddDevicePage: View {
     .formPage(Text("Add a device"), computer: host)
     .failureAlert($failure)
     .task { await openCode() }
-    .onChange(of: admin.pairing) { _, next in
+    .kettuOnChange(of: admin.pairing) { _, next in
       if case .waiting(let link, let expiresAt) = next {
         Task { await mintShortCodeIfAllowed(link: link, expiresAt: expiresAt) }
       } else if case .confirm(let request, _) = next {
@@ -427,21 +439,21 @@ struct AddDevicePage: View {
           let left = max(0, Int((expiresAt / 1000) - context.date.timeIntervalSince1970))
           Text(
             copiedCode
-              ? "Copied" : "Works once, for \(Duration.seconds(left).formatted(.time(pattern: .minuteSecond))) more"
+              ? "Copied" : "Works once, for \(KettuTimeText.minuteSecond(Double(left))) more"
           )
           .monospacedDigit()
         }
         .font(Typography.scaled(13.5, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
         .padding(.top, shortCode == nil ? 16 : 4)
-        ShareLink(item: link) {
+        KettuShareLink(item: link) {
           Label("Send a link instead", image: .share)
         }
         .buttonStyle(.secondary(.large, fill: true))
         .padding(.top, 22)
       }
       .formBareRow()
-      .sensoryFeedback(.success, trigger: copiedCode) { _, now in now }
+      .kettuSensoryFeedback(.success, trigger: copiedCode) { _, now in now }
     }
   }
 

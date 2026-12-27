@@ -27,17 +27,21 @@ struct SubagentBar: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$state]) { bar }
+  }
+
+  @ViewBuilder private var bar: some View {
     let connected = model.host.state.isConnected
     NoComposerBar {
       OnlineMark(agentId: session.agentId, size: 18, online: connected)
     } message: {
       VStack(alignment: .leading, spacing: 1) {
-        Group {
+        observingReads {
           if let parentTitle {
             Text(
-              "\(Text(verbatim: name).fontWeight(.medium).foregroundStyle(Palette.ink)) · sub-agent of \(parentTitle)")
+              "\(Text(verbatim: name).fontWeight(.medium).kettuTextColor(Palette.ink)) · sub-agent of \(parentTitle)")
           } else {
-            Text(verbatim: name).fontWeight(.medium).foregroundStyle(Palette.ink)
+            Text(verbatim: name).fontWeight(.medium).kettuTextColor(Palette.ink)
           }
         }
         .lineLimit(1)
@@ -66,10 +70,12 @@ struct SubagentBar: View {
   }
 
   private func statusText(at date: Date) -> some View {
-    Text(verbatim: state(at: date))
-      .font(.system(size: 13))
-      .foregroundStyle(Palette.ink3)
-      .lineLimit(1)
+    observingProperties([model.entryChanges]) {
+      Text(verbatim: state(at: date))
+        .font(.system(size: 13))
+        .foregroundStyle(Palette.ink3)
+        .lineLimit(1)
+    }
   }
 
   /// "Running · 1m 12s · 14 tool calls · Read-only".
@@ -101,8 +107,8 @@ struct SubagentBar: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(Text("Context \(percent)% used"))
-    .popover(isPresented: $showingContext, arrowEdge: .bottom) {
-      SubagentContext(usage: usage).presentationCompactAdaptation(.popover)
+    .kettuPopover(isPresented: $showingContext, arrowEdge: .bottom) {
+      SubagentContext(usage: usage)
     }
   }
 }

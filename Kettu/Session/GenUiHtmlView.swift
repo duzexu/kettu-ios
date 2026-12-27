@@ -100,7 +100,7 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    configuration.preferences.isElementFullscreenEnabled = false
+    if #available(iOS 15.4, *) { configuration.preferences.isElementFullscreenEnabled = false }
     configuration.preferences.isFraudulentWebsiteWarningEnabled = false
     configuration.mediaTypesRequiringUserActionForPlayback = .all
     configuration.allowsInlineMediaPlayback = true
@@ -124,8 +124,8 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
     webView.scrollView.isScrollEnabled = true
     webView.allowsLinkPreview = false
     webView.allowsBackForwardNavigationGestures = false
-    webView.isInspectable = false
-    webView.isFindInteractionEnabled = false
+    if #available(iOS 16.4, *) { webView.isInspectable = false }
+    if #available(iOS 16.0, *) { webView.isFindInteractionEnabled = false }
 
     context.coordinator.load(html: html, state: state, readOnly: readOnly, isDark: isDark, into: webView)
     return webView

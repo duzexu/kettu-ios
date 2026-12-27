@@ -69,7 +69,7 @@ struct SwarmBoardView: View {
   private var filterBar: some View {
     HStack(spacing: 10) {
       ScrollViewReader { proxy in
-        ScrollView(.horizontal) {
+        KettuHorizontalScroll {
           HStack(spacing: 3) {
             tabButton(id: nil, label: String(localized: "Everyone")) {
               EmptyView()
@@ -86,8 +86,7 @@ struct SwarmBoardView: View {
           .padding(.vertical, 2)
           .padding(.trailing, 8)
         }
-        .scrollIndicators(.hidden)
-        .onChange(of: focusMemberId, initial: true) { _, next in
+        .kettuOnChange(of: focusMemberId, initial: true) { _, next in
           let target = next?.lowercased() ?? "__all__"
           withAnimation(.easeOut(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .center)
@@ -413,7 +412,7 @@ struct SwarmBoardView: View {
       flashedMessageId = targetId
     }
     Task {
-      try? await Task.sleep(for: .milliseconds(1400))
+      try? await Task.kettuSleep(for: .milliseconds(1400))
       if flashedMessageId == targetId {
         flashedMessageId = nil
       }

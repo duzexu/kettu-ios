@@ -5,7 +5,7 @@ import UIKit
 /// Share to Kettu: what was shared, a note, and where it goes: a Bot, a new session in a project,
 /// or a recent session. Offline computers are left out and named at the end.
 struct ShareView: View {
-  @Bindable var model: ShareModel
+  @ObservedObject var model: ShareModel
   let close: (_ saved: Bool) -> Void
   @State private var showsAll = false
 
@@ -16,13 +16,25 @@ struct ShareView: View {
     VStack(spacing: 0) {
       header
       if model.choices.hosts.isEmpty {
-        ContentUnavailableView {
-          Text(model.offline.isEmpty ? "No computer yet" : "No computer is online")
-        } description: {
-          Text(
-            model.offline.isEmpty
-              ? "Open Kettu and add a computer first, then share to one of its sessions."
-              : "Kettu can add this once one of your computers is online.")
+        let title = Text(model.offline.isEmpty ? "No computer yet" : "No computer is online")
+        let detail = Text(
+          model.offline.isEmpty
+            ? "Open Kettu and add a computer first, then share to one of its sessions."
+            : "Kettu can add this once one of your computers is online.")
+        if #available(iOS 17.0, *) {
+          ContentUnavailableView {
+            title
+          } description: {
+            detail
+          }
+        } else {
+          VStack(spacing: 8) {
+            title.font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            detail.font(.body).foregroundStyle(.secondary)
+          }
+          .multilineTextAlignment(.center)
+          .padding()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       } else {
         form
@@ -70,15 +82,12 @@ struct ShareView: View {
         ForEach(model.tooLarge, id: \.self) { name in
           ShareNote(text: Text("\(name) is larger than 20 MB, so it stays out."))
         }
-        TextField("Add a note…", text: $model.note, axis: .vertical)
-          .font(.system(size: 17))
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1...6)
+        noteField
           .padding(.vertical, 14)
           .padding(.horizontal, 2)
           .frame(minHeight: 50, alignment: .leading)
         if let bots = model.choices.bots, !bots.isEmpty {
-          ScrollView(.horizontal) {
+          ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 19) {
               ForEach(bots) { bot in
                 BotChoiceTile(bot: bot, face: model.faces.faces[bot.id], chosen: model.target == .bot(bot)) {
@@ -89,7 +98,6 @@ struct ShareView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 6)
           }
-          .scrollIndicators(.hidden)
           .padding(.horizontal, -20)
           Rectangle().fill(Palette.line).frame(height: 0.5).padding(.top, 8)
         }
@@ -129,8 +137,33 @@ struct ShareView: View {
       .padding(.horizontal, 20)
       .padding(.bottom, 24)
     }
-    .scrollDismissesKeyboard(.immediately)
+    .modifier(ShareKeyboardDismissal())
     .buttonStyle(.plain)
+  }
+
+  @ViewBuilder private var noteField: some View {
+    if #available(iOS 16.0, *) {
+      TextField("Add a note…", text: $model.note, axis: .vertical)
+        .font(.system(size: 17))
+        .foregroundStyle(Palette.ink)
+        .lineLimit(1...6)
+    } else {
+      // The extension does not include the app's editor or scroll modifiers.
+      Text(verbatim: model.note + "\u{200B}")
+        .lineLimit(6)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hidden()
+        .accessibilityHidden(true)
+        .overlay { ShareNoteEditor(text: $model.note).accessibilityLabel("Add a note…") }
+        .overlay(alignment: .topLeading) {
+          if model.note.isEmpty {
+            Text("Add a note…").foregroundStyle(Color(uiColor: .placeholderText))
+              .accessibilityHidden(true).allowsHitTesting(false)
+          }
+        }
+        .font(.system(size: 17))
+    }
   }
 
   /// Where the share lands, then the computers left out.
@@ -148,6 +181,64 @@ struct ShareView: View {
   private func save() {
     Task {
       if await model.save() { close(true) }
+    }
+  }
+}
+
+private struct ShareKeyboardDismissal: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(iOS 16.0, *) {
+      content.scrollDismissesKeyboard(.immediately)
+    } else {
+      content
+    }
+  }
+}
+
+private struct ShareNoteEditor: UIViewRepresentable {
+  @Binding var text: String
+
+  func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+  func makeUIView(context: Context) -> Editor {
+    let view = Editor()
+    view.delegate = context.coordinator
+    view.font = .systemFont(ofSize: 17)
+    view.textContainerInset = .zero
+    view.textContainer.lineFragmentPadding = 0
+    view.backgroundColor = .clear
+    return view
+  }
+
+  func updateUIView(_ view: Editor, context: Context) {
+    context.coordinator.text = $text
+    view.isEditable = context.environment.isEnabled
+    guard view.markedTextRange == nil else { return }
+    if view.text != text { view.text = text }
+    if view.textColor != UIColor(Palette.ink) { view.textColor = UIColor(Palette.ink) }
+  }
+
+  final class Coordinator: NSObject, UITextViewDelegate {
+    var text: Binding<String>
+    init(text: Binding<String>) { self.text = text }
+
+    func textViewDidChange(_ textView: UITextView) {
+      text.wrappedValue = textView.text
+    }
+  }
+
+  final class Editor: UITextView {
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard window != nil else { return }
+      var parent = superview
+      while let view = parent {
+        if let form = view as? UIScrollView {
+          form.keyboardDismissMode = .onDrag
+          break
+        }
+        parent = view.superview
+      }
     }
   }
 }
@@ -210,14 +301,14 @@ private struct BotChoiceTile: View {
 
   private var picture: UIImage? {
     guard let container = AppGroup.container, let file = face?.file(.idle, oneColor: false) else { return nil }
-    return UIImage(contentsOfFile: BotFaces.folder(in: container).appending(path: file).path)?
+    return UIImage(contentsOfFile: BotFaces.folder(in: container).kettuAppendingLocal(path: file).path)?
       .preparingThumbnail(of: CGSize(width: 180, height: 180))
   }
 }
 
 /// A project to start in, and once it is the one, the agent to start with.
 private struct PlaceRow: View {
-  @Bindable var model: ShareModel
+  @ObservedObject var model: ShareModel
   let place: ShareModel.Place
 
   var body: some View {
@@ -312,7 +403,7 @@ private struct ShareNote: View {
 
 /// The first item shared, or how many there are.
 private struct SharedPreview: View {
-  let model: ShareModel
+  @ObservedObject var model: ShareModel
 
   var body: some View {
     HStack(spacing: 12) {
@@ -367,7 +458,8 @@ private struct SharedPreview: View {
     if model.items.count > 1 { return model.items.map(\.title).joined(separator: ", ") }
     switch first {
     case .link(let url, let title):
-      return title == nil ? nil : [url.host(), url.path()].compactMap(\.self).joined().trimmingCharacters(in: ["/"])
+      return title == nil
+        ? nil : [url.kettuHost(), url.kettuPath()].compactMap(\.self).joined().trimmingCharacters(in: ["/"])
     case .text: return String(localized: "Text")
     case .image: return String(localized: "Image")
     case .file(let url):

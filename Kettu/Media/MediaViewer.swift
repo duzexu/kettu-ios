@@ -2,7 +2,6 @@ import AVKit
 import KettuKit
 import QuartzCore
 import SwiftUI
-import Synchronization
 import UIKit
 
 /// The viewer's colors: dark in both themes, since pictures read best on dark, as the desktop's
@@ -135,13 +134,14 @@ struct MediaViewer: View {
       .ignoresSafeArea()
     }
     .overlay(alignment: .top) {
-      topBar.onGeometryChange(for: CGFloat.self) {
-        $0.size.height
-      } action: { next in
-        if abs(topBarHeight - next) > 0.5 {
-          topBarHeight = next
+      observingProperties([item.flatMap { videos[$0.source]?.$size }]) { topBar }
+        .kettuGeometry(for: CGFloat.self) {
+          $0.size.height
+        } action: { next in
+          if abs(topBarHeight - next) > 0.5 {
+            topBarHeight = next
+          }
         }
-      }
     }
     .overlay(alignment: .bottom) {
       VStack(spacing: 10) {
@@ -149,7 +149,7 @@ struct MediaViewer: View {
           MarketToastView(toast: photoToast) { self.photoToast = nil }
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         }
-        bottomBar(shown: shown).onGeometryChange(for: CGFloat.self) {
+        bottomBar(shown: shown).kettuGeometry(for: CGFloat.self) {
           $0.size.height
         } action: { next in
           if abs(bottomBarHeight - next) > 0.5 {
@@ -159,7 +159,7 @@ struct MediaViewer: View {
       }
       .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: photoToast?.id)
     }
-    .onGeometryChange(for: EdgeInsets.self) {
+    .kettuGeometry(for: EdgeInsets.self) {
       $0.safeAreaInsets
     } action: { next in
       if abs(safeArea.top - next.top) > 0.5 || abs(safeArea.bottom - next.bottom) > 0.5
@@ -174,13 +174,13 @@ struct MediaViewer: View {
       await probeConversationFiles()
     }
     // Activate only the current video and schedule current/neighbor picture loads.
-    .onChange(of: current, initial: true) {
+    .kettuOnChange(of: current, initial: true) {
       syncActiveVideo()
       syncOrientationLock()
       preloadAdjacentIfNeeded()
       pruneDistantPictures()
     }
-    .onChange(of: gone) {
+    .kettuOnChange(of: gone) {
       preloadAdjacentIfNeeded()
       pruneDistantPictures()
     }
@@ -280,7 +280,7 @@ struct MediaViewer: View {
         .disabled(savingPicture != nil)
         .kettuGlass(in: Circle(), interactive: true, fallback: .darkOverlay)
         .accessibilityLabel(isSaved ? Text("Saved to Photos") : Text("Save to Photos"))
-        ShareLink(item: file) {
+        KettuShareLink(item: file) {
           Image(icon: .share).font(Typography.icon(20)).frame(width: 40, height: 40)
         }
         .kettuGlass(in: Circle(), interactive: true, fallback: .darkOverlay)
@@ -432,10 +432,10 @@ struct MediaViewer: View {
             throw HostRequestError(code: "unavailable", message: String(localized: "Couldn't download this video."))
           }
           let resolvedPath = first.resolvedPath ?? path
-          let folder = FileManager.default.temporaryDirectory.appending(
+          let folder = FileManager.default.temporaryDirectory.kettuAppendingLocal(
             path: "kettu-vid-\(UUID().uuidString)", directoryHint: .isDirectory)
           try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-          let url = folder.appending(path: media.name)
+          let url = folder.kettuAppendingLocal(path: media.name)
           FileManager.default.createFile(atPath: url.path, contents: nil)
           let handle = try FileHandle(forWritingTo: url)
           defer { try? handle.close() }
@@ -483,7 +483,7 @@ struct MediaViewer: View {
       savedResetTask?.cancel()
       let source = item.source
       savedResetTask = Task {
-        try? await Task.sleep(for: .seconds(1.8))
+        try? await Task.kettuSleep(for: .seconds(1.8))
         guard !Task.isCancelled else { return }
         if savedPicture == source { savedPicture = nil }
       }
@@ -581,9 +581,9 @@ struct MediaViewer: View {
   /// Batches newly discovered unavailable sources so background probing does not churn viewer state
   /// on every individual response.
   private final class ProbeBatcher {
-    private static let flushInterval: Duration = .milliseconds(180)
+    private static let flushInterval: KettuDuration = .milliseconds(180)
     private var pending: Set<MediaItem.Source> = []
-    private var lastFlush: ContinuousClock.Instant = .now
+    private var lastFlush: KettuClock.Instant = .now
 
     func recordGone(_ source: MediaItem.Source) -> Set<MediaItem.Source>? {
       pending.insert(source)
@@ -640,7 +640,7 @@ struct MediaViewer: View {
     }
     let client = host.client
     let batcher = ProbeBatcher()
-    let probeReads = Mutex<[Int: MediaRead]>([:])
+    let probeReads = KettuMutex<[Int: MediaRead]>([:])
     await MediaViewerOrder.probeAvailability(
       items: toProbe,
       maxConcurrency: 4,
@@ -1223,7 +1223,7 @@ private final class MediaPageSlot {
     lastVideo = video
     let host = UIHostingController(rootView: MediaVideoPageView(item: item, video: video, onRetry: onRetry))
     host.view.backgroundColor = .clear
-    host.safeAreaRegions = []
+    if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
     parent.addChild(host)
     host.view.frame = contentView.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1360,6 +1360,12 @@ private struct MediaVideoPageView: View {
   let onRetry: () -> Void
 
   var body: some View {
+    observingProperties([video?.$failure]) {
+      if #available(iOS 16.4, *) { playerPage } else { playerPage.ignoresSafeArea() }
+    }
+  }
+
+  private var playerPage: some View {
     ZStack {
       Color.clear
       if let video {

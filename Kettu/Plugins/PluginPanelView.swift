@@ -65,6 +65,10 @@ struct PluginPanelView: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if needsSetup, let plugin {
         needsSetupView(plugin)
@@ -91,7 +95,7 @@ struct PluginPanelView: View {
           .padding(.bottom, 84)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: toast.id) {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.kettuSleep(for: .seconds(2.5))
             self.toast = nil
           }
       }
@@ -99,29 +103,35 @@ struct PluginPanelView: View {
     .animation(.easeOut(duration: 0.2), value: toast)
     .panelPage(Text(verbatim: viewTitle), subtitle: subtitle, gradient: false)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        PopButton(items: {
-          [.row(String(localized: "Refresh"), icon: .refresh) { Task { await load() } }]
-            + (plugin == nil
-              ? []
-              : [.row(String(localized: "Plugin settings"), icon: .settings) { openingPluginSettings = true }])
-        }) {
-          Label("More", image: .more)
+      KettuTrailingIcon {
+        observingReads {
+          PopButton(items: {
+            [.row(String(localized: "Refresh"), icon: .refresh) { Task { await load() } }]
+              + (plugin == nil
+                ? []
+                : [.row(String(localized: "Plugin settings"), icon: .settings) { openingPluginSettings = true }])
+          }) {
+            Label("More", image: .more)
+          }
         }
       }
     }
-    .navigationDestination(item: $pushedTarget) { next in
-      PluginPanelView(
-        host: host,
-        pluginId: pluginId,
-        viewId: next.viewId,
-        params: next.params,
-        parentTitle: viewTitle
-      )
+    .kettuNavigationDestination(item: $pushedTarget) { next in
+      observingReads {
+        PluginPanelView(
+          host: host,
+          pluginId: pluginId,
+          viewId: next.viewId,
+          params: next.params,
+          parentTitle: viewTitle
+        )
+      }
     }
-    .navigationDestination(isPresented: $openingPluginSettings) {
-      if let plugin {
-        PluginDestination(model: MarketplaceModel.of(host), plugin: plugin)
+    .kettuNavigationDestination(isPresented: $openingPluginSettings) {
+      observingReads {
+        if let plugin {
+          PluginDestination(model: MarketplaceModel.of(host), plugin: plugin)
+        }
       }
     }
     .alert(
@@ -367,9 +377,10 @@ struct PluginPanelView: View {
         }
 
         if let badges = detail.badges, !badges.isEmpty {
-          MarketFlow(spacing: 6) {
+          KettuFlow(.market, spacing: 6) {
             ForEach(Array(badges.enumerated()), id: \.offset) { _, badge in
               Pill(Text(verbatim: badge.text), tone: PluginViewIconMapper.tone(for: badge.parsedTone))
+                .kettuFlowItem()
             }
           }
         }

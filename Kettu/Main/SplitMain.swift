@@ -10,7 +10,7 @@ import SwiftUI
 ///   slides over it and the Workbench as a card on the right. With nothing open, the tabs.
 /// - An artifact fills the window.
 struct SplitMain: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var workbench = TabletWorkbenchState()
   @State private var sidebarToggle = SplitSidebarToggle()
   @State private var inboxSelectAction = TabletInboxSelectAction()
@@ -59,6 +59,10 @@ struct SplitMain: View {
   }
 
   var body: some View {
+    observingProperties([workbench.$isOpen, workbench.$overviewDetail, workbench.$selectedPanel]) { columns }
+  }
+
+  @ViewBuilder private var columns: some View {
     let plan = plan
     let listWidth = CGFloat(plan.sidebarWidth)
     let docked = plan.showsDockedSidebar || plan.slidesSidebarOut
@@ -78,7 +82,7 @@ struct SplitMain: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(width: plan.slidesSidebarOut ? CGFloat(plan.detailColumnWidth) : nil)
         .environment(\.horizontalSizeClass, plan.detailSizeClass == .compact ? .compact : .regular)
-        .transaction(value: plan.detailLayoutIdentity) { transaction in
+        .kettuTransaction(value: plan.detailLayoutIdentity) { transaction in
           transaction.animation = nil
           transaction.disablesAnimations = true
         }
@@ -151,20 +155,20 @@ struct SplitMain: View {
       sidebarToggle.action = toggleList
       inboxSelectAction.select = { workbench.openOverviewDetail($0) }
     }
-    .onChange(of: plan.canDockTwoColumns, initial: true) { _, can in
+    .kettuOnChange(of: plan.canDockTwoColumns, initial: true) { _, can in
       workbench.setCanDock(can)
       sidebarToggle.action = toggleList
     }
-    .onChange(of: plan.shouldAnimateColumn3Transition, initial: true) { _, slides in workbench.slides = slides }
-    .onChange(of: plan.showsDockedColumn3) { sidebarToggle.action = toggleList }
-    .onChange(of: plan.detailSizeClass) { _, next in detailSizeClass = next }
-    .onChange(of: column3Context) { _, next in workbench.resetForContextChange(isOverview: next == .overview) }
-    .onChange(of: app.youAsks) {
+    .kettuOnChange(of: plan.shouldAnimateColumn3Transition, initial: true) { _, slides in workbench.slides = slides }
+    .kettuOnChange(of: plan.showsDockedColumn3) { sidebarToggle.action = toggleList }
+    .kettuOnChange(of: plan.detailSizeClass) { _, next in detailSizeClass = next }
+    .kettuOnChange(of: column3Context) { _, next in workbench.resetForContextChange(isOverview: next == .overview) }
+    .kettuOnChange(of: app.youAsks) {
       if !plan.sidebarVisible && !listAlone { toggleList() }
     }
-    .onChange(of: app.selection) { hideListOver() }
-    .onChange(of: app.paths[.home]) { hideListOver() }
-    .onGeometryChange(for: CGRect.self) {
+    .kettuOnChange(of: app.selection) { hideListOver() }
+    .kettuOnChange(of: app.paths[.home]) { hideListOver() }
+    .kettuGeometry(for: CGRect.self) {
       $0.frame(in: .global)
     } action: { next in
       guard GeometrySafety.rectChangedMeaningfully(from: frame, to: next) else { return }
@@ -173,7 +177,7 @@ struct SplitMain: View {
         app.adaptSplitSelection(enabled: next.width >= CGFloat(TabletSplitLayout.twoColumnDockWidth))
       }
     }
-    .onGeometryChange(for: Bool.self) {
+    .kettuGeometry(for: Bool.self) {
       max($0.safeAreaInsets.trailing, $0.safeAreaInsets.leading) > 60
     } action: {
       hasSideBar = $0
@@ -228,12 +232,12 @@ struct SplitMain: View {
   private func page(_ plan: TabletSplitLayout.Plan) -> some View {
     let first = app.selection == nil ? stack.first : nil
     let under = first == nil ? 0 : 1
-    return NavigationStack(
+    return KettuPathStack(
       path: Binding(
         get: { Array((app.paths[.home] ?? []).dropFirst(under)) },
         set: { app.paths[.home] = Array((app.paths[.home] ?? []).prefix(under)) + $0 })
     ) {
-      Group {
+      observingReads {
         if let ref = app.selection, let host = app.host(ref.hostId) {
           SessionScreen(model: host.session(ref.sessionId))
         } else if let first {
@@ -245,21 +249,20 @@ struct SplitMain: View {
         }
       }
       .environment(\.isSplitRoot, true)
-      .toolbar {
+      .kettuToolbarItem(placement: .topBarLeading) {
         if !isArtifactFullScreen && !(hasSideBar && plan.showsDockedSidebar)
           && !(nothingOpen && !plan.canDockTwoColumns)
         {
-          ToolbarItem(placement: .topBarLeading) {
-            Button {
-              sidebarToggle.trigger()
-            } label: {
-              Image(icon: .sidebar)
-            }
-            .accessibilityLabel(plan.sidebarVisible ? Text("Hide the list") : Text("Show the list"))
+          Button {
+            sidebarToggle.trigger()
+          } label: {
+            Image(icon: .sidebar)
           }
+          .accessibilityLabel(plan.sidebarVisible ? Text("Hide the list") : Text("Show the list"))
         }
       }
-      .navigationDestination(for: AppRoute.self) { RouteView(route: $0) }
+    } destination: {
+      RouteView(route: $0)
     }
     .tint(Palette.control)
     .id(app.selection.map(AppRoute.session) ?? first)
@@ -417,10 +420,10 @@ private struct SplitTouches: UIViewControllerRepresentable {
 /// the page beside it.
 private struct SplitList: View {
   var barless = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
-    NavigationStack(
+    KettuPathStack(
       path: Binding(
         get: { app.youInList ? [AppRoute.settings] : [] },
         set: { next in
@@ -430,18 +433,17 @@ private struct SplitList: View {
         })
     ) {
       RootTabs(barless: barless)
-        .navigationDestination(for: AppRoute.self) { _ in
-          YouView { app.openInPlace($0) }
-        }
+    } destination: { _ in
+      YouView { app.openInPlace($0) }
     }
     .tint(Palette.control)
-    .onChange(of: app.section) { app.youInList = false }
+    .kettuOnChange(of: app.section) { app.youInList = false }
   }
 }
 
 /// Beside the list with nothing open yet.
 private struct SplitNothingOpen: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     VStack(spacing: 0) {
@@ -509,7 +511,7 @@ extension EnvironmentValues {
 struct TabletSessionWorkbenchGrid: View {
   let session: SessionModel
   let onSelectPanel: (WorkbenchPanel) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var summary: PanelSummary { PanelSummary.of(session) }
   private var projectPath: String? {
@@ -517,6 +519,10 @@ struct TabletSessionWorkbenchGrid: View {
   }
 
   var body: some View {
+    observingProperties([session.$folder]) { workbenchGrid }
+  }
+
+  @ViewBuilder private var workbenchGrid: some View {
     SessionWorkbenchView(
       session: session,
       summary: summary,

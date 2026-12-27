@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
@@ -8,23 +9,33 @@ struct ArtifactRef: Hashable {
   var id: String
 }
 
+@available(iOS 17.0, *)
+extension ArtifactsModel: Observable {}
+
 /// The Artifacts page's lists: every connected host's artifacts and those in Recently deleted,
 /// read again whenever a host says its list changed, and what each host published.
-@Observable
-final class ArtifactsModel {
-  @ObservationIgnored private static var cachedLive: [String: [ArtifactSummary]] = [:]
-  @ObservationIgnored private static var cachedSharing: [String: SharingStatus] = [:]
+final class ArtifactsModel: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $live, $deleted, $loaded, $failures, $sharing,
+        $copies, $actionError,
+      ].compactMap { $0 })
+  }
 
-  private(set) var live: [String: [ArtifactSummary]] = [:]
-  private(set) var deleted: [String: [ArtifactSummary]] = [:]
+  private static var cachedLive: [String: [ArtifactSummary]] = [:]
+  private static var cachedSharing: [String: SharingStatus] = [:]
+
+  @KettuTracked private(set) var live: [String: [ArtifactSummary]] = [:]
+  @KettuTracked private(set) var deleted: [String: [ArtifactSummary]] = [:]
   /// Hosts whose lists have been read at least once.
-  private(set) var loaded: Set<String> = []
-  private(set) var failures: [String: String] = [:]
+  @KettuTracked private(set) var loaded: Set<String> = []
+  @KettuTracked private(set) var failures: [String: String] = [:]
   /// What each host that publishes has published.
-  private(set) var sharing: [String: SharingStatus] = [:]
+  @KettuTracked private(set) var sharing: [String: SharingStatus] = [:]
   /// What this iPhone kept of an offline host's list, and when it was read.
-  private(set) var copies: [String: ArtifactListCopy] = [:]
-  var actionError: String?
+  @KettuTracked private(set) var copies: [String: ArtifactListCopy] = [:]
+  @KettuTracked var actionError: String? = nil
 
   /// Updates the lightweight in-memory host snapshot so opening `SessionArtifactsPane` or
   /// `ArtifactsView` renders immediately on Frame 0 before the live refresh completes.
@@ -210,7 +221,7 @@ nonisolated struct ArtifactListCopy: Codable {
 
   private static func file(_ hostId: String) -> URL {
     let safe = hostId.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
-    return URL.cachesDirectory.appending(path: "\(filePrefix)\(safe).json")
+    return URL.kettuCachesDirectory.kettuAppendingLocal(path: "\(filePrefix)\(safe).json")
   }
 
   func save(hostId: String) {

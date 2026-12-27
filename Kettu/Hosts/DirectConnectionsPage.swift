@@ -13,6 +13,10 @@ struct DirectConnectionsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$settings, admin.$remote, host.$info]) { directContent }
+  }
+
+  @ViewBuilder private var directContent: some View {
     Form {
       if let settings = admin.settings {
         let direct = settings.remote.direct
@@ -30,7 +34,7 @@ struct DirectConnectionsPage: View {
               }
             }
           } else {
-            LabeledContent("Port") {
+            KettuLabeledContent("Port") {
               Text(verbatim: direct.port.map(String.init) ?? "–").font(Typography.mono(14))
             }
           }
@@ -55,13 +59,11 @@ struct DirectConnectionsPage: View {
       }
     }
     .formPage(Text("Direct connections"), computer: host)
-    .alert(String(localized: "Direct port"), isPresented: $editingPort) {
-      TextField("1024 – 65535", text: $draft).keyboardType(.numberPad)
-      Button("Cancel", role: .cancel) {}
-      Button("Save", action: savePort)
-    } message: {
-      Text("Choose a TCP port from 1024 to 65535 for direct connections on \(host.displayName).")
-    }
+    .kettuNameAlert(
+      "Direct port", isPresented: $editingPort, text: $draft, placeholder: "1024 – 65535", confirm: "Save",
+      message: "Choose a TCP port from 1024 to 65535 for direct connections on \(host.displayName).",
+      numberPad: true, cancel: {}, action: savePort
+    )
     .failureAlert($failure)
   }
 
@@ -101,6 +103,10 @@ private struct AddressSections: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.admin.$remote, host.admin.$settings]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let status = host.admin.remote
     Group {
       Section {
@@ -153,7 +159,7 @@ private struct AddressSections: View {
           } label: {
             Label("Add an address…", image: .plus)
               .foregroundStyle(Palette.primaryInk)
-              .fontWeight(.medium)
+              .kettuMediumWeight()
           }
           .labelStyle(TintedLabelStyle())
         }
@@ -167,16 +173,11 @@ private struct AddressSections: View {
         }
       }
     }
-    .alert(String(localized: "Add address"), isPresented: $adding) {
-      TextField("Host or IP", text: $draftHost)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-      TextField("Port", text: $draftPort).keyboardType(.numberPad)
-      Button("Cancel", role: .cancel) {}
-      Button("Add") { addAddress() }
-    } message: {
-      Text("Enter the hostname or IP and TCP port devices should try for \(host.displayName).")
-    }
+    .kettuNameAlert(
+      "Add address", isPresented: $adding, text: $draftHost, placeholder: "Host or IP", confirm: "Add",
+      message: "Enter the hostname or IP and TCP port devices should try for \(host.displayName).",
+      additionalNumber: ("Port", $draftPort), cancel: {}, action: addAddress
+    )
     .failureAlert($failure)
   }
 

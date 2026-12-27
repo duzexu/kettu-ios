@@ -1,6 +1,5 @@
 import KettuHighlight
 import KettuKit
-import Observation
 import SwiftUI
 
 /// One file's change, compared on the device and colored on both sides, with the words a changed
@@ -78,7 +77,6 @@ nonisolated struct DiffDocument: Sendable {
 }
 
 /// The files of one change, the working tree's or a commit's, and their diffs as they are read.
-@Observable
 final class DiffSet {
   enum Diff {
     case loading
@@ -92,13 +90,13 @@ final class DiffSet {
   let projectPath: String
   /// The commit compared with its first parent; nil for what is not committed.
   let commit: CommitSummary?
-  var files: [ChangedFile] = []
-  private(set) var diffs: [String: Diff] = [:]
+  @KettuTracked var files: [ChangedFile] = []
+  @KettuTracked private(set) var diffs: [String: Diff] = [:]
   /// The hidden lines shown again, by file: a hunk's index for the lines above it, or the number
   /// of hunks for those below the last.
-  var revealed: [String: Set<Int>] = [:]
-  private(set) var failure: String?
-  private(set) var loaded = false
+  @KettuTracked var revealed: [String: Set<Int>] = [:]
+  @KettuTracked private(set) var failure: String? = nil
+  @KettuTracked private(set) var loaded = false
 
   init(host: HostModel, projectPath: String, commit: CommitSummary? = nil) {
     self.host = host
@@ -162,26 +160,25 @@ final class DiffSet {
 /// The Changes page's state: the branch and its pull request, the uncommitted files and the
 /// diffs read for them, and the fetch, pull or push under way. What it last read is kept, so the
 /// page shows it, and when it was read, while the host is away.
-@Observable
 final class ChangesModel {
   let host: HostModel
   let projectPath: String
   private let watch: GitWatch
-  private(set) var status: GitStatus?
-  private(set) var pullRequest: PullRequest?
+  @KettuTracked private(set) var status: GitStatus? = nil
+  @KettuTracked private(set) var pullRequest: PullRequest? = nil
   /// git and gh on the host, to say why there is no pull request card.
-  private(set) var tools: GitTools?
+  @KettuTracked private(set) var tools: GitTools? = nil
   let uncommitted: DiffSet
   /// A Git operation under way.
-  private(set) var moving: GitMove?
-  var actionError: String?
-  private(set) var failure: String?
+  @KettuTracked private(set) var moving: GitMove? = nil
+  @KettuTracked var actionError: String? = nil
+  @KettuTracked private(set) var failure: String? = nil
   /// When the status shown was read.
-  private(set) var readAt: Date?
+  @KettuTracked private(set) var readAt: Date? = nil
   /// The branch's commits as they are read, for their author and files.
-  private(set) var commits: [String: CommitDetails] = [:]
+  @KettuTracked private(set) var commits: [String: CommitDetails] = [:]
   /// The files left out of the next commit; every other file is ticked, a new one included.
-  var unticked: Set<String> = []
+  @KettuTracked var unticked: Set<String> = []
 
   private struct Saved {
     var status: GitStatus
@@ -190,7 +187,7 @@ final class ChangesModel {
     var readAt: Date
   }
 
-  @ObservationIgnored private static var saved: [String: Saved] = [:]
+  private static var saved: [String: Saved] = [:]
 
   /// Diffs read at once, for their counts; the rest are read when opened.
   static let eagerDiffs = 30

@@ -2,15 +2,14 @@ import KettuKit
 import SwiftUI
 
 /// What a find in the session found: the messages that hold every word, oldest first.
-@Observable
 final class SessionFinder {
-  var query = ""
-  private(set) var matches: [String] = []
+  @KettuTracked var query = ""
+  @KettuTracked private(set) var matches: [String] = []
   /// The match shown, counted from the newest.
-  var index = 0
-  private(set) var capped = false
+  @KettuTracked var index = 0
+  @KettuTracked private(set) var capped = false
   /// Each match's position in the thread, from the host.
-  @ObservationIgnored private var positions: [String: Int] = [:]
+  private var positions: [String: Int] = [:]
 
   func position(of entryId: String) -> Int? { positions[entryId] }
 
@@ -23,7 +22,7 @@ final class SessionFinder {
       matches = []
       return
     }
-    try? await Task.sleep(for: .milliseconds(250))
+    try? await Task.kettuSleep(for: .milliseconds(250))
     guard !Task.isCancelled else { return }
     do {
       let found = try await model.host.client.find(model.id, query: words)
@@ -56,15 +55,19 @@ final class SessionFinder {
 
 /// The find bar under the title: the words, which match of how many, older and newer, close.
 struct FindBar: View {
-  @Bindable var finder: SessionFinder
+  let finder: SessionFinder
   let move: () -> Void
   let close: () -> Void
   @FocusState private var focused: Bool
 
   var body: some View {
+    observingProperties([finder.$query, finder.$matches, finder.$index]) { searchBar }
+  }
+
+  @ViewBuilder private var searchBar: some View {
     HStack(spacing: 8) {
       Image(icon: .search).font(Typography.icon(16)).foregroundStyle(Palette.ink3)
-      TextField("Find in session", text: $finder.query)
+      TextField("Find in session", text: Binding(get: { finder.query }, set: { finder.query = $0 }))
         .font(.system(size: 15))
         .frame(minWidth: 0, maxWidth: .infinity)
         .focused($focused)

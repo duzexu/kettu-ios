@@ -164,54 +164,55 @@
     private var marks: some View {
       VStack(alignment: .leading, spacing: 0) {
         heading("Status marks")
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
-          GridRow {
-            DotMatrix(size: 14)
-            Text(verbatim: "Running turn")
-            WaitDot()
-            Text(verbatim: "Waiting for you")
+        KettuGrid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
+          KettuGridRow {
+            DotMatrix(size: 14).kettuGridColumn(0)
+            Text(verbatim: "Running turn").kettuGridColumn(1)
+            WaitDot().kettuGridColumn(2)
+            Text(verbatim: "Waiting for you").kettuGridColumn(3)
           }
-          GridRow {
+          KettuGridRow {
             HStack(spacing: 4) {
               PlanProgressRing(done: 2, total: 5)
               Text(verbatim: "3/5").font(Typography.facts).foregroundStyle(Palette.ink3)
-            }
-            Text(verbatim: "Plan progress")
+            }.kettuGridColumn(0)
+            Text(verbatim: "Plan progress").kettuGridColumn(1)
             TaskRing(states: [.done, .done, .running, .needsYou, .notReached, .error], size: 20, line: 2.6)
-            Text(verbatim: "Workflow task")
+              .kettuGridColumn(2)
+            Text(verbatim: "Workflow task").kettuGridColumn(3)
           }
-          GridRow {
+          KettuGridRow {
             HStack(spacing: 4) {
               LimitRing(percent: 34)
               LimitRing(percent: 72)
               LimitRing(percent: 93)
-            }
-            Text(verbatim: "Limit 70 / 90")
+            }.kettuGridColumn(0)
+            Text(verbatim: "Limit 70 / 90").kettuGridColumn(1)
             HStack(spacing: 4) {
               ContextPie(share: 0.32)
               ContextPie(share: 0.6)
               ContextPie(share: 0.85)
               ContextPie(share: 0.97)
-            }
-            Text(verbatim: "Context")
+            }.kettuGridColumn(2)
+            Text(verbatim: "Context").kettuGridColumn(3)
           }
-          GridRow {
-            DoneCheck()
-            Text(verbatim: "Done")
-            CountBadge(count: 2)
-            Text(verbatim: "Waiting count")
+          KettuGridRow {
+            DoneCheck().kettuGridColumn(0)
+            Text(verbatim: "Done").kettuGridColumn(1)
+            CountBadge(count: 2).kettuGridColumn(2)
+            Text(verbatim: "Waiting count").kettuGridColumn(3)
           }
-          GridRow {
+          KettuGridRow {
             HStack(spacing: 6) {
               ConnectionMark(signal: .online, size: 8)
               ConnectionMark(signal: .connecting, size: 8)
               ConnectionMark(signal: .reconnecting, size: 8)
               ConnectionMark(signal: .failed, size: 8)
               ConnectionMark(signal: .offline, size: 8)
-            }
-            Text(verbatim: "Connection")
-            UnreadDot()
-            Text(verbatim: "Unread")
+            }.kettuGridColumn(0)
+            Text(verbatim: "Connection").kettuGridColumn(1)
+            UnreadDot().kettuGridColumn(2)
+            Text(verbatim: "Unread").kettuGridColumn(3)
           }
         }
         .font(Typography.scaled(14.5, relativeTo: .subheadline))
@@ -233,41 +234,41 @@
     private var controls: some View {
       VStack(alignment: .leading, spacing: 12) {
         heading("Controls")
-        FlowRow {
+        GalleryFlow {
           Button {
           } label: {
             Text(verbatim: "Allow once")
-          }.buttonStyle(.primary)
+          }.buttonStyle(.primary).kettuFlowItem()
           Button {
           } label: {
             Text(verbatim: "Always allow")
-          }.buttonStyle(.secondary)
+          }.buttonStyle(.secondary).kettuFlowItem()
           Button {
           } label: {
             Text(verbatim: "Delete")
-          }.buttonStyle(.danger)
+          }.buttonStyle(.danger).kettuFlowItem()
           Button {
           } label: {
             Text(verbatim: "Continue")
-          }.buttonStyle(.ink())
+          }.buttonStyle(.ink()).kettuFlowItem()
           Button {
           } label: {
             Text(verbatim: "Skip")
-          }.buttonStyle(.ghost())
-          Toggle(isOn: $on) { EmptyView() }.labelsHidden()
-          Toggle(isOn: $off) { EmptyView() }.labelsHidden()
-          Pill("Done", tone: .ok)
-          Pill("Needs you", tone: .fox)
-          Pill("Your step", tone: .warn)
-          Pill("Failed", tone: .bad)
-          Pill("Auto", tone: .violet)
-          Pill("Merged", tone: .merged)
-          Pill("Draft", outline: true)
-          KindTag("Skill")
+          }.buttonStyle(.ghost()).kettuFlowItem()
+          Toggle(isOn: $on) { EmptyView() }.kettuToggleLabelsHidden().kettuFlowItem()
+          Toggle(isOn: $off) { EmptyView() }.kettuToggleLabelsHidden().kettuFlowItem()
+          Pill("Done", tone: .ok).kettuFlowItem()
+          Pill("Needs you", tone: .fox).kettuFlowItem()
+          Pill("Your step", tone: .warn).kettuFlowItem()
+          Pill("Failed", tone: .bad).kettuFlowItem()
+          Pill("Auto", tone: .violet).kettuFlowItem()
+          Pill("Merged", tone: .merged).kettuFlowItem()
+          Pill("Draft", outline: true).kettuFlowItem()
+          KindTag("Skill").kettuFlowItem()
         }
         .padding(14)
         .kitCard(padding: nil)
-        FlowRow {
+        GalleryFlow {
           Button {
           } label: {
             Label {
@@ -276,7 +277,7 @@
               Image(icon: .close).foregroundStyle(Palette.dangerStrong)
             }
           }
-          .buttonStyle(.secondary(.large))
+          .buttonStyle(.secondary(.large)).kettuFlowItem()
           Button {
           } label: {
             Label {
@@ -285,7 +286,7 @@
               Image(icon: .check)
             }
           }
-          .buttonStyle(.primary(.large))
+          .buttonStyle(.primary(.large)).kettuFlowItem()
           Button {
           } label: {
             Label {
@@ -294,9 +295,9 @@
               Image(icon: .refresh)
             }
           }
-          .buttonStyle(.quiet(.small, pill: true))
-          DangerStop {}
-          ActionPill(title: Text(verbatim: "Run again"), icon: .refresh) {}
+          .buttonStyle(.quiet(.small, pill: true)).kettuFlowItem()
+          DangerStop {}.kettuFlowItem()
+          ActionPill(title: Text(verbatim: "Run again"), icon: .refresh) {}.kettuFlowItem()
         }
         .padding(14)
         .kitCard(padding: nil)
@@ -374,7 +375,7 @@
             Image(icon: .appearance).font(Typography.icon(19)).foregroundStyle(Palette.iconInk)
             Text(verbatim: "Hide tool calls")
             Spacer()
-            Toggle(isOn: $on) { EmptyView() }.labelsHidden()
+            Toggle(isOn: $on) { EmptyView() }.kettuToggleLabelsHidden()
           }
           .padding(.horizontal, 14)
           .frame(minHeight: 50)
@@ -477,7 +478,20 @@
     }
   }
 
+  private struct GalleryFlow<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+      if #available(iOS 16.0, *) {
+        FlowRow { content() }
+      } else {
+        KettuFlow(.market, spacing: 8) { content() }
+      }
+    }
+  }
+
   /// Wraps its children onto as many lines as they need.
+  @available(iOS 16.0, *)
   private struct FlowRow: Layout {
     var spacing: CGFloat = 8
 

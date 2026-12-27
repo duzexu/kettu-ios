@@ -6,11 +6,11 @@ import SwiftUI
 struct MarketPublishFlowSheet: View {
   enum Step: Int { case choose = 1, check = 2, done = 3 }
 
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let initialPath: String?
   let initialDraftId: String?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
 
   @State private var step: Step
@@ -55,7 +55,11 @@ struct MarketPublishFlowSheet: View {
   private var host: HostModel { model.host }
 
   var body: some View {
-    NavigationStack {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
       Group {
         switch step {
         case .choose:
@@ -319,8 +323,7 @@ struct MarketPublishFlowSheet: View {
           .foregroundStyle(Palette.ink)
           .fixedSize(horizontal: false, vertical: true)
       }
-      TextField(String(localized: "Release notes (optional)"), text: $notes, axis: .vertical)
-        .lineLimit(2...4)
+      KettuMultilineField(Text(String(localized: "Release notes (optional)")), text: $notes, lines: 2...4)
     } header: {
       Text("What it does, in one line")
     }

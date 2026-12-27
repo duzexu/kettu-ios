@@ -36,14 +36,14 @@ struct SessionOutlineSheet: View {
       }
 
       if rows.isEmpty {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("No messages yet", image: .outline)
         } description: {
           Text("Your prompts in this session will appear here.")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if indexedRows.isEmpty {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("No matching messages", image: .search)
         } description: {
           Text("Try a different filter.")
@@ -59,7 +59,7 @@ struct SessionOutlineSheet: View {
           }
           .padding(.bottom, 20)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .kettuFittingKeyboardDismissal()
       }
     }
     .drawerHeight(.half(460, tall: 900))

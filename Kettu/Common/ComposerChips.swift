@@ -175,119 +175,131 @@ nonisolated final class ComposerChipFragment: NSTextLayoutFragment {
   override func draw(at point: CGPoint, in context: CGContext) {
     for line in textLineFragments {
       let string = line.attributedString
-      let nsString = string.string as NSString
       let origin = CGPoint(x: point.x + line.typographicBounds.minX, y: point.y + line.typographicBounds.minY)
-      string.enumerateAttribute(.composerChip, in: line.characterRange) { value, range, _ in
-        guard let chip = value as? ComposerChip, range.length > 0 else { return }
-        let font = chip.font
-        // The whole token in the paragraph, of which this line may hold a part.
-        var token = NSRange()
-        _ = string.attribute(
-          .composerChip, at: range.location, longestEffectiveRange: &token,
-          in: NSRange(location: 0, length: string.length))
-        let start = line.locationForCharacter(at: range.location).x
-        let lastIndex = NSMaxRange(range) - 1
-        let rawLastSeq = nsString.rangeOfComposedCharacterSequence(at: lastIndex)
-        let lastSeq =
-          rawLastSeq.location >= range.location && NSMaxRange(rawLastSeq) <= NSMaxRange(range)
-          ? rawLastSeq
-          : NSRange(location: lastIndex, length: 1)
-        let lastIsHidden =
-          string.attribute(.composerChipRunDelegate, at: lastSeq.location, effectiveRange: nil) != nil
-        let textEnd: CGFloat
-        if lastIsHidden {
-          textEnd = line.locationForCharacter(at: NSMaxRange(range)).x
-        } else {
-          let lastText = nsString.substring(with: lastSeq)
-          let lastFont = string.attribute(.font, at: lastSeq.location, effectiveRange: nil) as? UIFont ?? font
-          textEnd =
-            line.locationForCharacter(at: lastSeq.location).x
-            + (lastText as NSString).size(withAttributes: [.font: lastFont]).width
-        }
-        let room = string.attribute(.kern, at: lastIndex, effectiveRange: nil) as? CGFloat ?? 0
-        let visibleStartIndex = token.location + chip.hidden
-        let visibleStartX: Double? =
-          range.location == token.location && NSLocationInRange(visibleStartIndex, range)
-          ? Double(line.locationForCharacter(at: visibleStartIndex).x)
-          : nil
-
-        let geometry = ComposerChipLayoutMath.segmentGeometry(
-          tokenRange: token,
-          segmentRange: range,
-          hiddenLead: chip.hidden,
-          leadWidth: Double(chip.leadWidth),
-          hasMark: chip.mark != nil,
-          hasTrail: chip.trail != nil,
-          lineOriginX: Double(origin.x),
-          segmentStartX: Double(start),
-          textEndX: Double(textEnd),
-          visibleStartX: visibleStartX,
-          trailingKern: Double(room)
-        )
-
-        let baseline = origin.y + line.glyphOrigin.y
-        let box = CGRect(
-          x: CGFloat(geometry.boxMinX),
-          y: baseline - font.ascender - ComposerChip.outset,
-          width: CGFloat(geometry.boxMaxX - geometry.boxMinX),
-          height: font.ascender - font.descender + ComposerChip.outset * 2
-        )
-        let path = Self.boxPath(for: box, startsToken: geometry.startsToken, endsToken: geometry.endsToken)
-        context.saveGState()
-        context.setShadow(
-          offset: CGSize(width: 0, height: 0.5), blur: 1.5, color: UIColor.black.withAlphaComponent(0.08).cgColor)
-        context.setFillColor(UIColor(Palette.card).cgColor)
-        context.addPath(path)
-        context.fillPath()
-        context.restoreGState()
-        context.setStrokeColor(UIColor(Palette.line).cgColor)
-        context.setLineWidth(0.5)
-        context.addPath(path)
-        context.strokePath()
-
-        UIGraphicsPushContext(context)
-        defer { UIGraphicsPopContext() }
-
-        if geometry.drawsIcon {
-          let side = ComposerChip.iconSide
-          let iconRect = CGRect(x: CGFloat(geometry.iconMinX), y: box.midY - side / 2, width: side, height: side)
-          chip.icon.draw(in: iconRect)
-          if geometry.drawsMark, let mark = chip.mark {
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(Palette.ink)]
-            (mark as NSString).draw(
-              at: CGPoint(x: CGFloat(geometry.markMinX), y: baseline - font.ascender), withAttributes: attributes)
-          }
-        }
-
-        let light: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(Palette.ink3)]
-        if let middle = chip.middle {
-          // Drawn up to the path's last "/", which is shown, in the room left before it.
-          let at = token.location + NSMaxRange(middle)
-          let beforeMiddle = token.location + middle.location - 1
-          if NSLocationInRange(at, line.characterRange), NSLocationInRange(beforeMiddle, line.characterRange) {
-            let width = (ComposerChip.ellipsis as NSString).size(withAttributes: light).width
-            let ellipsisX = max(box.minX, origin.x + line.locationForCharacter(at: at).x - width)
-            (ComposerChip.ellipsis as NSString).draw(
-              at: CGPoint(x: ellipsisX, y: baseline - font.ascender), withAttributes: light)
-          }
-        }
-
-        if geometry.drawsTrail, let trail = chip.trail {
-          let clipRect = CGRect(
-            x: CGFloat(geometry.trailMinX),
-            y: box.minY,
-            width: CGFloat(geometry.trailMaxWidth) + 1,
-            height: box.height
-          )
-          context.saveGState()
-          context.clip(to: clipRect)
-          (trail as NSString).draw(
-            at: CGPoint(x: CGFloat(geometry.trailMinX), y: baseline - font.ascender), withAttributes: light)
-          context.restoreGState()
-        }
+      Self.drawChips(
+        in: string, characters: line.characterRange, origin: origin,
+        baseline: origin.y + line.glyphOrigin.y, context: context
+      ) {
+        line.locationForCharacter(at: $0).x
       }
     }
     super.draw(at: point, in: context)
+  }
+
+  /// Both TextKit implementations supply positions for the same attributed source.
+  static func drawChips(
+    in string: NSAttributedString, characters: NSRange, origin: CGPoint,
+    baseline: CGFloat, context: CGContext, x: (Int) -> CGFloat
+  ) {
+    let nsString = string.string as NSString
+    string.enumerateAttribute(.composerChip, in: characters) { value, range, _ in
+      guard let chip = value as? ComposerChip, range.length > 0 else { return }
+      let font = chip.font
+      // The whole token in the paragraph, of which this line may hold a part.
+      var token = NSRange()
+      _ = string.attribute(
+        .composerChip, at: range.location, longestEffectiveRange: &token,
+        in: NSRange(location: 0, length: string.length))
+      let start = x(range.location)
+      let lastIndex = NSMaxRange(range) - 1
+      let rawLastSeq = nsString.rangeOfComposedCharacterSequence(at: lastIndex)
+      let lastSeq =
+        rawLastSeq.location >= range.location && NSMaxRange(rawLastSeq) <= NSMaxRange(range)
+        ? rawLastSeq
+        : NSRange(location: lastIndex, length: 1)
+      let lastIsHidden =
+        string.attribute(.composerChipRunDelegate, at: lastSeq.location, effectiveRange: nil) != nil
+      let textEnd: CGFloat
+      if lastIsHidden {
+        textEnd = x(NSMaxRange(range))
+      } else {
+        let lastText = nsString.substring(with: lastSeq)
+        let lastFont = string.attribute(.font, at: lastSeq.location, effectiveRange: nil) as? UIFont ?? font
+        textEnd =
+          x(lastSeq.location)
+          + (lastText as NSString).size(withAttributes: [.font: lastFont]).width
+      }
+      let room = string.attribute(.kern, at: lastIndex, effectiveRange: nil) as? CGFloat ?? 0
+      let visibleStartIndex = token.location + chip.hidden
+      let visibleStartX: Double? =
+        range.location == token.location && NSLocationInRange(visibleStartIndex, range)
+        ? Double(x(visibleStartIndex))
+        : nil
+
+      let geometry = ComposerChipLayoutMath.segmentGeometry(
+        tokenRange: token,
+        segmentRange: range,
+        hiddenLead: chip.hidden,
+        leadWidth: Double(chip.leadWidth),
+        hasMark: chip.mark != nil,
+        hasTrail: chip.trail != nil,
+        lineOriginX: Double(origin.x),
+        segmentStartX: Double(start),
+        textEndX: Double(textEnd),
+        visibleStartX: visibleStartX,
+        trailingKern: Double(room)
+      )
+
+      let box = CGRect(
+        x: CGFloat(geometry.boxMinX),
+        y: baseline - font.ascender - ComposerChip.outset,
+        width: CGFloat(geometry.boxMaxX - geometry.boxMinX),
+        height: font.ascender - font.descender + ComposerChip.outset * 2
+      )
+      let path = Self.boxPath(for: box, startsToken: geometry.startsToken, endsToken: geometry.endsToken)
+      context.saveGState()
+      context.setShadow(
+        offset: CGSize(width: 0, height: 0.5), blur: 1.5, color: UIColor.black.withAlphaComponent(0.08).cgColor)
+      context.setFillColor(UIColor(Palette.card).cgColor)
+      context.addPath(path)
+      context.fillPath()
+      context.restoreGState()
+      context.setStrokeColor(UIColor(Palette.line).cgColor)
+      context.setLineWidth(0.5)
+      context.addPath(path)
+      context.strokePath()
+
+      UIGraphicsPushContext(context)
+      defer { UIGraphicsPopContext() }
+
+      if geometry.drawsIcon {
+        let side = ComposerChip.iconSide
+        let iconRect = CGRect(x: CGFloat(geometry.iconMinX), y: box.midY - side / 2, width: side, height: side)
+        chip.icon.draw(in: iconRect)
+        if geometry.drawsMark, let mark = chip.mark {
+          let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(Palette.ink)]
+          (mark as NSString).draw(
+            at: CGPoint(x: CGFloat(geometry.markMinX), y: baseline - font.ascender), withAttributes: attributes)
+        }
+      }
+
+      let light: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(Palette.ink3)]
+      if let middle = chip.middle {
+        // Drawn up to the path's last "/", which is shown, in the room left before it.
+        let at = token.location + NSMaxRange(middle)
+        let beforeMiddle = token.location + middle.location - 1
+        if NSLocationInRange(at, characters), NSLocationInRange(beforeMiddle, characters) {
+          let width = (ComposerChip.ellipsis as NSString).size(withAttributes: light).width
+          let ellipsisX = max(box.minX, origin.x + x(at) - width)
+          (ComposerChip.ellipsis as NSString).draw(
+            at: CGPoint(x: ellipsisX, y: baseline - font.ascender), withAttributes: light)
+        }
+      }
+
+      if geometry.drawsTrail, let trail = chip.trail {
+        let clipRect = CGRect(
+          x: CGFloat(geometry.trailMinX),
+          y: box.minY,
+          width: CGFloat(geometry.trailMaxWidth) + 1,
+          height: box.height
+        )
+        context.saveGState()
+        context.clip(to: clipRect)
+        (trail as NSString).draw(
+          at: CGPoint(x: CGFloat(geometry.trailMinX), y: baseline - font.ascender), withAttributes: light)
+        context.restoreGState()
+      }
+    }
   }
 
   private static func boxPath(for box: CGRect, startsToken: Bool, endsToken: Bool) -> CGPath {
@@ -390,5 +402,27 @@ extension ComposerChip {
   /// The web addresses in `text`, as whole words with unbalanced trailing sentence punctuation removed.
   static func links(in text: String) -> [String] {
     PlainTextStylePlanner.links(in: text)
+  }
+}
+
+/// UITextView on iOS 15 uses TextKit 1. Draw behind the same glyphs without
+/// replacing the editable characters or changing the selection's UTF-16 offsets.
+nonisolated final class ComposerChipLayoutManager: NSLayoutManager {
+  override func drawBackground(forGlyphRange glyphs: NSRange, at point: CGPoint) {
+    if let storage = textStorage, let context = UIGraphicsGetCurrentContext() {
+      enumerateLineFragments(forGlyphRange: glyphs) { rect, used, _, line, _ in
+        guard line.length > 0 else { return }
+        let range = self.characterRange(forGlyphRange: line, actualGlyphRange: nil)
+        let origin = CGPoint(x: point.x + rect.minX, y: point.y + rect.minY)
+        let baseline = origin.y + self.location(forGlyphAt: line.location).y
+        ComposerChipFragment.drawChips(
+          in: storage, characters: range, origin: origin, baseline: baseline, context: context
+        ) { index in
+          guard index < NSMaxRange(range) else { return used.maxX - rect.minX }
+          return self.location(forGlyphAt: self.glyphIndexForCharacter(at: index)).x
+        }
+      }
+    }
+    super.drawBackground(forGlyphRange: glyphs, at: point)
   }
 }

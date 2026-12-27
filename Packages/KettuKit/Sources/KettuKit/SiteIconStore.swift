@@ -176,7 +176,7 @@ public actor SiteIconStore {
     }
     guard let source = SiteIcon.serviceURL(forSite: candidate) else { return nil }
 
-    let file = folder?.appending(path: candidate)
+    let file = folder?.kettuAppendingLocal(path: candidate)
     let maxBytes = self.maxBytes
     let keptFor = self.keptFor
     let noneKeptFor = self.noneKeptFor
@@ -296,7 +296,7 @@ public actor SiteIconStore {
   }
 
   private static func writeDiskCache(data: Data, candidate: String, folder: URL, modifiedAt: Date) {
-    let file = folder.appending(path: candidate)
+    let file = folder.kettuAppendingLocal(path: candidate)
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try? data.write(to: file, options: .atomic)
     try? FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path)

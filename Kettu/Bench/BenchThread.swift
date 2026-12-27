@@ -3,6 +3,13 @@
   import KettuKit
   import UIKit
 
+  private extension String {
+    func benchTrimmingPrefix(_ prefix: String) -> Substring {
+      if #available(iOS 16.0, *) { return trimmingPrefix(prefix) }
+      return starts(with: prefix) ? dropFirst(prefix.count) : self[...]
+    }
+  }
+
   /// A long thread made up for the session benches, with no real data: 99 finished turns and the
   /// start of a running one, about 22 entries a turn, most of them tool calls, each turn ending on a
   /// reply long with code, a table and maths of its own. Each turn also has the cards of the
@@ -105,9 +112,9 @@
             "idleOnly": true,
           ],
         ]
-      } else if let index = Int(id.trimmingPrefix("bench-memory-")), memoryId(index) == id {
+      } else if let index = Int(id.benchTrimmingPrefix("bench-memory-")), memoryId(index) == id {
         entries = Self.entries(now, count: 25, first: index * 1000)
-      } else if let index = Int(id.trimmingPrefix("bench-open-")), openId(index) == id {
+      } else if let index = Int(id.benchTrimmingPrefix("bench-open-")), openId(index) == id {
         guard case .array(let all) = Self.entries(now, count: 30, first: 50_000 + index * 100) else { return nil }
         // The host's answer holds its latest page; the device saved more of it before.
         entries = .array(saved ? all : Array(all.suffix(all.count * openPage / 30)))
@@ -292,8 +299,8 @@
     /// of the sessions it starts, and steps that start and end, each followed by the session's
     /// summary as the host sends it then, 20 in all; replies written 16 characters every 50 ms, about
     /// what a model writes; then the turn's end.
-    static func stream(_ now: Double) -> [(pause: Duration, patches: [JSONValue], summary: Bool)] {
-      var batches: [(pause: Duration, patches: [JSONValue], summary: Bool)] = []
+    static func stream(_ now: Double) -> [(pause: KettuDuration, patches: [JSONValue], summary: Bool)] {
+      var batches: [(pause: KettuDuration, patches: [JSONValue], summary: Bool)] = []
       for case .object(var entry) in turn(turns - 1, at: now).dropFirst(started) {
         guard let id = entry["id"]?.stringValue else { continue }
         switch entry["kind"]?.stringValue {

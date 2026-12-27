@@ -1,15 +1,18 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
 import os
 
 /// A session open on screen: the device's copy of its thread, kept current by patches.
-@Observable
+@available(iOS 17.0, *)
+extension SessionModel: Observable {}
+
 final class SessionModel {
   unowned let host: HostModel
   let id: String
   /// Each change is followed by `threadChanged`, which reads again what it touched.
-  private(set) var thread: ThreadState? {
+  @KettuTracked private(set) var thread: ThreadState? = nil {
     didSet {
       if session != thread?.session { session = thread?.session }
       let swarm = thread?.swarm != nil
@@ -18,18 +21,18 @@ final class SessionModel {
   }
   /// The thread's session, kept apart from its entries: a view that reads this is drawn again when
   /// the session changes, not for each piece of a reply.
-  private(set) var session: SessionView?
+  @KettuTracked private(set) var session: SessionView? = nil
   /// The thread carries a swarm's state.
-  private(set) var hasSwarm = false
+  @KettuTracked private(set) var hasSwarm = false
   /// The first decision that holds the session up until the user makes it.
-  private(set) var waitingDecision: DecisionEntry?
+  @KettuTracked private(set) var waitingDecision: DecisionEntry? = nil
   /// How many rows the thread has.
-  private(set) var rowCount = 0
+  @KettuTracked private(set) var rowCount = 0
   /// The thread's last entry says something went wrong.
-  private(set) var endsInError = false
+  @KettuTracked private(set) var endsInError = false
   /// The thread's entries in order and its rows, by turn: a batch makes again only the rows of the
   /// turns it changed.
-  @ObservationIgnored private var turns = ThreadTurns<ConversationItem, TurnFacts>(
+  private var turns = ThreadTurns<ConversationItem, TurnFacts>(
     starts: { entry in
       // A card's answer draws no message, so it starts no turn of rows.
       if case .user(let user) = entry { user.approval != true } else { false }
@@ -40,78 +43,78 @@ final class SessionModel {
     },
     facts: { TurnFacts($0) })
   /// What the screen compares of the entries from one change to the next.
-  private(set) var mark = EntriesMark()
+  @KettuTracked private(set) var mark = EntriesMark()
   /// The thread's requests waiting for the user, oldest first, without the workflow cards.
-  private(set) var requests: [OpenRequest] = []
+  @KettuTracked private(set) var requests: [OpenRequest] = []
   /// The thread's latest plan.
-  private(set) var latestPlan: PlanEntry?
+  @KettuTracked private(set) var latestPlan: PlanEntry? = nil
   /// The messages of the user's in the thread, of any kind.
-  private(set) var userMessages = 0
+  @KettuTracked private(set) var userMessages = 0
   /// The thread has a message the composer's history can bring back.
-  private(set) var hasSentMessages = false
+  @KettuTracked private(set) var hasSentMessages = false
   /// The thread has a call of a workflow tool, whose cards the host keeps.
-  private(set) var callsWorkflow = false
+  @KettuTracked private(set) var callsWorkflow = false
   /// Own user prompt IDs after the latest agent switch that are eligible for Edit from here.
-  private(set) var editableOwnPromptIds: Set<String> = []
+  @KettuTracked private(set) var editableOwnPromptIds: Set<String> = []
   /// ID of the latest non-steered user entry in the thread.
-  private(set) var lastTurnUserId: String?
+  @KettuTracked private(set) var lastTurnUserId: String? = nil
   /// ID of the latest `turn_end` entry in the thread.
-  private(set) var lastTurnEndId: String?
+  @KettuTracked private(set) var lastTurnEndId: String? = nil
   /// What the running turn does, as its status line says it.
-  private(set) var runActivity = RunActivity()
+  @KettuTracked private(set) var runActivity = RunActivity()
   /// What the thread's rows read of the session, kept apart from the thread so that a streaming
   /// reply or a changed option does not redraw every row.
-  private(set) var origin: SessionOrigin?
-  private(set) var agentId: String?
-  private(set) var projectPath: String?
-  private(set) var status: SessionStatus?
-  private(set) var firstEntryId: String?
+  @KettuTracked private(set) var origin: SessionOrigin? = nil
+  @KettuTracked private(set) var agentId: String? = nil
+  @KettuTracked private(set) var projectPath: String? = nil
+  @KettuTracked private(set) var status: SessionStatus? = nil
+  @KettuTracked private(set) var firstEntryId: String? = nil
   /// The session's summary on its host, which the host hands over when it changes.
-  private(set) var summary: SessionSummary?
+  @KettuTracked private(set) var summary: SessionSummary? = nil
   /// What the rows read of the summary and the parent's, each set only when it changes, since the
   /// summary changes with about every step: the folder it works in, its worktree's when it has one,
   /// which the thread's view does not carry.
-  private(set) var folder: String?
+  @KettuTracked private(set) var folder: String? = nil
   /// The session's pull request.
-  private(set) var pr: PullRequestRef?
+  @KettuTracked private(set) var pr: PullRequestRef? = nil
   /// The agent of the session that started this one, else this session's own.
-  private(set) var parentAgentId: String?
+  @KettuTracked private(set) var parentAgentId: String? = nil
   /// Values the user just chose for the session's options, shown until the host's session holds
   /// them too, so a switch moves under the finger instead of waiting for the computer.
-  private(set) var pendingOptions: [String: ConfigValue] = [:]
+  @KettuTracked private(set) var pendingOptions: [String: ConfigValue] = [:]
   /// Optimistic provider selection while `sessions.setProvider` is in flight; outer nil means none in flight.
-  private(set) var optimisticProvider: SessionProviderView?? = nil
+  @KettuTracked private(set) var optimisticProvider: SessionProviderView?? = nil
   /// Staged provider target for `sessions.switchAgent` (handoff or cross-agent switch).
-  var switchProvider: SessionProviderArg? = nil
+  @KettuTracked var switchProvider: SessionProviderArg? = nil
   /// Notice banner state for an active next-turn or handoff provider switch.
-  private(set) var providerSwitchNotice: SessionProviderNotice? = nil
+  @KettuTracked private(set) var providerSwitchNotice: SessionProviderNotice? = nil
   /// Monotonic counter guarding optimistic provider state against stale responses.
-  @ObservationIgnored private var providerSwitchToken = 0
+  private var providerSwitchToken = 0
   /// When this device saw the thread's tool calls start and end.
-  @ObservationIgnored private(set) var toolTimes = ToolTimes()
+  private(set) var toolTimes = ToolTimes()
   /// When the thread shown was last current, while it is not live: the time this device saved it,
   /// for a thread drawn from the cache, or when the connection dropped. Nil once the host's
   /// snapshot has replaced it.
-  private(set) var cachedAt: Date?
-  private(set) var failure: String?
+  @KettuTracked private(set) var cachedAt: Date? = nil
+  @KettuTracked private(set) var failure: String? = nil
   /// Where the host's earlier entries end, while it has some before the first one here.
-  private(set) var older: Int?
+  @KettuTracked private(set) var older: Int? = nil
   /// Counts the times the thread was replaced as a whole, by a snapshot or a saved copy, as
   /// against patched or given earlier entries.
-  private(set) var threadGeneration = 0
+  @KettuTracked private(set) var threadGeneration = 0
   /// Monotonic counter incremented when disk-backed `.file` media in this session should revalidate.
   /// Only views rendering `.file` media observe this property.
-  private(set) var mediaGeneration: UInt64 = 0
-  @ObservationIgnored private var mediaRefreshTask: Task<Void, Never>?
+  @KettuTracked private(set) var mediaGeneration: UInt64 = 0
+  private var mediaRefreshTask: Task<Void, Never>?
   /// The host's earlier page is on its way.
-  private(set) var loadingOlder = false
+  @KettuTracked private(set) var loadingOlder = false
   /// Steps whose whole entry is being read, and those whose read failed.
-  private(set) var readingWhole: Set<String> = []
-  private(set) var wholeFailed: Set<String> = []
+  @KettuTracked private(set) var readingWhole: Set<String> = []
+  @KettuTracked private(set) var wholeFailed: Set<String> = []
   /// Per-row expand/collapse overrides for tool steps and multi-step work groups; kept
-  /// `@ObservationIgnored` at the container level so toggling one row invalidates only that row.
-  @ObservationIgnored private let disclosures = SessionDisclosureStore()
-  var draft = "" {
+  /// unobserved at the container level so toggling one row invalidates only that row.
+  private let disclosures = SessionDisclosureStore()
+  @KettuTracked var draft = "" {
     didSet { if draft != oldValue { keepDraft() } }
   }
   /// What goes with the draft.
@@ -123,76 +126,84 @@ final class SessionModel {
   /// Coordinates two-step expired-cache Summarize-first sends (`/compact` + queued draft).
   let summarizeSend = SummarizeFirstCoordinator()
   /// Locally tracked optimistic queued prompts awaiting host `session.patches` reconciliation.
-  private(set) var optimisticQueue = OptimisticQueue()
+  @KettuTracked private(set) var optimisticQueue = OptimisticQueue()
   /// Tracks dismissal and optimistic in-flight suppression for the composer's next-message guess.
-  private(set) var suggestionState = PromptSuggestionState()
+  @KettuTracked private(set) var suggestionState = PromptSuggestionState()
   /// The values chosen for the agent picked to take over, such as its model, and whether it sums
   /// up the earlier conversation first.
-  var switchOptions: [String: ConfigValue] = [:]
-  var switchSummarize = false
+  @KettuTracked var switchOptions: [String: ConfigValue] = [:]
+  @KettuTracked var switchSummarize = false
   /// When enabled from the expired-cache pop, compacts the conversation before sending the draft.
-  var summarizeBeforeSend = false
+  @KettuTracked var summarizeBeforeSend = false
   /// Last observed prompt cache metadata for this session so cache refreshes clear `summarizeBeforeSend`.
-  @ObservationIgnored private var observedPromptCache: PromptCache?
+  private var observedPromptCache: PromptCache?
   /// The last request that failed, said over the composer or the dock until it is closed.
-  var actionFailure: ActionFailure?
+  @KettuTracked var actionFailure: ActionFailure? = nil
   /// Tracks whether an older host rejected direct `bot_work` approval with `restricted` without a usable fallback.
-  var botWorkDirectRestricted = false
+  @KettuTracked var botWorkDirectRestricted = false
   /// A session forked from this one, to open.
-  var forked: String?
+  @KettuTracked var forked: String? = nil
   /// The pictures and videos the viewer shows over the conversation.
-  var viewing: MediaTarget?
+  @KettuTracked var viewing: MediaTarget? = nil
   /// Another agent picked to take over with the next message, between turns.
-  var switchingTo: String?
+  @KettuTracked var switchingTo: String? = nil
   /// A passage of a reply the user is answering, shown over the reply box until it is sent.
-  var replyQuote: String?
+  @KettuTracked var replyQuote: String? = nil
   /// A message to scroll to once the thread is on screen, as a search hit opens it: its entry and
   /// its position in the thread.
-  var revealOnOpen: (entryId: String, pos: Int)?
+  @KettuTracked var revealOnOpen: (entryId: String, pos: Int)? = nil
   /// The model menu is asked to open on its agents, as a notice's Switch agent does.
-  var choosingAgent = false
+  @KettuTracked var choosingAgent = false
   /// A report the agent drafted, open in Report a problem to change before it goes.
-  var reportDraft: ReportDraft?
+  @KettuTracked var reportDraft: ReportDraft? = nil
   /// A short word at the top of the page that something was done, such as a copy.
-  private(set) var flashed: Flash?
+  @KettuTracked private(set) var flashed: Flash? = nil
   /// What is picked and written so far for the requests in the dock.
   let requestDrafts = RequestDrafts()
   /// The request the dock shows, by its id; the oldest waiting when nil or answered.
-  var dockPage: String?
+  @KettuTracked var dockPage: String? = nil
   /// The dock gave way to the composer for a reply, until the requests change.
-  var replyingInstead = false
+  @KettuTracked var replyingInstead = false
   /// Asks the composer to take the keyboard, with the caret at the end; it clears it once done.
-  var focusComposer = false
+  @KettuTracked var focusComposer = false
   /// Session info's sheet, opened from the tray's place/status items or the title menu.
-  var infoOpen = false
+  @KettuTracked var infoOpen = false
   /// The side chat's sheet.
-  var sideChatOpen = false
+  @KettuTracked var sideChatOpen = false
   /// A passage of a reply the next side question is about.
-  var sideQuote: String?
+  @KettuTracked var sideQuote: String? = nil
   /// The find bar over the thread.
-  var finding = false
+  @KettuTracked var finding = false
   /// Comments on passages of replies, sent with the next message.
-  var comments: [PassageComment] = []
+  @KettuTracked var comments: [PassageComment] = []
   /// True while `sessions.rewind` is in flight, preventing duplicate Edit from here requests.
-  private(set) var rewinding = false
+  @KettuTracked private(set) var rewinding = false
   /// True while `sessions.putBack` is in flight, disabling the Put back button.
-  private(set) var puttingBack = false
+  @KettuTracked private(set) var puttingBack = false
   /// Pending Edit from here confirmation facts presented as a sheet on `SessionScreen`.
-  var pendingEditFacts: EditFromFacts?
+  @KettuTracked var pendingEditFacts: EditFromFacts? = nil
   /// Coordinates offline-held messages so each message stays persisted until confirmed by the host.
   private let heldQueue = HeldMessageQueue<HeldMessage>()
   /// Messages written while the computer was being reached again, sent in order once it is back.
   var held: [HeldMessage] { heldQueue.messages }
+  var heldChanges: ObservableObjectPublisher? { heldQueue.$messages }
+
+  // The original two explicit access/mutation pairs are independent.
+  // Observe invalidation only, leaving the arrays in their existing store.
+  private let entryReads = KettuTracked(wrappedValue: ())
+  private let itemReads = KettuTracked(wrappedValue: ())
+  var entryChanges: ObservableObjectPublisher? { entryReads.projectedValue }
+  var itemChanges: ObservableObjectPublisher? { itemReads.projectedValue }
 
   /// The thread's entries in order.
   var entries: [ThreadEntry] {
-    access(keyPath: \.entries)
+    _ = entryReads.wrappedValue
     return turns.entries
   }
 
   /// The conversation as its rows draw it.
   var items: [ConversationItem] {
-    access(keyPath: \.items)
+    _ = itemReads.wrappedValue
     return turns.rows
   }
 
@@ -245,36 +256,36 @@ final class SessionModel {
     let text: String
   }
 
-  @ObservationIgnored private var seq = 0
+  private var seq = 0
   /// 本地挂起中的乐观发送气泡队列，待主机回声后无感原位替换或失败时撤回。
-  @ObservationIgnored private var optimisticSends = OptimisticSendQueue()
+  private var optimisticSends = OptimisticSendQueue()
   /// Logical tick captured when `reconnecting()` begins before `HostModel` requests a reconnect snapshot.
-  @ObservationIgnored private var pendingReconnectSnapshotTick: UInt64?
+  private var pendingReconnectSnapshotTick: UInt64?
   /// Batches that wait for a snapshot, or for a thread that is not live to be live again.
-  @ObservationIgnored private var early: [PatchBatch] = []
+  private var early: [PatchBatch] = []
   /// The thread went stale only because the connection dropped, so a resumed session makes it
   /// live again.
-  @ObservationIgnored private var droppedLive = false
+  private var droppedLive = false
   /// A snapshot is on its way, so batches wait for it instead of applying to the thread shown,
   /// which may be behind them.
-  @ObservationIgnored private var awaitingSnapshot = false
+  private var awaitingSnapshot = false
   /// The snapshot being read, which another ask for one waits for.
-  @ObservationIgnored private var opening: Task<Bool, Never>?
+  private var opening: Task<Bool, Never>?
   /// Monotonic counter invalidating superseded snapshot loads across rapid session switches and reconnects.
-  @ObservationIgnored private var readGeneration = 0
+  private var readGeneration = 0
   /// The thread missed patches while no screen showed it, so it is read again before it is shown,
   /// and patches meanwhile are dropped.
-  @ObservationIgnored private var needsRead = false
+  private var needsRead = false
   /// The claim a tap holds on the session until its screen appears, so the thread is asked for at
   /// the tap instead of after the screen's first layout.
-  @ObservationIgnored private var tapClaim: UUID?
+  private var tapClaim: UUID?
   /// When the session was last tapped, for the time it took to show.
-  @ObservationIgnored private var tappedAt: ContinuousClock.Instant?
+  private var tappedAt: KettuClock.Instant?
   /// From the tap to the first frame that draws the live thread, for Instruments.
-  @ObservationIgnored private var firstFrame: OSSignpostIntervalState?
+  private var firstFrame: OSSignpostIntervalState?
   /// The session's screens alive, in front or under a screen pushed over them; while one is, the
   /// thread stays.
-  @ObservationIgnored private var screensAlive = 0
+  private var screensAlive = 0
 
   init(host: HostModel, id: String) {
     self.host = host
@@ -468,8 +479,8 @@ final class SessionModel {
 
   /// Tells the views that read the entries and the rows, and works out again what they hold.
   private func entriesChanged(edit: Bool) {
-    withMutation(keyPath: \.entries) {}
-    withMutation(keyPath: \.items) {}
+    entryReads.wrappedValue = ()
+    itemReads.wrappedValue = ()
     let entries = turns.entries
     let lastIsUser = if case .user = entries.last { true } else { false }
     mark = EntriesMark(
@@ -531,7 +542,7 @@ final class SessionModel {
     host.screens.appear(claim, sessionId: id)
     Task { await load() }
     Task {
-      try? await Task.sleep(for: .seconds(10))
+      try? await Task.kettuSleep(for: .seconds(10))
       releaseTap(claim)
     }
   }
@@ -581,7 +592,7 @@ final class SessionModel {
   private func scheduleMediaRefresh() {
     mediaRefreshTask?.cancel()
     mediaRefreshTask = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(180))
+      try? await Task.kettuSleep(for: .milliseconds(180))
       guard !Task.isCancelled, let self else { return }
       self.mediaRefreshTask = nil
       self.mediaGeneration &+= 1
@@ -594,7 +605,7 @@ final class SessionModel {
     self.tappedAt = nil
     if let firstFrame { Signposts.session.endInterval("First frame", firstFrame) }
     firstFrame = nil
-    let ms = (ContinuousClock.now - tappedAt) / .milliseconds(1)
+    let ms = (KettuClock.now - tappedAt) / .milliseconds(1)
     Logger.timing.notice("session \(self.id, privacy: .private) shown in \(Int(ms)) ms")
     #if DEBUG
       SessionBench.firstFrameMs = ms
@@ -618,8 +629,8 @@ final class SessionModel {
   /// push is over, unless the host's snapshot came first.
   private func drawCached() {
     #if DEBUG
-      let started = ContinuousClock.now
-      defer { SessionBench.savedThreadMs = (ContinuousClock.now - started) / .milliseconds(1) }
+      let started = KettuClock.now
+      defer { SessionBench.savedThreadMs = (KettuClock.now - started) / .milliseconds(1) }
     #endif
     guard let cached = host.cachedThread(id), let saved = try? ThreadState(cached: cached) else { return }
     thread = saved
@@ -649,7 +660,7 @@ final class SessionModel {
     turns.makeRows()
     rowCount = turns.rows.count
     threadGeneration += 1
-    withMutation(keyPath: \.items) {}
+    itemReads.wrappedValue = ()
   }
 
   /// Makes them once the push and the rows' entrance are over, unless the thread was replaced
@@ -657,7 +668,7 @@ final class SessionModel {
   private func makeWaitingRowsLater() {
     let generation = threadGeneration
     Task {
-      try? await Task.sleep(for: .milliseconds(600))
+      try? await Task.kettuSleep(for: .milliseconds(600))
       guard threadGeneration == generation else { return }
       makeWaitingRows()
     }
@@ -777,12 +788,12 @@ final class SessionModel {
     awaitingSnapshot = true
     let interval = Signposts.session.beginInterval("Open session", id: Signposts.session.makeSignpostID())
     #if DEBUG
-      let started = ContinuousClock.now
+      let started = KettuClock.now
     #endif
     await read { model in try await model.host.screens.watchAndOpen(model.id) }
     Signposts.session.endInterval("Open session", interval)
     #if DEBUG
-      SessionBench.openSessionMs = (ContinuousClock.now - started) / .milliseconds(1)
+      SessionBench.openSessionMs = (KettuClock.now - started) / .milliseconds(1)
     #endif
   }
 
@@ -970,15 +981,15 @@ final class SessionModel {
 
   /// A finger, or its momentum, moves the thread. What the host sends is then taken in a few times a
   /// second rather than as it comes, since each update costs the scroll a frame.
-  @ObservationIgnored var isScrolling = false {
+  var isScrolling = false {
     didSet { if !isScrolling { applyHeldBatches() } }
   }
   /// The batches that wait while the thread scrolls.
-  @ObservationIgnored private var heldBatches: [PatchBatch] = []
+  private var heldBatches: [PatchBatch] = []
   /// The entries of an earlier page that was read and waits to be put in, and whether the host
   /// changed one of them since.
-  @ObservationIgnored private var pageEntries: Set<String> = []
-  @ObservationIgnored private var pageEntryChanged = false
+  private var pageEntries: Set<String> = []
+  private var pageEntryChanged = false
 
   /// Takes in the batches the host sent, at once or a moment later while the thread scrolls.
   func receive(_ batches: [PatchBatch]) {
@@ -989,7 +1000,7 @@ final class SessionModel {
     heldBatches += batches
     guard heldBatches.count == batches.count else { return }
     Task {
-      try? await Task.sleep(for: .milliseconds(300))
+      try? await Task.kettuSleep(for: .milliseconds(300))
       applyHeldBatches()
     }
   }
@@ -1082,6 +1093,14 @@ final class SessionModel {
   /// 查询工具/思考步骤是否处于展开状态（按 entryId 持久记忆且仅订阅当前行状态）。
   func isToolExpanded(_ entryId: String, defaultOpen: Bool) -> Bool {
     disclosures.isToolExpanded(entryId, defaultOpen: defaultOpen)
+  }
+
+  func toolDisclosureChanges(_ entryId: String) -> ObservableObjectPublisher? {
+    disclosures.toolChanges(entryId)
+  }
+
+  func workDisclosureChanges(_ workId: String) -> ObservableObjectPublisher? {
+    disclosures.workChanges(workId)
   }
 
   /// 切换指定工具/思考步骤的展开与折叠状态并按 entryId 记住。
@@ -2036,7 +2055,7 @@ final class SessionModel {
           if nextView == nil, let modelOptionId {
             try? await host.client.setConfigOption(id, optionId: modelOptionId, value: .string(selection.modelId))
           }
-          try? await Task.sleep(for: .milliseconds(350))
+          try? await Task.kettuSleep(for: .milliseconds(350))
           if providerSwitchToken == token {
             optimisticProvider = nil
           }
@@ -2195,7 +2214,7 @@ final class SessionModel {
     let shown = Flash(text: text)
     flashed = shown
     Task {
-      try? await Task.sleep(for: .seconds(1.6))
+      try? await Task.kettuSleep(for: .seconds(1.6))
       if flashed == shown { flashed = nil }
     }
   }
@@ -2430,7 +2449,7 @@ final class SessionModel {
         try await host.client.setConfigOption(id, optionId: optionId, value: value)
         // The host's patch with the value most often comes first, but can wait behind a long answer
         // on the relay; after that the host's own value shows, whatever it holds.
-        try? await Task.sleep(for: .seconds(3))
+        try? await Task.kettuSleep(for: .seconds(3))
       } catch {
         fail(error)
       }

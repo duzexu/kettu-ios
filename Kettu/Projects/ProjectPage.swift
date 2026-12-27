@@ -9,7 +9,7 @@ struct ProjectPage: View {
   let host: HostModel
   /// 初始路由传入的项目路径；无项目页为 nil。
   let path: String?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.isSplitRoot) private var isSplitRoot
   /// 当前展示的项目路径，支持通过顶栏菜单原地切换同电脑的其他项目而不堆叠导航栈。
   @State private var activePath: String?
@@ -72,14 +72,23 @@ struct ProjectPage: View {
   }
 
   var body: some View {
+    observingProperties(
+      [runs.changes, app.folds.changes, host.$reportsRunState, host.$projects, host.$cachedPermissionCountByProject]
+        + app.allHosts.flatMap { [$0.$info, $0.$account, $0.$refusedAccount, $0.$cachedPermissionCount] }
+    ) {
+      observingReads { projectContent }
+    }
+  }
+
+  @ViewBuilder private var projectContent: some View {
     Group {
       if activePath != nil && project == nil {
-        ContentUnavailableView("This project is gone", image: .folderSearch)
+        KettuUnavailableView("This project is gone", image: .folderSearch)
       } else {
         page(covered ?? item.nodes)
       }
     }
-    .onChange(of: path) { _, next in
+    .kettuOnChange(of: path) { _, next in
       switchProject(to: next)
     }
     .failureAlert($failure, title: "Couldn't remove the project")
@@ -97,10 +106,10 @@ struct ProjectPage: View {
     let archived = archivedCount
     return List {
       Group {
-        if trimmed.isEmpty { tiles }
+        if trimmed.isEmpty { observingReads { tiles } }
         if !nodes.isEmpty { search(nodes.count) }
         section(
-          Text("Needs you").foregroundStyle(Palette.att), .needsYou, asking, bots.filter(\.waits))
+          Text("Needs you").kettuTextColor(Palette.att), .needsYou, asking, bots.filter(\.waits))
         section(Text("Running"), .running, running, bots.filter { !$0.waits })
         ForEach(rest) { group in
           if let title = title(group.kind, titled: rest.count < 2 && asking.isEmpty && running.isEmpty) {
@@ -115,8 +124,10 @@ struct ProjectPage: View {
     }
     .environment(\.defaultMinListRowHeight, 0)
     .plainList()
-    .scrollDismissesKeyboard(.immediately)
-    .kettuAnchoredBottomBar(extraBottomMargin: 24, ignoresKeyboardOnContent: false) { newSessionBar }
+    .kettuScrollKeyboardDismissal(immediately: true)
+    .kettuAnchoredBottomBar(extraBottomMargin: 24, ignoresKeyboardOnContent: false) {
+      observingReads { newSessionBar }
+    }
     .navigationTitle(name)
     .navigationBarTitleDisplayMode(.inline)
     .navigationBarBackButtonHidden(showsBadgedBackButton)
@@ -125,13 +136,22 @@ struct ProjectPage: View {
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
     }
+    .kettuToolbarItem(placement: .topBarLeading, hideBackground: true) {
+      if showsBadgedBackButton {
+        SessionBackButton(count: waitingElsewhere) { app.goBack() }
+      }
+    }
     .toolbar { toolbar }
-    .navigationDestination(item: $pushed) { page in destination(page) }
+    .kettuNavigationDestination(item: $pushed) { page in observingReads { destination(page) } }
     .sheet(isPresented: $importing) {
-      if let project { ImportSessionsSheet(host: host, project: project).popHost() }
+      observingReads {
+        if let project { ImportSessionsSheet(host: host, project: project).popHost() }
+      }
     }
     .sheet(isPresented: $editingProject) {
-      if let project { EditProjectSheet(host: host, project: project) { app.goBack() }.popHost() }
+      observingReads {
+        if let project { EditProjectSheet(host: host, project: project) { app.goBack() }.popHost() }
+      }
     }
     .removeProjectConfirmation($askingRemove, host: host, project: project, remove: remove)
     .alert(
@@ -218,9 +238,9 @@ struct ProjectPage: View {
 
   @ViewBuilder private func empty(_ trimmed: String) -> some View {
     if trimmed.isEmpty {
-      ContentUnavailableView("No sessions yet", image: .sessions, description: emptyNote).padding(.top, 60)
+      KettuUnavailableView("No sessions yet", image: .sessions, description: emptyNote).padding(.top, 60)
     } else {
-      ContentUnavailableView.search(text: trimmed).padding(.top, 40)
+      KettuUnavailableView.search(text: trimmed).padding(.top, 40)
     }
   }
 
@@ -295,11 +315,13 @@ struct ProjectPage: View {
   @ViewBuilder private func row(_ node: HomeNode, _ part: ProjectPart, underBot: Bool = false) -> some View {
     switch node.kind {
     case .session(let summary):
-      ProjectSessionRow(
-        host: host, summary: summary, part: part, line: runs.line(host, summary),
-        request: part == .needsYou ? asker(node).flatMap(request) : nil, underBot: underBot
-      )
-      .equatable()
+      observingReads {
+        ProjectSessionRow(
+          host: host, summary: summary, part: part, line: runs.line(host, summary),
+          request: part == .needsYou ? asker(node).flatMap(request) : nil, underBot: underBot
+        )
+        .equatable()
+      }
     case .task(let task): ProjectTaskRow(host: host, task: task, part: part)
     }
   }
@@ -336,19 +358,14 @@ struct ProjectPage: View {
   // MARK: Bars
 
   @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-    if showsBadgedBackButton {
-      ToolbarItem(placement: .topBarLeading) {
-        SessionBackButton(count: waitingElsewhere) { app.goBack() }
-      }
-      .kettuSharedBackgroundHidden()
-    }
     ToolbarItem(placement: .principal) {
-      titleControl
+      observingReads { titleControl }
     }
-    if let project {
-      ToolbarItem(placement: .topBarTrailing) {
+    ToolbarItemGroup(placement: .topBarTrailing) {
+      if let project {
         PopButton(items: { menu(project) }) { Image(icon: .more) }
           .accessibilityLabel("Project options")
+          .kettuBarIcon()
       }
     }
   }

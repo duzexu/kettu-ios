@@ -15,7 +15,7 @@ private extension NSAttributedString.Key {
 
 /// A growing multi-line field, as `TextField(axis: .vertical)` with `lineLimit(lines)` draws it.
 struct PlainTextEditor: View {
-  let placeholder: LocalizedStringResource
+  let placeholder: KettuTextResource
   @Binding var text: String
   var lines: ClosedRange<Int> = 1...8
   @Binding var isFocused: Bool
@@ -64,7 +64,7 @@ struct PlainTextEditor: View {
   var body: some View {
     let suggestionPreview = PromptSuggestion.previewText(suggestion)
     let suggestionMaxLines = min(PromptSuggestion.maxPreviewLines, lines.upperBound)
-    PlainTextView(
+    let editor = PlainTextView(
       placeholder: String(shown: placeholder), text: $text, lines: lines, style: style, isFocused: $isFocused,
       onKey: onKey, references: references, chips: chips, tinted: tinted, chipTitles: chipTitles, caret: caret,
       moveCaret: moveCaret,
@@ -75,6 +75,15 @@ struct PlainTextEditor: View {
       suggestionPreview: suggestionPreview,
       onAcceptSuggestion: onAcceptSuggestion
     )
+    Group {
+      if #available(iOS 16.0, *) {
+        editor
+      } else {
+        // A scrolling UITextView can accept the entire bottom inset on iOS 15.
+        // Use its measured line height while keeping the proposed width for wrapping.
+        editor.fixedSize(horizontal: false, vertical: true)
+      }
+    }
     .frame(maxWidth: .infinity, alignment: .leading)
     .overlay(alignment: .topLeading) {
       if text.isEmpty {
@@ -125,9 +134,22 @@ private struct PlainTextView: UIViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
   func makeUIView(context: Context) -> KeyTextView {
-    let view = KeyTextView()
+    let view: KeyTextView
+    if #available(iOS 16.0, *) {
+      view = KeyTextView()
+      view.textLayoutManager?.delegate = context.coordinator
+    } else {
+      let storage = NSTextStorage()
+      let manager = ComposerChipLayoutManager()
+      manager.delegate = context.coordinator
+      storage.addLayoutManager(manager)
+      let container = NSTextContainer(size: .zero)
+      container.widthTracksTextView = true
+      manager.addTextContainer(container)
+      view = KeyTextView(frame: .zero, textContainer: container)
+      view.legacyStorage = storage
+    }
     view.delegate = context.coordinator
-    view.textLayoutManager?.delegate = context.coordinator
     view.smartDashesType = .no
     view.smartQuotesType = .no
     view.allowsEditingTextAttributes = false
@@ -149,6 +171,15 @@ private struct PlainTextView: UIViewRepresentable {
 
   func updateUIView(_ view: KeyTextView, context: Context) {
     let coordinator = context.coordinator
+    if #unavailable(iOS 16.0) {
+      if coordinator.parent.lines != lines || coordinator.parent.suggestionPreview != suggestionPreview
+        || coordinator.parent.style != style
+      {
+        view.invalidateIntrinsicContentSize()
+      }
+      coordinator.enabled = context.environment.isEnabled
+      coordinator.dark = context.environment.colorScheme == .dark
+    }
     coordinator.parent = self
     var isComposing = view.markedTextRange != nil
 
@@ -254,8 +285,16 @@ private struct PlainTextView: UIViewRepresentable {
     if view.needsSettling { view.scheduleSettle() }
   }
 
+  @available(iOS 16.0, *)
   func sizeThatFits(_ proposal: ProposedViewSize, uiView view: KeyTextView, context: Context) -> CGSize? {
-    let coordinator = context.coordinator
+    measure(
+      proposal.width, view: view, coordinator: context.coordinator,
+      enabled: context.environment.isEnabled, isDark: context.environment.colorScheme == .dark)
+  }
+
+  func measure(
+    _ proposedWidth: CGFloat?, view: KeyTextView, coordinator: Coordinator, enabled: Bool, isDark: Bool
+  ) -> CGSize? {
     let textNow = view.text ?? ""
     let font = view.font ?? Typography.preferred(style)
     let lineHeight = font.lineHeight
@@ -263,7 +302,7 @@ private struct PlainTextView: UIViewRepresentable {
     let maxHeight = lineHeight * CGFloat(lines.upperBound)
 
     let widthProposal = SessionViewportLayout.plainTextWidth(
-      proposedWidth: proposal.width.map(Double.init),
+      proposedWidth: proposedWidth.map(Double.init),
       lastLayoutWidth: coordinator.lastLayoutWidth.map(Double.init),
       boundsWidth: Double(view.bounds.width)
     )
@@ -289,8 +328,6 @@ private struct PlainTextView: UIViewRepresentable {
         view.markedTextRange == nil,
         coordinator.currentChipCount > 0 || !chipTitles.isEmpty || textNow.contains("://")
       {
-        let enabled = context.environment.isEnabled
-        let isDark = context.environment.colorScheme == .dark
         let colorChanged =
           coordinator.lastBaseStyle?.enabled != enabled || coordinator.lastBaseStyle?.dark != isDark
         let textColor: UIColor =
@@ -792,7 +829,10 @@ private struct PlainTextView: UIViewRepresentable {
     }
   }
 
-  final class Coordinator: NSObject, UITextViewDelegate, NSTextLayoutManagerDelegate {
+  final class Coordinator: NSObject, UITextViewDelegate, NSTextLayoutManagerDelegate, NSLayoutManagerDelegate {
+    var enabled = true
+    var dark = false
+
     struct SizeCache {
       let width: CGFloat
       let text: String
@@ -892,7 +932,19 @@ private struct PlainTextView: UIViewRepresentable {
         return true
       }
       let offset = textLayoutManager.offset(from: textLayoutManager.documentRange.location, to: location)
-      guard offset > 0, offset < storage.length else { return true }
+      return mayBreak(storage, at: offset)
+    }
+
+    func layoutManager(_ manager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt index: Int) -> Bool {
+      mayBreak(manager.textStorage, at: index)
+    }
+
+    func layoutManager(_ manager: NSLayoutManager, shouldBreakLineByHyphenatingBeforeCharacterAt index: Int) -> Bool {
+      mayBreak(manager.textStorage, at: index)
+    }
+
+    private func mayBreak(_ text: NSTextStorage?, at offset: Int) -> Bool {
+      guard let storage = text, offset > 0, offset < storage.length else { return true }
       var range = NSRange()
       guard
         storage.attribute(
@@ -964,6 +1016,7 @@ private struct PlainTextView: UIViewRepresentable {
       if let view = textView as? KeyTextView, dropsLateInput(currentText, in: view) { return }
       hasRecentEdit = true
       syncState.noteViewTextChanged(currentText)
+      if #unavailable(iOS 16.0) { textView.invalidateIntrinsicContentSize() }
       parent.text = currentText
       bindingReadsBack = parent.text == currentText
       (textView as? KeyTextView)?.scheduleEnsureCaretVisible()
@@ -1065,6 +1118,22 @@ private struct PlainTextView: UIViewRepresentable {
 }
 
 private final class KeyTextView: UITextView {
+  var legacyStorage: NSTextStorage?
+  private var lastMeasuredWidth: CGFloat = 0
+  private var measuring = false
+
+  override var intrinsicContentSize: CGSize {
+    guard #unavailable(iOS 16.0), let coordinator = delegate as? PlainTextView.Coordinator, !measuring else {
+      return super.intrinsicContentSize
+    }
+    measuring = true
+    defer { measuring = false }
+    let size = coordinator.parent.measure(
+      bounds.width > 0 ? bounds.width : nil, view: self, coordinator: coordinator,
+      enabled: coordinator.enabled, isDark: coordinator.dark)
+    return CGSize(width: UIView.noIntrinsicMetric, height: size?.height ?? super.intrinsicContentSize.height)
+  }
+
   var onKey: ((UIKeyboardHIDUsage) -> Bool)?
   var onPaste: ((String) -> Bool)?
   var onFocusCleared: (() -> Void)?
@@ -1145,6 +1214,10 @@ private final class KeyTextView: UITextView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if #unavailable(iOS 16.0), bounds.width > 0, lastMeasuredWidth != bounds.width {
+      lastMeasuredWidth = bounds.width
+      invalidateIntrinsicContentSize()
+    }
     if needsCaretVisibleAfterLayout, !isTracking, !isDragging, !isDecelerating {
       ensureCaretVisibleIfNeeded(allowDeferredPass: false)
     }
@@ -1162,7 +1235,7 @@ private final class KeyTextView: UITextView {
 
     // Ensure TextKit 2 has laid out the paragraph containing the caret (or marked text end)
     // before reading `caretRect(for:)`.
-    if let layoutManager = textLayoutManager,
+    if #available(iOS 16.0, *), let layoutManager = textLayoutManager,
       let contentManager = layoutManager.textContentManager
     {
       let utf16Offset = offset(from: beginningOfDocument, to: targetPosition)
@@ -1172,6 +1245,8 @@ private final class KeyTextView: UITextView {
       } else {
         layoutManager.ensureLayout(for: layoutManager.documentRange)
       }
+    } else if #unavailable(iOS 16.0) {
+      layoutManager.ensureLayout(for: textContainer)
     }
 
     let caret = caretRect(for: targetPosition)
@@ -1202,7 +1277,11 @@ private final class KeyTextView: UITextView {
     if result.needsDeferredPass && allowDeferredPass && deferredCaretRetryCount < 2 {
       // TextKit 2 has not propagated the newly wrapped line or trailing newline into `contentSize`
       // yet. Trigger a viewport layout pass and retry on the next turn.
-      textLayoutManager?.textViewportLayoutController.layoutViewport()
+      if #available(iOS 16.0, *) {
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+      } else {
+        layoutManager.ensureLayout(for: textContainer)
+      }
       deferredCaretRetryCount += 1
       pendingCaretScroll = true
       DispatchQueue.main.async { [weak self] in
@@ -1359,49 +1438,347 @@ extension View {
   /// An alert with one text field starting at `text`, as `.alert` with a `TextField` draws it;
   /// `action` gets what the field holds.
   func textAlert(
-    _ title: LocalizedStringResource, isPresented: Binding<Bool>, text: String,
-    placeholder: LocalizedStringResource, confirm: LocalizedStringResource, action: @escaping (String) -> Void
+    _ title: KettuTextResource, isPresented: Binding<Bool>, text: String,
+    placeholder: KettuTextResource, confirm: KettuTextResource, action: @escaping (String) -> Void
   ) -> some View {
     background(
       TextAlert(
         title: String(shown: title), placeholder: String(shown: placeholder),
         confirm: String(shown: confirm), isPresented: isPresented, text: text, action: action))
   }
+
+  /// SwiftUI alerts display text fields starting in iOS 16. Keep the caller's draft,
+  /// validation and buttons together even when UIKit presents the field.
+  @ViewBuilder
+  func kettuNameAlert(
+    _ title: KettuTextResource, isPresented: Binding<Bool>, text: Binding<String>,
+    placeholder: KettuTextResource, confirm: KettuTextResource, message: KettuTextResource? = nil,
+    verbatimInput: Bool = true,
+    numberPad: Bool = false,
+    additionalNumber: (placeholder: KettuTextResource, text: Binding<String>)? = nil,
+    cancel: (() -> Void)? = nil,
+    disabled: @escaping (String) -> Bool = { _ in false },
+    alternative: (title: KettuTextResource, action: () -> Void)? = nil,
+    action: @escaping () -> Void
+  ) -> some View {
+    if #available(iOS 16.0, *) {
+      alert(Text(title.shown), isPresented: isPresented) {
+        if numberPad {
+          TextField(text: text) { Text(placeholder.shown) }.keyboardType(.numberPad)
+        } else if verbatimInput {
+          TextField(text: text) { Text(placeholder.shown) }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        } else {
+          TextField(text: text) { Text(placeholder.shown) }
+        }
+        if let additionalNumber {
+          TextField(text: additionalNumber.text) { Text(additionalNumber.placeholder.shown) }
+            .keyboardType(.numberPad)
+        }
+        if let cancel { Button("Cancel", role: .cancel, action: cancel) }
+        Button(action: action) { Text(confirm.shown) }
+          .disabled(disabled(text.wrappedValue))
+        if let alternative {
+          Button(action: alternative.action) { Text(alternative.title.shown) }
+        }
+        if cancel == nil { Button("Cancel", role: .cancel) {} }
+      } message: {
+        if let message { Text(message.shown) }
+      }
+    } else {
+      background(
+        TextAlert(
+          title: String(shown: title), placeholder: String(shown: placeholder),
+          confirm: String(shown: confirm), isPresented: isPresented, text: text.wrappedValue,
+          action: { _ in action() }, message: message.map { String(shown: $0) },
+          configure: { field in
+            if numberPad {
+              field.keyboardType = .numberPad
+            } else if verbatimInput {
+              field.autocorrectionType = .no
+              field.autocapitalizationType = .none
+            }
+            field.clearButtonMode = .never
+            field.smartDashesType = .default
+            field.smartQuotesType = .default
+          },
+          cancel: cancel, draft: text, disabled: disabled,
+          additionalNumber: additionalNumber.map { (String(shown: $0.placeholder), $0.text) },
+          alternative: alternative.map { (String(shown: $0.title), $0.action) }
+        ))
+    }
+  }
 }
 
-private struct TextAlert: UIViewControllerRepresentable {
+struct TextAlert: UIViewControllerRepresentable {
   let title: String
   let placeholder: String
   let confirm: String
   @Binding var isPresented: Bool
   let text: String
   let action: (String) -> Void
+  var message: String?
+  var configure: ((UITextField) -> Void)?
+  var cancel: (() -> Void)?
+  var draft: Binding<String>?
+  var disabled: ((String) -> Bool)?
+  var additionalNumber: (placeholder: String, text: Binding<String>)?
+  var alternative: (title: String, action: () -> Void)?
 
   func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
 
   func updateUIViewController(_ controller: UIViewController, context: Context) {
     guard isPresented, controller.presentedViewController == nil else { return }
-    let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-    alert.addTextField { [text, placeholder] field in
+    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+    alert.addTextField { [text, placeholder, configure] field in
       field.text = text
       field.placeholder = placeholder
       field.clearButtonMode = .whileEditing
       field.smartDashesType = .no
       field.smartQuotesType = .no
+      configure?(field)
+    }
+    if let additionalNumber {
+      alert.addTextField { field in
+        field.placeholder = additionalNumber.placeholder
+        field.keyboardType = .numberPad
+        field.text = additionalNumber.text.wrappedValue
+        field.addAction(
+          UIAction { [weak field] _ in
+            additionalNumber.text.wrappedValue = field?.text ?? ""
+          }, for: .editingChanged)
+      }
     }
     let isPresented = $isPresented
     let action = action
     alert.addAction(
-      UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in isPresented.wrappedValue = false })
-    alert.addAction(
-      UIAlertAction(title: confirm, style: .default) { [weak alert] _ in
+      UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { [cancel] _ in
         isPresented.wrappedValue = false
-        action(alert?.textFields?.first?.text ?? "")
+        cancel?()
       })
+    let submit = UIAlertAction(title: confirm, style: .default) { [weak alert, draft, additionalNumber] _ in
+      let value = alert?.textFields?.first?.text ?? ""
+      if let draft {
+        // Dismissing a bound rename alert clears the target, so submit while it is still present.
+        if draft.wrappedValue != value { draft.wrappedValue = value }
+        if let additionalNumber, let number = alert?.textFields?.last?.text,
+          additionalNumber.text.wrappedValue != number
+        {
+          additionalNumber.text.wrappedValue = number
+        }
+        action(value)
+        isPresented.wrappedValue = false
+      } else {
+        isPresented.wrappedValue = false
+        action(value)
+      }
+    }
+    alert.addAction(submit)
+    if let draft, let field = alert.textFields?.first {
+      field.addAction(
+        UIAction { [weak field, weak submit, disabled] _ in
+          guard let field else { return }
+          let value = field.text ?? ""
+          draft.wrappedValue = value
+          submit?.isEnabled = disabled?(value) != true
+        }, for: .editingChanged)
+      if let alternative {
+        alert.addAction(
+          UIAlertAction(title: alternative.title, style: .default) { [weak field] _ in
+            let value = field?.text ?? ""
+            if draft.wrappedValue != value { draft.wrappedValue = value }
+            alternative.action()
+            isPresented.wrappedValue = false
+          })
+      }
+    }
     // Presenting while SwiftUI updates the hierarchy is refused, so it waits for the next turn.
-    DispatchQueue.main.async {
+    DispatchQueue.main.async { [draft, disabled] in
       guard controller.presentedViewController == nil, controller.view.window != nil else { return }
+      if let draft {
+        guard isPresented.wrappedValue else { return }
+        // A caller can initialize its draft in onChange when the alert opens.
+        let initial = draft.wrappedValue
+        alert.textFields?.first?.text = initial
+        submit.isEnabled = disabled?(initial) != true
+      }
       controller.present(alert, animated: true)
     }
+  }
+}
+
+/// A normal multiline text field. Keep the system keyboard, focus and editing defaults.
+struct KettuMultilineField: View {
+  let title: Text
+  @Binding var text: String
+  let prompt: Text?
+  let minLines: Int
+  let maxLines: Int?
+  let vertical: Bool
+
+  init(_ title: Text, text: Binding<String>, prompt: Text? = nil, lines: ClosedRange<Int>? = nil, vertical: Bool = true)
+  {
+    self.title = title
+    _text = text
+    self.prompt = prompt
+    minLines = lines?.lowerBound ?? 1
+    maxLines = lines?.upperBound
+    self.vertical = vertical
+  }
+
+  init(_ title: Text, text: Binding<String>, prompt: Text? = nil, lines: PartialRangeFrom<Int>) {
+    self.title = title
+    _text = text
+    self.prompt = prompt
+    minLines = lines.lowerBound
+    maxLines = nil
+    vertical = true
+  }
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      let field = TextField(text: $text, prompt: prompt, axis: vertical ? .vertical : .horizontal) { title }
+      if let maxLines {
+        field.lineLimit(minLines...maxLines)
+      } else if minLines > 1 {
+        field.lineLimit(minLines...)
+      } else {
+        field
+      }
+    } else if vertical {
+      LegacyMultilineEditor(title: title, text: $text, prompt: prompt, minLines: minLines, maxLines: maxLines)
+    } else {
+      TextField(text: $text, prompt: prompt) { title }
+    }
+  }
+}
+
+/// Multiline input with an explicit Send key. A plain TextEditor cannot report Return separately
+/// from paste or marked text, so reuse the composer's key handling on iOS 15.
+struct KettuSendField: View {
+  let placeholder: String
+  @Binding var text: String
+  let lines: ClosedRange<Int>
+  let font: UIFont
+  let submit: () -> Void
+
+  var body: some View {
+    Group {
+      if #available(iOS 16.0, *) {
+        TextField(placeholder, text: $text, axis: .vertical)
+          .lineLimit(lines)
+          .submitLabel(.send)
+          .onSubmit(submit)
+      } else {
+        LegacyMultilineEditor(
+          title: Text(verbatim: placeholder), text: $text, prompt: nil,
+          minLines: lines.lowerBound, maxLines: lines.upperBound,
+          send: LegacySendEditor(text: $text, font: font, submit: submit))
+      }
+    }
+    .font(Font(font))
+    .foregroundStyle(Palette.ink)
+  }
+}
+
+private struct LegacySendEditor: UIViewRepresentable {
+  @Binding var text: String
+  let font: UIFont
+  let submit: () -> Void
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  func makeUIView(context: Context) -> KeyTextView {
+    let view = KeyTextView()
+    view.delegate = context.coordinator
+    view.returnToSend = true
+    view.returnKeyType = .send
+    view.backgroundColor = .clear
+    view.textContainerInset = .zero
+    view.textContainer.lineFragmentPadding = 0
+    view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return view
+  }
+
+  func updateUIView(_ view: KeyTextView, context: Context) {
+    context.coordinator.parent = self
+    view.onSubmit = submit
+    view.isEditable = context.environment.isEnabled
+    guard view.markedTextRange == nil else { return }
+    if view.text != text { view.text = text }
+    if view.font != font { view.font = font }
+    if view.textColor != UIColor(Palette.ink) { view.textColor = UIColor(Palette.ink) }
+  }
+
+  final class Coordinator: NSObject, UITextViewDelegate {
+    var parent: LegacySendEditor
+    init(_ parent: LegacySendEditor) { self.parent = parent }
+
+    func textViewDidChange(_ textView: UITextView) {
+      parent.text = textView.text
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+      guard let view = textView as? KeyTextView,
+        ReturnKeyPolicy.shouldSubmitSoftReturn(
+          returnToSend: view.returnToSend, hasSubmitHandler: view.onSubmit != nil,
+          isComposing: view.markedTextRange != nil, isPasting: view.isPasting,
+          isInsertingNewline: view.isInsertingNewline, replacementText: text)
+      else { return true }
+      parent.submit()
+      return false
+    }
+  }
+}
+
+private struct LegacyMultilineEditor: View {
+  let title: Text
+  @Binding var text: String
+  let prompt: Text?
+  let minLines: Int
+  let maxLines: Int?
+  var send: LegacySendEditor? = nil
+  @Environment(\.multilineTextAlignment) private var alignment
+  @State private var height: CGFloat?
+
+  @ViewBuilder private var editor: some View {
+    if let send {
+      send
+    } else {
+      TextEditor(text: $text).kettuEditorBackground(fieldInsets: true)
+    }
+  }
+
+  var body: some View {
+    editor
+      .frame(height: height)
+      .background {
+        // Measure the original font and line spacing, including a final empty line.
+        ZStack {
+          Text(verbatim: String(repeating: "\n", count: minLines - 1) + " ")
+            .lineLimit(nil)
+          Text(verbatim: text + "\u{200B}").lineLimit(maxLines)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .kettuGeometry(for: CGFloat.self) {
+          ceil($0.size.height)
+        } action: {
+          height = $0
+        }
+      }
+      .overlay(alignment: alignment == .trailing ? .topTrailing : alignment == .center ? .top : .topLeading) {
+        if text.isEmpty {
+          (prompt ?? title)
+            .foregroundStyle(Color(uiColor: .placeholderText))
+            .lineLimit(maxLines)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
+      .accessibilityLabel(title)
   }
 }

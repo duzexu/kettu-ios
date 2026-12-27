@@ -6,8 +6,8 @@ import SwiftUI
 struct HelpView: View {
   private struct FaqItem: Identifiable {
     let id: Int
-    let question: LocalizedStringResource
-    let answer: LocalizedStringResource
+    let question: KettuTextResource
+    let answer: KettuTextResource
   }
 
   private static let faqs: [FaqItem] = [
@@ -43,11 +43,15 @@ struct HelpView: View {
     ),
   ]
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.openURL) private var openURL
   @State private var expandedFaq: Set<Int> = [0]
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let phase = app.star.phase(app)
     Form {
       Section {
@@ -140,7 +144,7 @@ struct HelpView: View {
 /// This app's release notes, one group per version, newest first and bundled with it; every
 /// release on the website at the bottom.
 struct WhatsNewView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Form {
@@ -164,12 +168,11 @@ struct WhatsNewView: View {
           Spacer(minLength: 8)
           Group {
             if release.version == AboutView.version {
-              Text("\(release.date.formatted(.dateTime.month(.abbreviated).day())) · this version")
+              Text("\(release.date.formatted(.dateTime.month(.abbreviated).day())) · this version").fontWeight(.regular)
             } else {
-              Text(release.date.formatted(.dateTime.month(.abbreviated).day()))
+              Text(release.date.formatted(.dateTime.month(.abbreviated).day())).fontWeight(.regular)
             }
           }
-          .fontWeight(.regular)
         }
       }
       Section {
@@ -192,7 +195,7 @@ enum WhatsNew {
   struct Release {
     let version: String
     let date: Date
-    let notes: [LocalizedStringResource]
+    let notes: [KettuTextResource]
   }
 
   static let releases: [Release] = [

@@ -14,10 +14,14 @@ struct QuotaView: View {
   let retry: (QuotaCard) -> Void
   let spend: (QuotaCard) -> Void
   let reorder: ([String]) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(PlanLimitDisplayMode.storageKey) private var displayMode = PlanLimitDisplayMode.used
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       if board.empty {
         nothing
@@ -40,13 +44,13 @@ struct QuotaView: View {
   // MARK: Tools
 
   private var tools: some View {
-    ViewThatFits(in: .horizontal) {
+    QuotaFit(room: 280) {
       HStack(spacing: 8) {
         shares.frame(width: 148)
         Spacer(minLength: 0)
         order
       }
-      .usageRoom(280)
+    } stacked: {
       VStack(alignment: .leading, spacing: 4) {
         shares
         order
@@ -56,7 +60,7 @@ struct QuotaView: View {
   }
 
   private var shares: some View {
-    Segmented(selection: $displayMode, options: PlanLimitDisplayMode.allCases, height: 34) { Text($0.shortLabel) }
+    Segmented(selection: $displayMode, options: PlanLimitDisplayMode.allCases, height: 34) { $0.shortLabel }
       .accessibilityLabel(Text("Plan limit display"))
   }
 
@@ -95,16 +99,17 @@ struct QuotaView: View {
   // MARK: Accounts
 
   private var accounts: some View {
-    QuotaColumns {
+    QuotaCardColumns {
       ForEach(board.cards) { card in
         QuotaCardView(
           card: card, now: board.now, displayMode: displayMode, place: place(card), custom: sort == .custom,
           opened: $opened, open: { open(card) }, retry: { retry(card) }, spend: { spend(card) }
         )
+        .kettuFlowItem()
         .modifier(QuotaReorder(id: card.id, ids: board.cards.map(\.id), on: sort == .custom, move: reorder))
       }
     }
-    .coordinateSpace(.named(QuotaReorder.space))
+    .coordinateSpace(name: QuotaReorder.space)
   }
 
   private func place(_ card: QuotaCard) -> String {
@@ -122,12 +127,14 @@ struct QuotaView: View {
         .foregroundStyle(Palette.ink)
         .accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 2).padding(.top, 22).padding(.bottom, 10)
-      QuotaColumns {
+      QuotaCardColumns {
         ForEach(board.sources) { source in
           QuotaSourceView(source: source, now: board.now, displayMode: displayMode, opened: $opened)
+            .kettuFlowItem()
         }
         ForEach(board.money) { card in
           QuotaMoneyView(card: card) { app.open(.manage(card.card.hostId, .agent(card.card.agentId))) }
+            .kettuFlowItem()
         }
       }
     }
@@ -177,62 +184,139 @@ struct QuotaView: View {
   }
 }
 
+/// Prefer natural text when requested, then the original scaled room, then the stacked row.
+private struct QuotaFit<Row: View, Stacked: View>: View {
+  let room: CGFloat
+  var tryNatural = false
+  var allowRow = true
+  @ViewBuilder var row: Row
+  @ViewBuilder var stacked: Stacked
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .horizontal) {
+        if allowRow {
+          if tryNatural { row }
+          row.usageRoom(room)
+        }
+        stacked
+      }
+    } else if allowRow {
+      LegacyUsageWidth { width in
+        if width >= usageRoomWidth(room) {
+          row
+        } else if tryNatural {
+          KettuHorizontalFit {
+            row
+          } narrow: {
+            stacked
+          }
+        } else {
+          stacked
+        }
+      }
+    } else {
+      stacked
+    }
+  }
+}
+
+/// Keep one live card per account, including during a custom-order drag.
+private struct QuotaCardColumns<Content: View>: View {
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    let columns = QuotaColumns()
+    if #available(iOS 16.0, *) {
+      columns { content }
+    } else {
+      LegacyMeasuredItems(
+        spacing: columns.spacing, idealWidth: 360,
+        itemWidth: { columns.columnWidth($0, count: $1) },
+        positions: { width, sizes in
+          columns.arrange(width, heights: sizes.map(\.height)).origins
+        }
+      ) { content }
+    }
+  }
+}
+
 /// Cards in one column, or two of about the same height where there is room.
-struct QuotaColumns: Layout {
+nonisolated struct QuotaColumns {
   var spacing: CGFloat = 10
   static let wide: CGFloat = 560
 
   struct Cache {
     var width: CGFloat = -1
     var heights: [CGFloat] = []
-    var split = 0
+    var column: CGFloat = 0
+    var origins: [CGPoint] = []
+    var height: CGFloat = 0
   }
 
+  private func usesTwoColumns(_ width: CGFloat, count: Int) -> Bool {
+    width >= Self.wide && count > 1
+  }
+
+  func columnWidth(_ width: CGFloat, count: Int) -> CGFloat {
+    usesTwoColumns(width, count: count) ? (width - spacing) / 2 : width
+  }
+
+  func arrange(_ width: CGFloat, heights: [CGFloat]) -> Cache {
+    let column = columnWidth(width, count: heights.count)
+    let split: Int
+    if usesTwoColumns(width, count: heights.count) {
+      // The first cards stay on the left: the split that makes the taller column the shortest.
+      split =
+        (1..<heights.count).min { a, b in
+          max(tall(heights[..<a]), tall(heights[a...])) < max(tall(heights[..<b]), tall(heights[b...]))
+        } ?? heights.count
+    } else {
+      split = heights.count
+    }
+    var y: [CGFloat] = [0, 0]
+    let origins = heights.enumerated().map { index, height in
+      let side = index < split ? 0 : 1
+      let point = CGPoint(x: CGFloat(side) * (column + spacing), y: y[side])
+      y[side] += height + spacing
+      return point
+    }
+    return Cache(
+      width: width, heights: heights, column: column, origins: origins,
+      height: max(tall(heights[..<split]), tall(heights[split...])))
+  }
+
+  private func tall(_ heights: ArraySlice<CGFloat>) -> CGFloat {
+    heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1))
+  }
+}
+
+@available(iOS 16.0, *)
+nonisolated extension QuotaColumns: Layout {
   func makeCache(subviews: Subviews) -> Cache { Cache() }
 
   func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
 
   private func measure(_ width: CGFloat, _ subviews: Subviews, _ cache: inout Cache) {
     guard cache.width != width || cache.heights.count != subviews.count else { return }
-    let two = width >= Self.wide && subviews.count > 1
-    let column = two ? (width - spacing) / 2 : width
-    cache.width = width
-    cache.heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }
-    guard two else {
-      cache.split = subviews.count
-      return
-    }
-    // The first cards stay on the left: the split that makes the taller column the shortest.
-    cache.split =
-      (1..<max(2, subviews.count)).min { a, b in
-        max(tall(cache.heights[..<a]), tall(cache.heights[a...]))
-          < max(tall(cache.heights[..<b]), tall(cache.heights[b...]))
-      } ?? subviews.count
-  }
-
-  private func tall(_ heights: ArraySlice<CGFloat>) -> CGFloat {
-    heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1))
+    let column = columnWidth(width, count: subviews.count)
+    let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }
+    cache = arrange(width, heights: heights)
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
     let width = proposal.width ?? 360
     measure(width, subviews, &cache)
-    let height = max(tall(cache.heights[..<cache.split]), tall(cache.heights[cache.split...]))
-    return CGSize(width: width, height: height)
+    return CGSize(width: width, height: cache.height)
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
     measure(bounds.width, subviews, &cache)
-    let two = cache.split < subviews.count
-    let column = two ? (bounds.width - spacing) / 2 : bounds.width
-    var y = [bounds.minY, bounds.minY]
     for (index, subview) in subviews.enumerated() {
-      let side = index < cache.split ? 0 : 1
-      let height = cache.heights[index]
+      let point = cache.origins[index]
       subview.place(
-        at: CGPoint(x: bounds.minX + CGFloat(side) * (column + spacing), y: y[side]),
-        proposal: ProposedViewSize(width: column, height: height))
-      y[side] += height + spacing
+        at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
+        proposal: ProposedViewSize(width: cache.column, height: cache.heights[index]))
     }
   }
 }
@@ -243,7 +327,7 @@ private struct QuotaReorder: ViewModifier {
   let ids: [String]
   let on: Bool
   let move: ([String]) -> Void
-  static let space = "quota-cards"
+  nonisolated static let space = "quota-cards"
 
   @State private var frame = CGRect.zero
   @State private var held = false
@@ -255,25 +339,20 @@ private struct QuotaReorder: ViewModifier {
 
   func body(content: Content) -> some View {
     content
+      .modifier(QuotaMoveActions(on: on, id: id, ids: ids, step: step))
       .shadow(color: .black.opacity(held ? 0.16 : 0), radius: 17, y: 12)
       .scaleEffect(held ? 1.015 : 1)
       .offset(held ? offset : .zero)
       .zIndex(held ? 1 : 0)
-      .onGeometryChange(for: CGRect.self) {
+      .kettuGeometry(for: CGRect.self) {
         $0.frame(in: .named(Self.space))
       } action: { next in
         frame = next
         frames.all[id] = next
         keep()
       }
-      .gesture(QuotaHold(on: on, follow: follow))
-      .sensoryFeedback(.impact(weight: .light), trigger: held) { _, now in now }
-      .accessibilityActions {
-        if on, let index = ids.firstIndex(of: id) {
-          if index > 0 { Button("Move up") { step(from: index, to: index - 1) } }
-          if index < ids.count - 1 { Button("Move down") { step(from: index, to: index + 1) } }
-        }
-      }
+      .quotaHold(QuotaHold(on: on, follow: follow))
+      .kettuSensoryFeedback(.lightImpact, trigger: held) { _, now in now }
   }
 
   /// Moves the card with the finger and swaps it with the one it passes.
@@ -322,8 +401,39 @@ private struct QuotaReorder: ViewModifier {
   }
 }
 
+private struct QuotaMoveActions: ViewModifier {
+  let on: Bool
+  let id: String
+  let ids: [String]
+  let step: (Int, Int) -> Void
+
+  func body(content: Content) -> some View {
+    let index = on ? ids.firstIndex(of: id) : nil
+    if #available(iOS 16.0, *) {
+      content.accessibilityActions {
+        if let index {
+          if index > 0 { Button("Move up") { step(index, index - 1) } }
+          if index < ids.count - 1 { Button("Move down") { step(index, index + 1) } }
+        }
+      }
+    } else if let index, ids.count > 1 {
+      if index == 0 {
+        content.accessibilityAction(named: Text("Move down")) { step(index, index + 1) }
+      } else if index == ids.count - 1 {
+        content.accessibilityAction(named: Text("Move up")) { step(index, index - 1) }
+      } else {
+        content
+          .accessibilityAction(named: Text("Move up")) { step(index, index - 1) }
+          .accessibilityAction(named: Text("Move down")) { step(index, index + 1) }
+      }
+    } else {
+      content
+    }
+  }
+}
+
 /// A card held for a moment and then dragged. A finger that moves at once scrolls the page.
-private struct QuotaHold: UIGestureRecognizerRepresentable {
+private struct QuotaHold {
   enum Phase {
     case lifted
     case moved(CGSize)
@@ -337,6 +447,24 @@ private struct QuotaHold: UIGestureRecognizerRepresentable {
     var start = CGPoint.zero
   }
 
+  func handle(_ press: UILongPressGestureRecognizer, coordinator: Coordinator) {
+    // The window stays put while the card and the page move.
+    let at = press.location(in: nil)
+    switch press.state {
+    case .began:
+      coordinator.start = at
+      follow(.lifted)
+    case .changed:
+      let start = coordinator.start
+      follow(.moved(CGSize(width: at.x - start.x, height: at.y - start.y)))
+    case .ended, .cancelled, .failed: follow(.dropped)
+    default: break
+    }
+  }
+}
+
+@available(iOS 18.0, *)
+extension QuotaHold: UIGestureRecognizerRepresentable {
   func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
   func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
@@ -351,19 +479,36 @@ private struct QuotaHold: UIGestureRecognizerRepresentable {
   }
 
   func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
-    // The window stays put while the card and the page move.
-    let at = press.location(in: nil)
-    switch press.state {
-    case .began:
-      context.coordinator.start = at
-      follow(.lifted)
-    case .changed:
-      let start = context.coordinator.start
-      follow(.moved(CGSize(width: at.x - start.x, height: at.y - start.y)))
-    case .ended, .cancelled, .failed: follow(.dropped)
-    default: break
+    handle(press, coordinator: context.coordinator)
+  }
+}
+
+private extension View {
+  @ViewBuilder func quotaHold(_ hold: QuotaHold) -> some View {
+    if #available(iOS 18.0, *) {
+      gesture(hold)
+    } else {
+      background(QuotaPress(hold: hold))
     }
   }
+}
+
+private struct QuotaPress: UIViewRepresentable {
+  let hold: QuotaHold
+  func makeCoordinator() -> QuotaHold.Coordinator { QuotaHold.Coordinator() }
+
+  func makeUIView(context: Context) -> LegacyUsageGesture {
+    LegacyUsageGesture(duration: 0.3)
+  }
+
+  func updateUIView(_ view: LegacyUsageGesture, context: Context) {
+    let coordinator = context.coordinator
+    view.action = { recognizer, _ in
+      if let press = recognizer as? UILongPressGestureRecognizer { hold.handle(press, coordinator: coordinator) }
+    }
+    view.recognizer.isEnabled = hold.on
+  }
+
 }
 
 /// Where the cards are, for the one that is dragged.
@@ -402,11 +547,9 @@ private struct QuotaHead<Mark: View>: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      if !typeSize.isAccessibilitySize {
-        row(placed: true)
-        row(placed: true).usageRoom(300)
-      }
+    QuotaFit(room: 300, tryNatural: true, allowRow: !typeSize.isAccessibilitySize) {
+      row(placed: true)
+    } stacked: {
       VStack(alignment: .leading, spacing: 2) {
         row(placed: false)
         if typeSize.isAccessibilitySize, let tier { KindTag(Text(verbatim: tier)) }
@@ -451,7 +594,7 @@ private struct QuotaCardView: View {
   let open: () -> Void
   let retry: () -> Void
   let spend: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var failed: Bool { card.card.state == .failed }
 
@@ -520,7 +663,7 @@ private struct QuotaCardView: View {
 
   private func failureRow(_ failure: PlanCard.Failure) -> some View {
     QuotaLine(
-      title: Text(failure.text).foregroundStyle(Palette.usageBad),
+      title: Text(failure.text).kettuTextColor(Palette.usageBad),
       note: card.card.readAt.map { Text("Last read \(UsageFormat.agoShort($0, now: UsageFormat.date(now)))") }
     ) {
       switch failure {
@@ -575,10 +718,7 @@ private struct QuotaLine<Trail: View>: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    let layout =
-      typeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-    layout {
+    KettuAdaptiveStack(vertical: typeSize.isAccessibilitySize, rowSpacing: 12, columnSpacing: 8) {
       VStack(alignment: .leading, spacing: 0) {
         title.font(Typography.scaled(15, .medium, relativeTo: .subheadline)).tracking(-0.22)
           .foregroundStyle(Palette.ink)
@@ -643,7 +783,7 @@ struct QuotaWindowRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .sensoryFeedback(.selection, trigger: open)
+    .kettuSensoryFeedback(.selection, trigger: open)
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isButton)
     .accessibilityLabel(Text(verbatim: [scope, Self.name(window.limit)].compactMap(\.self).joined(separator: ", ")))
@@ -661,10 +801,10 @@ struct QuotaWindowRow: View {
   }
 
   @ViewBuilder private var head: some View {
-    let status = Text(verbatim: Self.status(window, now: now))
+    let status = Text(verbatim: Self.status(window, now: now)).tracking(-0.22)
       .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(statusInk)
-    let name = Text(verbatim: Self.name(window.limit))
-    let percent = Text(verbatim: "\(share)%").fontWeight(idle ? .regular : .semibold)
+    let name = Text(verbatim: Self.name(window.limit)).tracking(-0.22)
+    let percent = Text(verbatim: "\(share)%").tracking(-0.22).fontWeight(idle ? .regular : .semibold)
       .foregroundStyle(idle ? Palette.faint : Palette.ink)
     let line = HStack(alignment: .firstTextBaseline, spacing: 0) {
       name.lineLimit(1).layoutPriority(1)
@@ -673,11 +813,9 @@ struct QuotaWindowRow: View {
       percent.lineLimit(1).fixedSize().padding(.leading, 6).frame(minWidth: 53, alignment: .trailing)
     }
     .frame(minHeight: 22)
-    ViewThatFits(in: .horizontal) {
-      if !typeSize.isAccessibilitySize {
-        line
-        line.usageRoom(300)
-      }
+    QuotaFit(room: 300, tryNatural: true, allowRow: !typeSize.isAccessibilitySize) {
+      line
+    } stacked: {
       VStack(alignment: .leading, spacing: 2) {
         HStack(alignment: .firstTextBaseline) {
           name
@@ -688,7 +826,7 @@ struct QuotaWindowRow: View {
       }
       .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
     }
-    .font(Typography.scaled(15, relativeTo: .subheadline)).tracking(-0.22).monospacedDigit()
+    .font(Typography.scaled(15, relativeTo: .subheadline)).monospacedDigit()
     .foregroundStyle(Palette.ink)
   }
 
@@ -704,10 +842,9 @@ struct QuotaWindowRow: View {
   }
 
   private var details: some View {
-    ViewThatFits(in: .horizontal) {
-      if !typeSize.isAccessibilitySize {
-        HStack(alignment: .top, spacing: 0) { facts }.lineLimit(1).minimumScaleFactor(0.75).usageRoom(278)
-      }
+    QuotaFit(room: 278, allowRow: !typeSize.isAccessibilitySize) {
+      HStack(alignment: .top, spacing: 0) { facts }.lineLimit(1).minimumScaleFactor(0.75)
+    } stacked: {
       VStack(alignment: .leading, spacing: 8) { facts }.multilineTextAlignment(.leading)
     }
     .padding(.horizontal, 11).padding(.vertical, 9)
@@ -749,7 +886,10 @@ struct QuotaWindowRow: View {
   // MARK: Words
 
   private static var month: String {
-    String(localized: LocalizedStringResource("Plan window: Month", defaultValue: "Month"))
+    if #available(iOS 16.0, *) {
+      return String(localized: LocalizedStringResource("Plan window: Month", defaultValue: "Month"))
+    }
+    return String(localized: "Plan window: Month", defaultValue: "Month")
   }
 
   /// A window's length as its row is named: "7 days", "5 hours", "Month"; one of unknown length
@@ -782,11 +922,16 @@ struct QuotaWindowRow: View {
     }
   }
 
+  private static var currencyCodes: [String] {
+    if #available(iOS 16.0, *) { return Locale.commonISOCurrencyCodes }
+    return NSLocale.commonISOCurrencyCodes
+  }
+
   /// "$12.40 / $50", "120 / 500 credits".
   private static func amount(_ amount: PlanLimit.Amount) -> String {
     let unit = amount.unit.trimmingCharacters(in: .whitespaces)
     let code = unit.uppercased()
-    if code.count == 3, Locale.commonISOCurrencyCodes.contains(code) {
+    if code.count == 3, currencyCodes.contains(code) {
       func money(_ value: Double) -> String {
         value.formatted(
           .currency(code: code).presentation(.narrow).precision(.fractionLength(value == value.rounded() ? 0 : 2)))
@@ -837,7 +982,7 @@ private struct QuotaBar: View {
       }
       .overlay(alignment: .leading) {
         if window.showsTime, let time {
-          RoundedRectangle(cornerRadius: 1).fill(Palette.ink.mix(with: Palette.app, by: 0.38))
+          RoundedRectangle(cornerRadius: 1).fill(Palette.ink.kettuMix(with: Palette.app, by: 0.38))
             .frame(width: 2, height: 12)
             .background {
               RoundedRectangle(cornerRadius: 2.5).fill(scheme == .dark ? Palette.usageWell : Palette.app).padding(-1.5)
@@ -893,11 +1038,15 @@ private struct QuotaSourceView: View {
   let now: Double
   let displayMode: PlanLimitDisplayMode
   @Binding var opened: String?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var card: ExternalQuotas.Card { source.card }
 
   var body: some View {
+    observingProperties([QuotaSources.shared.$ring]) { sourceContent }
+  }
+
+  @ViewBuilder private var sourceContent: some View {
     let groups = card.limits.quotaGroups(now: now)
     let headed = groups.count > 1 || groups.first.map { $0.kind != .plan } ?? false
     VStack(alignment: .leading, spacing: 0) {
@@ -936,7 +1085,7 @@ private struct QuotaSourceView: View {
       }
       if card.state == "error" {
         QuotaLine(
-          title: Text("Couldn’t read plan usage").foregroundStyle(Palette.usageBad),
+          title: Text("Couldn’t read plan usage").kettuTextColor(Palette.usageBad),
           note: card.observedAt.map { Text("Last read \(UsageFormat.agoShort($0, now: UsageFormat.date(now)))") },
           bare: groups.isEmpty && card.balances.isEmpty
         ) {
@@ -954,7 +1103,7 @@ private struct QuotaSourceView: View {
             isOn: Binding(
               get: { QuotaSources.shared.ring.contains(key) }, set: { QuotaSources.shared.setRing(key, $0) })
           )
-          .toggleStyle(SoftToggleStyle()).labelsHidden()
+          .toggleStyle(SoftToggleStyle()).kettuToggleLabelsHidden()
         }
       }
     }

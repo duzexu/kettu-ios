@@ -7,7 +7,7 @@ import os
 /// code on the computer, and the pairing link pasted instead. Dark in both themes, as a camera view
 /// reads best; reading a code starts pairing at once.
 struct ScannerView: View {
-  @Bindable var model: PairingModel
+  let model: PairingModel
   let close: () -> Void
   @State private var camera = CameraAccess.checking
   @State private var torch = false
@@ -15,6 +15,12 @@ struct ScannerView: View {
   @State private var manualInput = ""
 
   var body: some View {
+    observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLocalNetworkNote]) {
+      scanner
+    }
+  }
+
+  private var scanner: some View {
     ZStack {
       ViewerPalette.background.ignoresSafeArea()
       switch camera {
@@ -33,24 +39,12 @@ struct ScannerView: View {
     .environment(\.colorScheme, .dark)
     .kettuVerticalBarDisabled()
     .task { camera = await CameraAccess.request() }
-    .onChange(of: torch) { Torch.set(torch) }
+    .kettuOnChange(of: torch) { Torch.set(torch) }
     .onDisappear { if torch { Torch.set(false) } }
-    .localNetworkNote(isPresented: $model.showsLocalNetworkNote) { model.continueAfterLocalNetworkNote() }
-    .alert("Enter pairing code", isPresented: $showsManualEntry) {
-      TextField("K7M9-P4X2 or https://kettu.sh/pair#…", text: $manualInput)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.characters)
-      Button("Cancel", role: .cancel) {
-        manualInput = ""
-      }
-      Button("Connect") {
-        let submitted = manualInput
-        manualInput = ""
-        model.read(submitted)
-      }
-    } message: {
-      Text("Enter the 8-character code or pairing link shown in Add device or `kettu pair`.")
-    }
+    .localNetworkNote(
+      isPresented: Binding(get: { model.showsLocalNetworkNote }, set: { model.showsLocalNetworkNote = $0 })
+    ) { model.continueAfterLocalNetworkNote() }
+    .modifier(PairingCodeAlert(isPresented: $showsManualEntry, input: $manualInput) { model.read($0) })
   }
 
   private var topBar: some View {
@@ -155,7 +149,7 @@ struct ScannerView: View {
         .controlSize(.large)
         .disabled(!model.takesCodes)
 
-        PasteButton(payloadType: String.self) { texts in
+        PairingPasteButton { texts in
           Task { @MainActor in model.read(texts.first ?? "") }
         }
         .labelStyle(.titleAndIcon)
@@ -166,6 +160,90 @@ struct ScannerView: View {
     }
     .padding(.horizontal, 16)
     .padding(.bottom, 12)
+  }
+}
+
+/// SwiftUI alerts host text fields starting with iOS 16. Both presentations
+/// return the unmodified text to the same pairing action.
+private struct PairingCodeAlert: ViewModifier {
+  @Binding var isPresented: Bool
+  @Binding var input: String
+  let read: (String) -> Void
+
+  func body(content: Content) -> some View {
+    if #available(iOS 16.0, *) {
+      content.alert("Enter pairing code", isPresented: $isPresented) {
+        TextField("K7M9-P4X2 or https://kettu.sh/pair#…", text: $input)
+          .autocorrectionDisabled()
+          .textInputAutocapitalization(.characters)
+        Button("Cancel", role: .cancel, action: cancel)
+        Button("Connect") { submit(input) }
+      } message: {
+        Text("Enter the 8-character code or pairing link shown in Add device or `kettu pair`.")
+      }
+    } else {
+      content.background(
+        TextAlert(
+          title: String(localized: "Enter pairing code"),
+          placeholder: String(localized: "K7M9-P4X2 or https://kettu.sh/pair#…"),
+          confirm: String(localized: "Connect"), isPresented: $isPresented, text: input, action: submit,
+          message: String(
+            AttributedString(
+              localized: "Enter the 8-character code or pairing link shown in Add device or `kettu pair`."
+            )
+            .characters),
+          configure: { field in
+            field.font = .preferredFont(forTextStyle: .body)
+            field.adjustsFontForContentSizeCategory = true
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .allCharacters
+            field.clearButtonMode = .never
+          }, cancel: cancel))
+    }
+  }
+
+  private func cancel() { input = "" }
+
+  private func submit(_ submitted: String) {
+    input = ""
+    read(submitted)
+  }
+}
+
+/// PasteButton requires iOS 16. Check only the presence of text until the user taps Paste.
+private struct PairingPasteButton: View {
+  let paste: ([String]) -> Void
+  @State private var hasText = false
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      PasteButton(payloadType: String.self, onPaste: paste)
+    } else {
+      Button {
+        if let text = UIPasteboard.general.string { paste([text]) }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "doc.on.clipboard").imageScale(.small).accessibilityHidden(true)
+          Text("Paste")
+        }
+        .font(.body)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.tint, in: Capsule())
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(!hasText)
+      .onAppear { hasText = UIPasteboard.general.hasStrings }
+      .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+        hasText = UIPasteboard.general.hasStrings
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        hasText = UIPasteboard.general.hasStrings
+      }
+    }
   }
 }
 

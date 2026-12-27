@@ -12,6 +12,10 @@ struct DeviceAccessCard: View {
   @Environment(\.answersInDock) private var answersInDock
 
   var body: some View {
+    observingProperties([model.$agentId, model.host.$info, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 7) {
         RequestHeading(
@@ -40,7 +44,7 @@ struct DeviceAccessCard: View {
     }
     .requestCard()
     .waitingCard(answersInDock)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Mobile device request")
   }
@@ -62,6 +66,10 @@ struct DeviceAccessLine: View {
   @State private var revoking = false
 
   var body: some View {
+    observingProperties([model.$status, model.host.$deviceName, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(
       mark: mark, answer: title, subject: entry.deviceName, device: model.otherDevice(entry.device)
     ) {

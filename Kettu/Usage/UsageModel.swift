@@ -55,7 +55,6 @@ struct UsageReading {
 
 /// The page's filters and figures. Each computer keeps its own usage, so the page reads every one
 /// shown and adds the answers up; what the views draw is worked out here, once per change.
-@Observable
 final class UsagePageModel {
   /// What this device last read of a host, shown while the host is offline.
   struct Saved {
@@ -67,60 +66,60 @@ final class UsagePageModel {
   /// How the page's own read of an agent's plan limits goes.
   enum LimitRead { case reading, failed }
 
-  @ObservationIgnored static var saved: [String: Saved] = [:]
-  @ObservationIgnored private static var keptRange = UsageRange.days(30)
-  @ObservationIgnored private static var keptMetric = UsageMetric.tokens
-  @ObservationIgnored private static var keptGroup = UsageGroup.model
+  static var saved: [String: Saved] = [:]
+  private static var keptRange = UsageRange.days(30)
+  private static var keptMetric = UsageMetric.tokens
+  private static var keptGroup = UsageGroup.model
   /// When opening the page last asked each host's agents for their plan limits.
-  @ObservationIgnored private static var limitsAsked: [String: Date] = [:]
+  private static var limitsAsked: [String: Date] = [:]
   /// How long a host's read may take before the page goes on without it.
-  private static let patience = Duration.seconds(5)
+  private static let patience = KettuDuration.seconds(5)
 
-  private(set) var range: UsageRange
-  private(set) var window: UsageWindow?
-  private(set) var scope = UsageScope.computer
-  private(set) var metric: UsageMetric
-  private(set) var focus: UsageFocus?
-  private(set) var modelFilter: String?
-  private(set) var projectFilter: String?
-  var group: UsageGroup { didSet { Self.keptGroup = group } }
+  @KettuTracked private(set) var range: UsageRange
+  @KettuTracked private(set) var window: UsageWindow? = nil
+  @KettuTracked private(set) var scope = UsageScope.computer
+  @KettuTracked private(set) var metric: UsageMetric
+  @KettuTracked private(set) var focus: UsageFocus? = nil
+  @KettuTracked private(set) var modelFilter: String? = nil
+  @KettuTracked private(set) var projectFilter: String? = nil
+  @KettuTracked var group: UsageGroup { didSet { Self.keptGroup = group } }
 
   /// The figures as the views draw them; nil until the first computer answered.
-  private(set) var board: UsageBoard?
-  private(set) var tile: UsageTile?
+  @KettuTracked private(set) var board: UsageBoard? = nil
+  @KettuTracked private(set) var tile: UsageTile? = nil
   /// The answers `board` was made of, added up, for the export.
-  @ObservationIgnored private(set) var page: UsagePage?
-  private(set) var status: UsageStatus?
+  private(set) var page: UsagePage?
+  @KettuTracked private(set) var status: UsageStatus? = nil
   /// The first read of the agents' logs is under way; kept beside `importing`, whose progress moves
   /// many times a second, for a view that only asks whether there is any.
-  private(set) var isImporting = false
-  private(set) var loading = false
-  private(set) var syncing = false
-  private(set) var error: String?
+  @KettuTracked private(set) var isImporting = false
+  @KettuTracked private(set) var loading = false
+  @KettuTracked private(set) var syncing = false
+  @KettuTracked private(set) var error: String? = nil
   /// Why a filter was taken off again, for a toast.
-  var refusal: String?
+  @KettuTracked var refusal: String? = nil
   /// By `PlanCard.readKey`.
-  private(set) var limitReads: [String: LimitRead] = [:]
+  @KettuTracked private(set) var limitReads: [String: LimitRead] = [:]
   /// Each host's agents with usage, by the host's id.
-  private(set) var used: [String: [String]] = [:]
+  @KettuTracked private(set) var used: [String: [String]] = [:]
   /// When the newest answer came.
-  private(set) var readAt: Date?
+  @KettuTracked private(set) var readAt: Date? = nil
   /// The hosts whose figures are not in the sums.
-  private(set) var missing: [String] = []
+  @KettuTracked private(set) var missing: [String] = []
 
-  @ObservationIgnored private var hosts: [HostModel] = []
-  @ObservationIgnored private var readings: [String: UsageReading] = [:]
-  @ObservationIgnored private var statuses: [String: UsageStatus] = [:]
+  private var hosts: [HostModel] = []
+  private var readings: [String: UsageReading] = [:]
+  private var statuses: [String: UsageStatus] = [:]
   /// Per host: the read under way, and whether it is to read again once it ends because the
   /// filters or the host's usage changed meanwhile. A host has one read at a time.
-  @ObservationIgnored private var readers: [String: Task<Void, Never>] = [:]
-  @ObservationIgnored private var stale: Set<String> = []
-  @ObservationIgnored private var late: Set<String> = []
-  @ObservationIgnored private var failures: [String: String] = [:]
+  private var readers: [String: Task<Void, Never>] = [:]
+  private var stale: Set<String> = []
+  private var late: Set<String> = []
+  private var failures: [String: String] = [:]
   /// Per host: the range catching up last read it for, so it does so once per range.
-  @ObservationIgnored private var caughtUp: [String: DayRange] = [:]
-  @ObservationIgnored private var latest: String?
-  @ObservationIgnored private var syncs: Set<String> = []
+  private var caughtUp: [String: DayRange] = [:]
+  private var latest: String?
+  private var syncs: Set<String> = []
 
   init() {
     range = Self.keptRange
@@ -416,7 +415,7 @@ final class UsagePageModel {
   private func readOnce(_ host: HostModel) async {
     late.remove(host.id)
     let waiting = Task {
-      try? await Task.sleep(for: Self.patience)
+      try? await Task.kettuSleep(for: Self.patience)
       guard !Task.isCancelled else { return }
       late.insert(host.id)
       show()

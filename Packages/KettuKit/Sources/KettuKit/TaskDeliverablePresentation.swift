@@ -25,7 +25,7 @@ public struct TaskDeliverableDisplay: Equatable, Sendable {
   /// 为链接类交付物生成主标题与副标题：优先展示说明文本，缺省时回退到不重复的域名。
   public static func link(title: String, detail: String?, url: String) -> Self {
     let trimmedURL = nonEmpty(url)
-    let host = trimmedURL.flatMap(URL.init(string:))?.host().flatMap(nonEmpty)
+    let host = trimmedURL.flatMap(URL.init(string:))?.kettuHost().flatMap(nonEmpty)
     let primary = nonEmpty(title) ?? host ?? trimmedURL ?? ""
     let detailText = nonEmpty(detail)
     let fallback = host == primary ? nil : host

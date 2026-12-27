@@ -1,25 +1,29 @@
+import Combine
 import Foundation
 import KettuKit
-import Observation
 
 /// Where New session starts the next session of a project: Local, its folder, or a new worktree,
 /// remembered per project as on the desktop, with the base and the branch name being picked.
-@MainActor @Observable
+@MainActor
 final class WorktreeChoice {
   static let shared = WorktreeChoice()
 
   private static let key = "worktreeChoice"
 
   /// The projects whose next session starts in a new worktree, by `hostId\nprojectPath`.
-  private var worktree: Set<String>
+  @KettuTracked private var worktree: Set<String>
   /// The base picked for each project's next worktree; none is its current branch.
-  private var bases: [String: String] = [:]
+  @KettuTracked private var bases: [String: String] = [:]
   /// What the user wrote for the next worktree's `{slug}`; nil lets Kettu name it.
-  var slug: String?
+  @KettuTracked var slug: String? = nil
   /// Each project's branch template, as last read from its host.
-  private var templates: [String: String] = [:]
+  @KettuTracked private var templates: [String: String] = [:]
   /// Why a project's template couldn't be read, until it is.
-  private var templateErrors: [String: String] = [:]
+  @KettuTracked private var templateErrors: [String: String] = [:]
+
+  var choiceChanges: [ObservableObjectPublisher?] {
+    [$worktree, $bases, $slug, $templates, $templateErrors]
+  }
 
   private init() {
     worktree = Set(UserDefaults.standard.stringArray(forKey: Self.key) ?? [])

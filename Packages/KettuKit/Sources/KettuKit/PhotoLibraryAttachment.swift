@@ -38,13 +38,16 @@ public enum PhotoLibraryVideoOutcome: Hashable, Sendable {
 
 /// `Transferable` wrapper that imports a photo-library video as a temporary file on disk instead of
 /// loading the entire video into RAM.
-public struct PickedVideoTransfer: Transferable, Sendable {
+public struct PickedVideoTransfer: Sendable {
   public let outcome: PhotoLibraryVideoOutcome
 
   public init(outcome: PhotoLibraryVideoOutcome) {
     self.outcome = outcome
   }
+}
 
+@available(iOS 16.0, *)
+extension PickedVideoTransfer: Transferable {
   public static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(importedContentType: .movie) { received in
       PickedVideoTransfer(
@@ -186,7 +189,7 @@ public enum PhotoLibraryAttachment {
     }
 
     let fileManager = FileManager.default
-    let directory = temporaryRoot.appending(
+    let directory = temporaryRoot.kettuAppendingLocal(
       path: "KettuPickedVideo-\(UUID().uuidString)",
       directoryHint: .isDirectory
     )
@@ -194,7 +197,7 @@ public enum PhotoLibraryAttachment {
     do {
       try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
       let initialName = sanitizedFileName(sourceName) ?? "video"
-      let destination = directory.appending(path: initialName, directoryHint: .notDirectory)
+      let destination = directory.kettuAppendingLocal(path: initialName, directoryHint: .notDirectory)
       try fileManager.copyItem(at: resolvedSource, to: destination)
 
       if let copiedSize = AttachmentFile.fileSize(at: destination) {
@@ -251,11 +254,12 @@ public enum PhotoLibraryAttachment {
       guard normalized != staged.url.lastPathComponent else {
         return .staged(staged)
       }
-      let renamedURL = staged.directory.appending(path: normalized, directoryHint: .notDirectory)
+      let renamedURL = staged.directory.kettuAppendingLocal(path: normalized, directoryHint: .notDirectory)
       do {
         let fileManager = FileManager.default
         if normalized.lowercased() == staged.url.lastPathComponent.lowercased() {
-          let intermediate = staged.directory.appending(path: "\(UUID().uuidString).tmp", directoryHint: .notDirectory)
+          let intermediate = staged.directory.kettuAppendingLocal(
+            path: "\(UUID().uuidString).tmp", directoryHint: .notDirectory)
           try fileManager.moveItem(at: staged.url, to: intermediate)
           try fileManager.moveItem(at: intermediate, to: renamedURL)
         } else {

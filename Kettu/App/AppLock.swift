@@ -1,12 +1,15 @@
+import Combine
 import Foundation
 import KettuKit
 import LocalAuthentication
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension AppLock: Observable {}
+
 /// Face ID or the passcode when the user turned it on: before Kettu shows, before an answer that
 /// allows an agent's request, and before choosing Full access in the composer.
-@Observable
 final class AppLock {
   static let unlockKey = "faceIDUnlock"
   static let allowKey = "faceIDBeforeAllowing"
@@ -17,10 +20,10 @@ final class AppLock {
 
   typealias Cover = AppLockState.Cover
 
-  private var state: AppLockState
-  private(set) var unlocking = false
-  var failure: String?
-  @ObservationIgnored private let window = LockCoverWindow()
+  @KettuTracked private var state: AppLockState
+  @KettuTracked private(set) var unlocking = false
+  @KettuTracked var failure: String? = nil
+  private let window = LockCoverWindow()
 
   init() {
     let enabled = UserDefaults.standard.bool(forKey: Self.unlockKey)
@@ -31,6 +34,8 @@ final class AppLock {
     #endif
     state = AppLockState(isEnabled: enabled, locked: initialLocked)
   }
+
+  var stateChanges: ObservableObjectPublisher? { $state }
 
   var locked: Bool { state.locked }
 
@@ -231,10 +236,15 @@ extension AppLockState.ScenePhase {
 /// the front; tapping the glyph tries again, and iOS falls back to the passcode. The App Switcher
 /// shows the same page while locked.
 struct AppLockedView: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let lock: AppLock
   @State private var biometry = LAContext().biometryKindNow
 
   var body: some View {
+    observingProperties([lock.$failure]) { pageContent }
+  }
+
+  private var pageContent: some View {
     GeometryReader { proxy in
       let compactHeight = proxy.size.height < 720
       VStack(spacing: 0) {
@@ -249,13 +259,13 @@ struct AppLockedView: View {
           Text("Kettu is locked")
             .font(.system(size: 22, weight: .semibold))
             .tracking(-0.44)
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(surfaceColors.ink)
             .padding(.top, 20)
             .accessibilityAddTraits(.isHeader)
           if let failure = lock.failure {
             Text(failure)
               .font(.system(size: 13))
-              .foregroundStyle(Palette.dangerStrong)
+              .foregroundStyle(surfaceColors.dangerStrong)
               .multilineTextAlignment(.center)
               .padding(.top, 12)
           }
@@ -267,7 +277,7 @@ struct AppLockedView: View {
             Task { await lock.unlock() }
           } label: {
             glyph
-              .foregroundStyle(Palette.ink)
+              .foregroundStyle(surfaceColors.ink)
               .frame(width: 72, height: 72)
               .kettuGlass(in: Circle(), interactive: true)
               .contentShape(Circle())
@@ -277,7 +287,7 @@ struct AppLockedView: View {
           .accessibilityLabel(hint)
           Text(hint)
             .font(.system(size: 13))
-            .foregroundStyle(Palette.ink3)
+            .foregroundStyle(surfaceColors.ink3)
             .accessibilityHidden(true)
         }
         .padding(.bottom, compactHeight ? 28 : 56)

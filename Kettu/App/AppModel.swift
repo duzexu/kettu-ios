@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import KettuP2P
 import Network
@@ -24,13 +25,36 @@ struct TaskRef: Hashable, Codable {
   var taskId: String
 }
 
-@Observable
-final class AppModel {
+@available(iOS 17.0, *)
+extension AppModel: Observable {}
+
+final class AppModel: @preconcurrency ObservableObject {
+  // No publisher is allocated by a property that uses native observation.
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    #if DEBUG
+      let galleryChanges = star.$galleryShown
+    #else
+      let galleryChanges: ObservableObjectPublisher? = nil
+    #endif
+    return Publishers.MergeMany(
+      (pairingRequests.cardChanges + [
+        lock.stateChanges, lock.$unlocking, star.$record, star.$starring, star.$burst, star.$thanking, galleryChanges,
+        $phase, $allHosts, $selection, $section, $paths,
+        $pendingExternalBackfill, $language, $hostFilter, $hostOrder, $homeProjectLayout,
+        $homeProjectSort, $homeShowEmptyProjects, $selectingSessions, $cleaningBots, $online,
+        $homeOnly, $addingProject, $homeFlatProjectOrder, $regular, $youInList,
+        $youAsks, $usesSplitSelection, $pairing, $remoteDesktop, $openedPairing,
+        $toast, $shared, $needsLocalNetworkNote, $chosenDeviceName, $ownRelayDiscoveries,
+        $ownRelayDiscoveryRevision, $localMode,
+        account.$status, account.$relayOn, account.$preferredRelay, account.regionStatus.$snapshot,
+      ]).compactMap { $0 })
+  }
+
   enum Phase { case welcome, main }
 
-  private(set) var phase: Phase = .welcome
+  @KettuTracked private(set) var phase: Phase = .welcome
   /// Every host this device knows, those of another account than the one signed in now included.
-  private(set) var allHosts: [HostModel] = []
+  @KettuTracked private(set) var allHosts: [HostModel] = []
   /// 当前账号可见的主机列表，按本机自定义主机顺序排列（联动首页、顶栏电脑选择器与电脑列表）。
   var hosts: [HostModel] {
     let signedIn = account.account?.profile.id
@@ -43,29 +67,29 @@ final class AppModel {
     return allHosts.filter { $0.belongsElsewhere(signedIn: signedIn) }
   }
   /// The session open beside the list on iPad.
-  var selection: SessionRef?
+  @KettuTracked var selection: SessionRef? = nil
   /// The section in front: the iPhone's tab, the iPad sidebar's choice.
-  var section: AppSection = .home
+  @KettuTracked var section: AppSection = .home
   /// 每个 Tab 导航栈当前压入的路由序列（iPhone 按 Tab 分栈，iPad 详情列统一使用 `.sessions`）。
-  var paths: [AppSection: [AppRoute]] = [:]
+  @KettuTracked var paths: [AppSection: [AppRoute]] = [:]
   /// 冷启动外部入口因缺少本地缓存而暂以单层打开的会话标记，待拉回归属信息后静默补入父级页。
-  private var pendingExternalBackfill: PendingExternalBackfill?
+  @KettuTracked private var pendingExternalBackfill: PendingExternalBackfill? = nil
 
   /// 判断指定会话当前是否正等待冷启动异步补栈，避免常规会话订阅无关列表状态。
   func hasPendingExternalBackfill(hostId: String, sessionId: String) -> Bool {
     pendingExternalBackfill?.hostId == hostId && pendingExternalBackfill?.sessionId == sessionId
   }
   /// The language chosen for Kettu, which the whole interface is drawn again in when it changes.
-  var language = AppLanguage.stored(in: .standard, domain: Bundle.main.bundleIdentifier ?? "") {
+  @KettuTracked var language = AppLanguage.stored(in: .standard, domain: Bundle.main.bundleIdentifier ?? "") {
     didSet { language.store(in: .standard) }
   }
   /// The computer the tabs' lists are filtered to; nil, the default, shows every computer. Kept
   /// on this device across launches.
-  var hostFilter: String? {
+  @KettuTracked var hostFilter: String? = nil {
     didSet { defaults.set(hostFilter, forKey: "computerFilter") }
   }
   /// 本机保存的主机自定义顺序（仅影响当前设备上的展示顺序，不回写远端主机）。
-  var hostOrder: [String] =
+  @KettuTracked var hostOrder: [String] =
     UserDefaults.standard.stringArray(forKey: HomeDisplayStorageKeys.hostOrder) ?? []
   {
     didSet { defaults.set(hostOrder, forKey: HomeDisplayStorageKeys.hostOrder) }
@@ -74,39 +98,39 @@ final class AppModel {
   /// back to Home with its project open rather than to a project's page.
   let homeProjectStyle = HomeProjectStyle.tree
   /// 首页项目布局偏好：按电脑分组（默认）或平铺列表。
-  var homeProjectLayout: HomeProjectLayout =
+  @KettuTracked var homeProjectLayout: HomeProjectLayout =
     UserDefaults.standard.string(forKey: HomeDisplayStorageKeys.projectLayout)
     .flatMap(HomeProjectLayout.init(rawValue:)) ?? .computer
   {
     didSet { defaults.set(homeProjectLayout.rawValue, forKey: HomeDisplayStorageKeys.projectLayout) }
   }
   /// 首页项目排序偏好：自定义拖拽（默认）、最近活跃或按名称。
-  var homeProjectSort: HomeProjectSort =
+  @KettuTracked var homeProjectSort: HomeProjectSort =
     UserDefaults.standard.string(forKey: HomeDisplayStorageKeys.projectSort)
     .flatMap(HomeProjectSort.init(rawValue:)) ?? .custom
   {
     didSet { defaults.set(homeProjectSort.rawValue, forKey: HomeDisplayStorageKeys.projectSort) }
   }
   /// 首页是否显示尚无任何会话的空项目（默认开启）。
-  var homeShowEmptyProjects: Bool =
+  @KettuTracked var homeShowEmptyProjects: Bool =
     UserDefaults.standard.object(forKey: HomeDisplayStorageKeys.showEmptyProjects) as? Bool ?? true
   {
     didSet { defaults.set(homeShowEmptyProjects, forKey: HomeDisplayStorageKeys.showEmptyProjects) }
   }
   /// The list beside the page was touched last, so what opens next takes the page's place.
-  @ObservationIgnored var listActs = false
+  var listActs = false
   /// Home's sessions are being chosen, to act on many at once.
-  var selectingSessions = false
+  @KettuTracked var selectingSessions = false
   /// The Bots nobody uses are being gone through.
-  var cleaningBots = false
+  @KettuTracked var cleaningBots = false
   /// This device has a network at all.
-  private(set) var online = true
+  @KettuTracked private(set) var online = true
   /// What Home is narrowed to, until Kettu starts again.
-  var homeOnly = HomeOnly.all
+  @KettuTracked var homeOnly = HomeOnly.all
   /// The computer a project is being opened on, over the page in front.
-  var addingProject: AddProjectTarget?
+  @KettuTracked var addingProject: AddProjectTarget? = nil
   /// 平铺模式下本机保存的跨主机项目自定义拖拽顺序（key 为 `hostId/projectPath` 或 `hostId/:none`）。
-  var homeFlatProjectOrder: [String] =
+  @KettuTracked var homeFlatProjectOrder: [String] =
     UserDefaults.standard.stringArray(forKey: HomeDisplayStorageKeys.flatProjectOrder) ?? []
   {
     didSet { defaults.set(homeFlatProjectOrder, forKey: HomeDisplayStorageKeys.flatProjectOrder) }
@@ -114,20 +138,20 @@ final class AppModel {
   /// Which parents on Home are folded, as the user left them.
   let folds = HomeFolds()
   /// The iPad's layout, where every page is pushed on the detail column.
-  private(set) var regular = false
+  @KettuTracked private(set) var regular = false
   /// You stands in the list's place beside the page, which its rows open.
-  var youInList = false
+  @KettuTracked var youInList = false
   /// Counts each time You is asked for there, so a list put aside comes back for it.
-  private(set) var youAsks = 0
+  @KettuTracked private(set) var youAsks = 0
   /// True when `SplitMain` is wide enough (`>= 820pt`) to dock two columns and present sessions
   /// via `selection` beside the sidebar rather than pushing `.session` onto `paths[.home]`.
-  var usesSplitSelection = false
+  @KettuTracked var usesSplitSelection = false
   /// The pairing page over the tabs, when it is open.
-  var pairing: PairingStart?
+  @KettuTracked var pairing: PairingStart? = nil
   /// The full-screen Remote Desktop viewer over the tabs, when it is open.
-  var remoteDesktop: RemoteDesktopTarget?
+  @KettuTracked var remoteDesktop: RemoteDesktopTarget? = nil
   /// A pairing link another app opened Kettu with, until the welcome page or the tabs open it.
-  var openedPairing: PairingStart?
+  @KettuTracked var openedPairing: PairingStart? = nil
   /// Face ID before Kettu shows, when the user turned it on.
   let lock = AppLock()
   /// The Kettu account, which reaches hosts through the relay while signed in.
@@ -145,57 +169,57 @@ final class AppModel {
   /// Coordinates one-click updates across all paired computers from this device.
   let fleetUpdates = FleetUpdateModel()
   /// The note at the bottom of the screen, such as an archive the user can still undo.
-  var toast: Toast?
+  @KettuTracked var toast: Toast? = nil
   /// Where something shared from another app went, for the navigation to open and then clear.
-  var shared: SharedDestination?
+  @KettuTracked var shared: SharedDestination? = nil
 
   /// The explanation before the first direct connection, which comes before the system's own
   /// local network prompt.
-  private(set) var needsLocalNetworkNote = false
+  @KettuTracked private(set) var needsLocalNetworkNote = false
   /// The name chosen in Settings for this device on the hosts it pairs with from now on; nil for
   /// the suggested one.
-  var chosenDeviceName = UserDefaults.standard.string(forKey: "deviceName") {
+  @KettuTracked var chosenDeviceName = UserDefaults.standard.string(forKey: "deviceName") {
     didSet { defaults.set(chosenDeviceName, forKey: "deviceName") }
   }
   /// Non-sensitive summaries of saved self-hosted relay discovery entries (keys stay isolated in Keychain).
-  private(set) var ownRelayDiscoveries: [OwnRelayDiscoverySummary] = []
+  @KettuTracked private(set) var ownRelayDiscoveries: [OwnRelayDiscoverySummary] = []
   /// Primary saved self-hosted discovery summary for compatibility.
   var ownRelayDiscovery: OwnRelayDiscoverySummary? { ownRelayDiscoveries.first }
   /// Revision counter incremented whenever saved self-hosted discovery entries change.
-  private(set) var ownRelayDiscoveryRevision = 0
+  @KettuTracked private(set) var ownRelayDiscoveryRevision = 0
   /// Local, chosen in the onboarding: this device goes through none of Kettu's servers, so it
   /// signs in to no account and gives its hosts no push target. Signing in ends it.
-  var localMode = UserDefaults.standard.bool(forKey: "localMode") {
+  @KettuTracked var localMode = UserDefaults.standard.bool(forKey: "localMode") {
     didSet {
       defaults.set(localMode, forKey: "localMode")
       NotificationsModel.shared.syncAll()
     }
   }
 
-  @ObservationIgnored private let defaults = UserDefaults.standard
-  @ObservationIgnored let knownHosts = KnownHostStore()
-  @ObservationIgnored let ownRelayDiscoveryStore = OwnRelayDiscoveryStore()
-  @ObservationIgnored private let deviceKeys = DeviceKeyStore.shared
-  @ObservationIgnored private var peerSystem: LibDataChannelPeerSystem?
-  @ObservationIgnored let deviceCache = DeviceCache()
+  private let defaults = UserDefaults.standard
+  let knownHosts = KnownHostStore()
+  let ownRelayDiscoveryStore = OwnRelayDiscoveryStore()
+  private let deviceKeys = DeviceKeyStore.shared
+  private var peerSystem: LibDataChannelPeerSystem?
+  let deviceCache = DeviceCache()
   /// A read of what was shared is under way, and whether to read once more after it, for a share that
   /// came meanwhile.
-  @ObservationIgnored var receivingShares = false
-  @ObservationIgnored var receivesSharesAgain = false
-  @ObservationIgnored let draftStore = DraftStore()
-  @ObservationIgnored private let network = NWPathMonitor()
+  var receivingShares = false
+  var receivesSharesAgain = false
+  let draftStore = DraftStore()
+  private let network = NWPathMonitor()
   /// The interfaces and gateways of the last network path, empty while there is none.
-  @ObservationIgnored private var lastNetwork: [String]?
+  private var lastNetwork: [String]?
   /// 当前是否仅处于蜂窝移动网络（无 Wi-Fi/有线且无 VPN），用于跳过局域网私有直连地址。
-  @ObservationIgnored private var cellularOnly = false
+  private var cellularOnly = false
   /// Off until the scene first says the app is in front, so a launch in the background, as for a
   /// push or a notification's action, reaches no host of its own accord.
-  @ObservationIgnored private var foreground = false
+  private var foreground = false
   /// The time iOS gives the app after it leaves the foreground, held until it runs out or the app is back.
-  @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+  private var backgroundTask = UIBackgroundTaskIdentifier.invalid
   /// Visible `SessionScreen` instances ordered by most recent appearance so Live Activities follow
   /// the session the user is viewing when moving to the background.
-  @ObservationIgnored private var sessionFocusStack: [(screen: UUID, ref: SessionRef)] = []
+  private var sessionFocusStack: [(screen: UUID, ref: SessionRef)] = []
 
   /// The session currently on screen, if any.
   var focusedSession: SessionRef? { sessionFocusStack.last?.ref }
@@ -1018,7 +1042,7 @@ final class AppModel {
     let query = Dictionary(
       (parts.queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } },
       uniquingKeysWith: { a, _ in a })
-    switch url.host() {
+    switch url.kettuHost() {
     case "home":
       section = .home
       popToRoot()
@@ -1351,13 +1375,20 @@ final class AppModel {
   /// the scanner when there is none.
   @discardableResult
   func openPairing(_ url: URL) -> Bool {
-    if url.scheme == "kettu", url.host() == "pairing" {
+    if url.scheme == "kettu", url.kettuHost() == "pairing" {
       openedPairing = PairingStart()
       return true
     }
-    guard url.scheme == "https", url.host() == "kettu.sh", url.path() == "/pair" || url.path().hasPrefix("/pair/")
+    guard url.scheme == "https", url.kettuHost() == "kettu.sh",
+      url.kettuPath() == "/pair" || url.kettuPath().hasPrefix("/pair/")
     else { return false }
-    openedPairing = PairingStart(link: url.fragment().flatMap { $0.isEmpty ? nil : $0 })
+    let fragment: String?
+    if #available(iOS 16.0, *) {
+      fragment = url.fragment()
+    } else {
+      fragment = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedFragment
+    }
+    openedPairing = PairingStart(link: fragment.flatMap { $0.isEmpty ? nil : $0 })
     return true
   }
 

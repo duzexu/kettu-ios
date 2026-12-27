@@ -159,7 +159,7 @@ extension AppGroupFile {
   /// 主 App 本地驱动灵动岛与锁屏卡片的实时活动快照；首次解锁后即可读取，保证锁屏正常展示。
   public static func liveActivity(in folder: URL) -> Self where Value == LocalActivitySnapshot {
     Self(
-      url: folder.appending(path: "live-activity.json"),
+      url: folder.kettuAppendingLocal(path: "live-activity.json"),
       protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 }

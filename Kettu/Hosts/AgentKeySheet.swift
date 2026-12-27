@@ -32,6 +32,10 @@ struct AgentKeyForm: View {
   private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("API key for \(agent.name)"))
       SetFieldCard {
@@ -130,7 +134,7 @@ enum AgentDot {
     }
   }
 
-  static func name(_ name: String) -> LocalizedStringResource {
+  static func name(_ name: String) -> KettuTextResource {
     switch name {
     case "teal": "Teal"
     case "violet": "Violet"

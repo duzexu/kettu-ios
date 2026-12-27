@@ -19,8 +19,12 @@ struct RoutineWhereRows: View {
   let setOption: (String, String) -> Void
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     hostRow
-    LabeledContent {
+    KettuLabeledContent {
       PopButton {
         projectItems
       } label: {
@@ -40,7 +44,7 @@ struct RoutineWhereRows: View {
     } label: {
       Label("Project", image: .folder)
     }
-    LabeledContent {
+    KettuLabeledContent {
       PopButton {
         agentItems
       } label: {
@@ -55,7 +59,7 @@ struct RoutineWhereRows: View {
     if let model = option(.model) {
       let effort = effortOption(for: model)
       let effortSummary = effort.flatMap { $0.shownEffortName(for: chosen($0)) }
-      LabeledContent {
+      KettuLabeledContent {
         PopButton {
           var items = choices(model)
           if let effort {
@@ -79,7 +83,7 @@ struct RoutineWhereRows: View {
       Text(verbatim: host?.displayName ?? "")
     }
     if let pickHost {
-      LabeledContent {
+      KettuLabeledContent {
         PopButton {
           hosts.filter { $0.state.isConnected }.map { candidate in
             .row(candidate.displayName, art: HostIcon(candidate.info, size: 19), on: candidate.id == host?.id) {
@@ -97,7 +101,7 @@ struct RoutineWhereRows: View {
         Label("Computer", image: .computer)
       }
     } else {
-      LabeledContent {
+      KettuLabeledContent {
         name
       } label: {
         Label("Computer", image: .computer)
@@ -226,7 +230,7 @@ struct RoutineScopeRows: View {
     Toggle(isOn: Binding(get: { scope.web }, set: { set(PermissionScope(level: scope.level, web: $0)) })) {
       TwoLineLabel(title: Text("Use the web"), note: Text("Fetch pages and search the web."), icon: .web)
     }
-    LabeledContent {
+    KettuLabeledContent {
       PopButton {
         Self.limits(timeLimitMinutes).map { limit in
           .row(RoutineFormat.minutes(limit), on: limit == timeLimitMinutes) { setTimeLimit(limit) }

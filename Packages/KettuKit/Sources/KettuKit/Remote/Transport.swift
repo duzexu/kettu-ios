@@ -45,7 +45,7 @@ public final class TCPTransport: Transport {
 
   private let connection: NWConnection
   private let queue = DispatchQueue(label: "sh.kettu.tcp-transport")
-  private let unsent = OSAllocatedUnfairLock(initialState: Unsent())
+  private let unsent = KettuUnfairLock(initialState: Unsent())
 
   private init(_ connection: NWConnection) {
     self.connection = connection
@@ -72,7 +72,7 @@ public final class TCPTransport: Transport {
   private func start() async throws {
     try Task.checkCancellation()
     let connection = connection
-    let waiting = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
+    let waiting = KettuUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
     let finish: @Sendable (Result<Void, any Error>) -> Void = { result in
       waiting.withLock { pending in
         let continuation = pending

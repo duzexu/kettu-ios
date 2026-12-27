@@ -41,9 +41,8 @@ struct SubagentBadge: View {
           ? Text("^[\(running) sub-agent](inflect: true) running")
           : Text("^[\(listed.count) sub-agent](inflect: true)")
       )
-      .popover(isPresented: $listing) {
+      .kettuPopover(isPresented: $listing) {
         SubagentList(host: host, subagents: subagents) { listing = false }
-          .presentationCompactAdaptation(.popover)
       }
     }
   }
@@ -59,7 +58,7 @@ struct SubagentList: View {
   let dismiss: () -> Void
   @AppStorage(showFinishedKey) private var showFinished = false
   @State private var details = SubSessionDetails()
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   static func listed(_ all: [SessionSummary], showFinished: Bool) -> [SessionSummary] {
@@ -69,6 +68,10 @@ struct SubagentList: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { agentList }
+  }
+
+  @ViewBuilder private var agentList: some View {
     let listed = Self.listed(subagents, showFinished: showFinished)
     let running = listed.count(where: \.working)
     VStack(alignment: .leading, spacing: 0) {
@@ -87,7 +90,7 @@ struct SubagentList: View {
       .padding(.horizontal, 14)
       .padding(.top, 12)
       .padding(.bottom, 4)
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 0) {
           ForEach(listed) { agent in
             Button {
@@ -99,7 +102,6 @@ struct SubagentList: View {
           }
         }
       }
-      .scrollBounceBehavior(.basedOnSize)
       .frame(maxHeight: 320)
       .fixedSize(horizontal: false, vertical: true)
       Divider().padding(.vertical, 4)
@@ -120,7 +122,7 @@ struct SubagentList: View {
         .lineLimit(1)
       Spacer(minLength: 8)
       TimelineView(.periodic(from: .now, by: agent.working ? 1 : 60)) { context in
-        meta(agent, now: context.date)
+        observingProperties([agent.working ? details.$details : nil]) { meta(agent, now: context.date) }
       }
     }
     .font(.subheadline)
@@ -137,7 +139,7 @@ struct SubagentList: View {
       if agent.working {
         details[agent.id]?.tools.map { Text("^[\($0) tool](inflect: true)") }
       } else if agent.endedInError {
-        Text("Failed").foregroundStyle(Palette.dangerStrong)
+        Text("Failed").kettuTextColor(Palette.dangerStrong)
       } else {
         Text("Done")
       }

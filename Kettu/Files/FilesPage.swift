@@ -62,6 +62,17 @@ struct FilesPage: View {
   private var host: HostModel { session.host }
 
   var body: some View {
+    observingProperties(
+      [
+        model.$list, model.$tree, model.$failure, model.$changes, model.$expanded, model.$showHidden,
+        model.$showIgnored, model.$folderReads, model.$loadingFolders, model.$folderReadErrors,
+        model.$folderReadsVersion, model.$query, model.$filtered, model.$search, model.$selected,
+        model.$revealCount, host.$state, host.$info, host.$projects, host.$cachedAt, host.$terminalAllowed,
+      ]
+    ) { filesContent }
+  }
+
+  @ViewBuilder private var filesContent: some View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(spacing: 0) {
@@ -71,9 +82,9 @@ struct FilesPage: View {
         }
         .padding(.bottom, 24)
       }
-      .refreshable { await model.load() }
-      .scrollDismissesKeyboard(.immediately)
-      .onChange(of: model.revealCount) {
+      .kettuScrollRefreshable { await model.load() }
+      .kettuScrollKeyboardDismissal(immediately: true)
+      .kettuOnChange(of: model.revealCount) {
         withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(model.selected, anchor: .center) }
       }
     }
@@ -86,10 +97,12 @@ struct FilesPage: View {
     }
     .panelPage(Text("Files"), subtitle: host.projectName(model.projectPath))
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) { moreMenu }
+      KettuTrailingIcon { moreMenu }
     }
-    .navigationDestination(item: $opened) { target in
-      FilePreview(host: host, projectPath: model.projectPath, target: target, change: model.changes[target.path])
+    .kettuNavigationDestination(item: $opened) { target in
+      observingReads {
+        FilePreview(host: host, projectPath: model.projectPath, target: target, change: model.changes[target.path])
+      }
     }
     .task { await model.load() }
     .task { await model.follow() }
@@ -103,7 +116,7 @@ struct FilesPage: View {
       )
     ) { await model.update(for: model.query) }
     .onDisappear { model.stopWatching() }
-    .navigationDestination(isPresented: $terminalOpened) {
+    .kettuNavigationDestination(isPresented: $terminalOpened) {
       SessionPanelPage(panel: .surfaces, session: session)
     }
     .sheet(item: $newItem) { target in
@@ -118,25 +131,17 @@ struct FilesPage: View {
         }
       }
     }
-    .alert(
+    .kettuNameAlert(
       "Rename",
-      isPresented: Binding(get: { renamingPath != nil }, set: { if !$0 { renamingPath = nil } })
+      isPresented: Binding(get: { renamingPath != nil }, set: { if !$0 { renamingPath = nil } }),
+      text: $renameDraft, placeholder: "Name", confirm: "Rename",
+      message: renamingPath.map { "Enter a new name for “\(FilePath.name($0))”." },
+      disabled: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || $0.contains("/") }
     ) {
-      TextField("Name", text: $renameDraft)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-      Button("Rename") {
-        guard let target = renamingPath else { return }
-        let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        renamingPath = nil
-        Task { await performRename(at: target, to: name) }
-      }
-      .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || renameDraft.contains("/"))
-      Button("Cancel", role: .cancel) { renamingPath = nil }
-    } message: {
-      if let target = renamingPath {
-        Text("Enter a new name for “\(FilePath.name(target))”.")
-      }
+      guard let target = renamingPath else { return }
+      let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+      renamingPath = nil
+      Task { await performRename(at: target, to: name) }
     }
     .alert(
       deletingPath.map { Text("Delete “\(FilePath.name($0))”?") } ?? Text("Delete?"),
@@ -212,7 +217,7 @@ struct FilesPage: View {
       TextField(
         "Filter, or ? to search in files", text: $model.query,
         prompt: (model.offline ? Text("Filter loaded files") : Text("Filter, or ? to search in files"))
-          .foregroundStyle(Palette.ink3)
+          .kettuTextColor(Palette.ink3)
       )
       .font(Typography.scaled(16, relativeTo: .body))
       .foregroundStyle(Palette.ink)
@@ -247,7 +252,7 @@ struct FilesPage: View {
       case .changes:
         model.changes.isEmpty
           ? Text("Changes")
-          : Text("Changes \(Text(verbatim: "\(model.changes.count)").foregroundStyle(Palette.faint))")
+          : Text("Changes \(Text(verbatim: "\(model.changes.count)").kettuTextColor(Palette.faint))")
       case .all: Text("All files")
       }
     }
@@ -345,10 +350,11 @@ struct FilesPage: View {
         Text(emptyFilterMessage(ignored: showIgnoredAction, hidden: showHiddenAction))
           .font(.footnote)
           .foregroundStyle(.secondary)
-        ViewThatFits(in: .horizontal) {
+        KettuHorizontalFit {
           HStack(spacing: 8) {
             emptyFilterButtons(ignored: showIgnoredAction, hidden: showHiddenAction)
           }
+        } narrow: {
           VStack(alignment: .leading, spacing: 8) {
             emptyFilterButtons(ignored: showIgnoredAction, hidden: showHiddenAction)
           }
@@ -468,11 +474,11 @@ struct FilesPage: View {
       .frame(minHeight: rowHeight)
     }
     .buttonStyle(PanelRowStyle(selected: model.selected == row.path))
-    .contextMenu {
+    .kettuShareMenu { menuShare in
       if row.isFolder {
-        folderActions(row.path)
+        folderActions(row.path, menuShare: menuShare)
       } else if change != .deleted {
-        fileActions(row.path)
+        fileActions(row.path, menuShare: menuShare)
       }
     } preview: {
       LiftedRow(path: row.path, change: change, ignored: row.isIgnored)
@@ -481,7 +487,7 @@ struct FilesPage: View {
     .id(row.path)
   }
 
-  @ViewBuilder private func folderActions(_ path: String) -> some View {
+  @ViewBuilder private func folderActions(_ path: String, menuShare: KettuMenuShare?) -> some View {
     if !model.offline {
       Button {
         newItem = NewItemTarget(folder: path, isFolder: false)
@@ -513,11 +519,12 @@ struct FilesPage: View {
       }
     }
     if !model.offline {
-      ShareLink(
+      KettuFileShareLink(
         item: HostFolderArchiveExport(
           client: host.client, projectPath: model.projectPath, paths: [path],
           archiveName: "\(FilePath.name(path)).zip"),
-        preview: SharePreview("\(FilePath.name(path)).zip")
+        preview: "\(FilePath.name(path)).zip",
+        menuShare: menuShare
       ) {
         Label("Download as ZIP…", image: .download)
       }
@@ -536,7 +543,7 @@ struct FilesPage: View {
     }
   }
 
-  @ViewBuilder private func fileActions(_ path: String) -> some View {
+  @ViewBuilder private func fileActions(_ path: String, menuShare: KettuMenuShare?) -> some View {
     if !model.offline {
       let parent = FilePath.folder(path)
       Button {
@@ -575,9 +582,10 @@ struct FilesPage: View {
         Label("Open in terminal", image: .terminal)
       }
     }
-    ShareLink(
+    KettuFileShareLink(
       item: HostFileExport(client: host.client, projectPath: model.projectPath, path: path),
-      preview: SharePreview(FilePath.name(path))
+      preview: FilePath.name(path),
+      menuShare: menuShare
     ) {
       Label("Share…", image: .share)
     }
@@ -678,8 +686,8 @@ struct FilesPage: View {
       .frame(minHeight: rowHeight)
     }
     .buttonStyle(PanelRowStyle(selected: model.selected == path))
-    .contextMenu {
-      if change != .deleted { fileActions(path) }
+    .kettuShareMenu { menuShare in
+      if change != .deleted { fileActions(path, menuShare: menuShare) }
     } preview: {
       LiftedRow(path: path, change: change, ignored: ignored)
     }
@@ -897,6 +905,10 @@ private struct NewFileItemSheet: View {
   }
 
   var body: some View {
+    observingProperties([model.$list, model.$folderReads, model.host.$projects]) { newItemContent }
+  }
+
+  @ViewBuilder private var newItemContent: some View {
     FittedSheet {
       SheetHeader(title: Text(isFolder ? "New folder" : "New file"))
     } content: {
@@ -936,7 +948,7 @@ private struct NewFileItemSheet: View {
               )
           }
           .padding(.horizontal, 16)
-          .onChange(of: name) { serverError = nil }
+          .kettuOnChange(of: name) { serverError = nil }
 
         if let validationError {
           Text(verbatim: validationError)

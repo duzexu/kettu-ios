@@ -70,16 +70,14 @@ struct PopItem {
 }
 
 /// The menu open in a window, owned by the nearest `popHost`.
-@MainActor @Observable
+@MainActor
 final class PopState {
-  fileprivate(set) var items: () -> [PopItem] = { [] }
-  fileprivate(set) var from: UUID?
-  fileprivate(set) var frame = CGRect.zero
-  fileprivate(set) var open = false
+  @KettuTracked fileprivate(set) var items: () -> [PopItem] = { [] }
+  @KettuTracked fileprivate(set) var from: UUID? = nil
+  @KettuTracked fileprivate(set) var frame = CGRect.zero
+  @KettuTracked fileprivate(set) var open = false
   /// The way into the rows' further levels, by index.
-  fileprivate(set) var level: [Int] = []
-
-  nonisolated init() {}
+  @KettuTracked fileprivate(set) var level: [Int] = []
 
   fileprivate func show(_ items: @escaping () -> [PopItem], from id: UUID, at frame: CGRect) {
     self.items = items
@@ -134,17 +132,21 @@ struct PopButton<Label: View>: View {
         toggle()
         // The finger may lift outside the button, which then never fires.
         Task {
-          try? await Task.sleep(for: .seconds(0.8))
+          if #available(iOS 16.0, *) {
+            try? await Task.sleep(for: .seconds(0.8))
+          } else {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+          }
           held = false
         }
       }, including: primary == nil ? .subviews : .all
     )
-    .onGeometryChange(for: CGRect.self) {
+    .kettuGeometry(for: CGRect.self) {
       $0.frame(in: .global)
     } action: { next in
       frame = next
     }
-    .sensoryFeedback(.selection, trigger: held) { _, now in now }
+    .kettuSensoryFeedback(.selection, trigger: held) { _, now in now }
     .accessibilityAction(named: Text("Show menu")) { toggle() }
   }
 
@@ -166,9 +168,13 @@ private struct PopHost: ViewModifier {
 
   func body(content: Content) -> some View {
     content.environment(\.popState, pop).overlay {
-      if pop.open {
-        GeometryReader { proxy in card(in: proxy.frame(in: .global)) }
+      observingProperties([pop.$open]) {
+        if pop.open {
+          GeometryReader { proxy in
+            observingProperties([pop.$frame]) { card(in: proxy.frame(in: .global)) }
+          }
           .ignoresSafeArea()
+        }
       }
     }
   }
@@ -222,9 +228,13 @@ private struct PopCard: View {
   }
 
   var body: some View {
+    observingReads { menu }
+  }
+
+  @ViewBuilder private var menu: some View {
     let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
     let shown = shown
-    ScrollView {
+    FittingScrollView(showsIndicators: false) {
       VStack(alignment: .leading, spacing: 0) {
         if let title = shown.title {
           Button {
@@ -246,14 +256,12 @@ private struct PopCard: View {
       }
       .padding(6)
       .fixedSize(horizontal: true, vertical: true)
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         $0.size.height
       } action: {
         natural = $0
       }
     }
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollIndicators(.hidden)
     .fixedSize(horizontal: true, vertical: false)
     .frame(height: natural == 0 ? nil : min(natural, room))
     .clipShape(shape)
@@ -349,7 +357,7 @@ private struct PopRowStyle: ButtonStyle {
       .background(
         on && danger
           ? Palette.dangerStrong.opacity(scheme == .dark ? 0.2 : 0.1)
-          : on ? Palette.selected : configuration.isPressed ? Palette.hover : .clear,
+          : on ? Palette.selected : configuration.kettuRowPressed ? Palette.hover : .clear,
         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
   }
 }

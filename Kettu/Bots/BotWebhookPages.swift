@@ -18,6 +18,10 @@ struct BotWebhooksPage: View {
   private var today: Double { Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000 }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let hooks = bot.webhooks ?? []
     let calls = (bot.webhookDeliveries ?? []).sorted { $0.at > $1.at }.prefix(20)
     Form {
@@ -48,7 +52,7 @@ struct BotWebhooksPage: View {
     }
     .botPage(Text("Webhooks"), bot: bot, on: host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button {
           adding = true
         } label: {
@@ -67,7 +71,7 @@ struct BotWebhooksPage: View {
     return NavigationLink {
       BotWebhookDetailPage(host: host, botId: bot.id, webhookId: hook.id)
     } label: {
-      LabeledContent {
+      KettuLabeledContent {
         if !hook.enabled {
           Text("Off")
         } else if count > 0 {
@@ -88,7 +92,7 @@ private struct BotWebhookCallRow: View {
   var hooks: [BotWebhook] = []
 
   var body: some View {
-    LabeledContent {
+    KettuLabeledContent {
       Text(verbatim: BotV2Labels.shortRowTime(call.at)).fixedSize()
     } label: {
       TwoLineLabel(title: title, note: note, icon: call.status == .accepted ? .checkCircle : .xCircle)
@@ -157,6 +161,10 @@ struct BotWebhookDetailPage: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let bot, let webhook {
         let fullUrl = bot.webhookBaseUrl.map {
@@ -268,8 +276,7 @@ struct BotWebhookDetailPage: View {
               Text("Instruction")
                 .font(Typography.scaled(12.5, relativeTo: .caption))
                 .foregroundStyle(Palette.ink3)
-              TextField("What to do when called", text: $instruction, axis: .vertical)
-                .lineLimit(3...6)
+              KettuMultilineField(Text("What to do when called"), text: $instruction, lines: 3...6)
             }
             webhookLevelRow($maxLevel)
             webhookPlaceRow($selectedProjectPath, projects: grantedProjects.map { ($0.path, $0.name) })
@@ -288,7 +295,7 @@ struct BotWebhookDetailPage: View {
           }
 
           Section {
-            LabeledContent("Secret rotated", value: BotV2Labels.relativeTime(webhook.secretAt))
+            KettuLabeledContent("Secret rotated", value: BotV2Labels.relativeTime(webhook.secretAt))
             Button {
               confirmRotate = true
             } label: {
@@ -346,7 +353,7 @@ struct BotWebhookDetailPage: View {
         .drawer(item: $secretShown) { BotWebhookSecretDrawer(result: $0) }
         .failureAlert($failure)
       } else {
-        ContentUnavailableView("Webhook not found", image: .link)
+        KettuUnavailableView("Webhook not found", image: .link)
       }
     }
   }
@@ -464,6 +471,10 @@ struct BotNewWebhookDrawer: View {
   private var grantedProjects: [BotChannelProject] { bot.grantedProjects }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("New webhook")) {
         Button(creating ? "Creating…" : "Create", action: create)
@@ -476,8 +487,7 @@ struct BotNewWebhookDrawer: View {
       Form {
         Section {
           TextField("Name (e.g. Sentry alerts)", text: $name)
-          TextField("Instruction for each incoming payload", text: $instruction, axis: .vertical)
-            .lineLimit(3...6)
+          KettuMultilineField(Text("Instruction for each incoming payload"), text: $instruction, lines: 3...6)
         }
         Section("Authentication") {
           webhookAuthRow($authMode)

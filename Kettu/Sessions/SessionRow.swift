@@ -5,6 +5,7 @@ import SwiftUI
 /// (with an optional `SubagentBadge`) and the time, what state it is in when that says something,
 /// then its facts.
 struct SessionRow: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   let host: HostModel
   let summary: SessionSummary
   /// Direct unarchived sub-agents of this session, rendered as a tappable `SubagentBadge`.
@@ -24,7 +25,7 @@ struct SessionRow: View {
 
   private var isWorktree: Bool { summary.worktree?.isLive == true }
   private var isMuted: Bool {
-    NotificationsModel.shared.states[host.id]?.choices.muted.contains(summary.id) == true
+    notificationModel.states[host.id]?.choices.muted.contains(summary.id) == true
   }
 
   private var titleBadge: AnyView? {
@@ -55,6 +56,10 @@ struct SessionRow: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Row(
       title: Text(summary.shownTitle),
       time: Text(verbatim: RelativeTime.clock(summary.updatedAt)),
@@ -96,8 +101,8 @@ struct SessionRow: View {
 
   private var detail: Text? {
     if host.isOffline { return Text("Offline · saved copy") }
-    if failed { return Text("Failed").foregroundStyle(Palette.dangerStrong) }
-    if waiting { return Text("Waiting for you").foregroundStyle(Palette.attDot) }
+    if failed { return Text("Failed").kettuTextColor(Palette.dangerStrong) }
+    if waiting { return Text("Waiting for you").kettuTextColor(Palette.attDot) }
     if running { return Text("Running") }
     return nil
   }
@@ -126,6 +131,10 @@ struct SessionLinkRow: View {
   let summary: SessionSummary
 
   var body: some View {
+    observingProperties([host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HomeSessionRow(host: host, summary: summary) {
       SessionRow(host: host, summary: summary, subagents: host.subagents(of: summary.id))
     }

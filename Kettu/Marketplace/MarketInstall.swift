@@ -107,9 +107,9 @@ enum MarketThing: Hashable {
 /// in turn where the server keeps an account.
 struct MarketInstallSheet: View {
   /// The computer whose catalog it was found in.
-  let lead: MarketplaceModel
+  @ObservedObject var lead: MarketplaceModel
   let thing: MarketThing
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @State private var hosts: Set<String>?
   @State private var everyAgent = true
@@ -122,6 +122,10 @@ struct MarketInstallSheet: View {
   @State private var signedIn = 0
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let id = signIns.first, let host = app.host(id), case .server(let server) = thing {
         let total = signedIn + signIns.count
@@ -155,7 +159,7 @@ struct MarketInstallSheet: View {
       DrawerBar(title: Text("Install \(thing.name)"))
       if app.hosts.count > 1 {
         DeskHeader(Text("On"))
-        DeskCard { ForEach(app.hosts) { computer($0) } }
+        DeskCard { ForEach(app.hosts) { item in observingReads { computer(item) } } }
       }
       if thing.forAgents {
         DeskHeader(Text("For"))
@@ -190,11 +194,13 @@ struct MarketInstallSheet: View {
       }
       if let note { DeskNote(note) }
       ForEach(failures.sorted { $0.key < $1.key }, id: \.key) { id, why in
-        Banner(tone: .bad, icon: .alertCircle) {
-          Text("\(app.host(id)?.displayName ?? id): \(why)").fixedSize(horizontal: false, vertical: true)
+        observingReads {
+          Banner(tone: .bad, icon: .alertCircle) {
+            Text("\(app.host(id)?.displayName ?? id): \(why)").fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(.horizontal, 16)
+          .padding(.top, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
       }
       Button(action: go) {
         if installing { DotMatrix(phase: .chase, size: 16, tint: Palette.primaryInk) } else { action }

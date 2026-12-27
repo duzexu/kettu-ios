@@ -19,7 +19,7 @@ final class MetricReports: NSObject, MXMetricManagerSubscriber {
   static let shared = MetricReports()
 
   nonisolated static var folder: URL {
-    URL.applicationSupportDirectory.appending(path: "metric-reports", directoryHint: .isDirectory)
+    URL.kettuApplicationSupportDirectory.kettuAppendingLocal(path: "metric-reports", directoryHint: .isDirectory)
   }
   nonisolated private static let kept: TimeInterval = 30 * 24 * 3600
 
@@ -83,7 +83,12 @@ final class MetricReports: NSObject, MXMetricManagerSubscriber {
   /// The hangs and slow launches iOS caught, without its other diagnostics.
   nonisolated private static func caught(_ payload: MXDiagnosticPayload) -> (name: String, json: Data)? {
     let hangs = (payload.hangDiagnostics ?? []).map { object($0.jsonRepresentation()) }
-    let launches = (payload.appLaunchDiagnostics ?? []).map { object($0.jsonRepresentation()) }
+    let launches: [Any]
+    if #available(iOS 16.0, *) {
+      launches = (payload.appLaunchDiagnostics ?? []).map { object($0.jsonRepresentation()) }
+    } else {
+      launches = []
+    }
     guard !hangs.isEmpty || !launches.isEmpty else { return nil }
     return report(
       "hangs", payload.timeStampEnd, nil, nil, ["hangs": hangs, "slowLaunches": launches.isEmpty ? nil : launches])
@@ -111,9 +116,9 @@ final class MetricReports: NSObject, MXMetricManagerSubscriber {
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       for report in reports {
-        let file = folder.appending(path: report.name)
+        let file = folder.kettuAppendingLocal(path: report.name)
         // iOS hands the past ones again on each launch.
-        guard !FileManager.default.fileExists(atPath: file.path()) else { continue }
+        guard !FileManager.default.fileExists(atPath: file.kettuPath()) else { continue }
         try report.json.write(to: file, options: .atomic)
       }
     } catch {

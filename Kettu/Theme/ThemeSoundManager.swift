@@ -1,27 +1,37 @@
 import AVFoundation
 import AudioToolbox
+import Combine
 import CryptoKit
 import Foundation
 import KettuKit
 import Observation
 
+@available(iOS 17.0, *)
+extension ThemeSoundManager: Observable {}
+
 /// Manages active theme notification sounds and local playback/preview for Kettu's built-in
 /// alert sound presets. Stages theme sounds into both the App Group `Library/Sounds/` directory
 /// (for `KettuNotifications`) and the app container's `Library/Sounds/` directory (for
 /// `ActivityKit` `AlertConfiguration`), falling back cleanly whenever omitted or unsupported.
-@Observable
 @MainActor
-final class ThemeSoundManager {
+final class ThemeSoundManager: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $activeThemeId, $currentSnapshot, $revision,
+      ].compactMap { $0 })
+  }
+
   static let shared = ThemeSoundManager()
 
-  private(set) var activeThemeId: String = KettuThemeConstants.builtinId
-  private(set) var currentSnapshot = ThemeNotificationSoundsSnapshot()
-  private(set) var revision = 0
+  @KettuTracked private(set) var activeThemeId: String = KettuThemeConstants.builtinId
+  @KettuTracked private(set) var currentSnapshot = ThemeNotificationSoundsSnapshot()
+  @KettuTracked private(set) var revision = 0
 
-  @ObservationIgnored private var activeSounds: [KettuNotificationSoundScenario: URL] = [:]
-  @ObservationIgnored private var player: AVAudioPlayer?
+  private var activeSounds: [KettuNotificationSoundScenario: URL] = [:]
+  private var player: AVAudioPlayer?
   /// Notified whenever the active theme's staged notification sound map changes.
-  @ObservationIgnored var onSoundsChanged: (() -> Void)?
+  var onSoundsChanged: (() -> Void)?
 
   private init() {}
 

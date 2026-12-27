@@ -20,14 +20,14 @@ struct HistoryList: View {
         Text("History").fontWeight(.medium).foregroundStyle(Palette.ink2)
         Text(verbatim: project).foregroundStyle(Palette.ink3).lineLimit(1)
         Spacer(minLength: 4)
-        Button("Done", action: close).fontWeight(.medium).foregroundStyle(Palette.ink2).buttonStyle(.plain)
+        Button(action: close) { Text("Done").fontWeight(.medium) }.foregroundStyle(Palette.ink2).buttonStyle(.plain)
       }
       .font(.system(size: 13.5))
       .foregroundStyle(Palette.ink3)
       .padding(.horizontal, 12)
       .padding(.top, 10)
       .padding(.bottom, 6)
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 2) {
           ForEach(Array(messages.reversed().enumerated()), id: \.element.id) { index, message in
             Button {
@@ -61,7 +61,6 @@ struct HistoryList: View {
         }
         .padding(.horizontal, 4)
       }
-      .scrollBounceBehavior(.basedOnSize)
       .frame(maxHeight: 320)
       .fixedSize(horizontal: false, vertical: true)
       Text("Tap one to put it in the box. Messages Kettu or other sessions sent are not listed.")

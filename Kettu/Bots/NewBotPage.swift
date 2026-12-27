@@ -7,7 +7,7 @@ struct NewBotPage: View {
   let hostId: String?
   let prefill: NewBotRoute.Prefill?
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   /// The example it starts from; nil for a blank one or one that was suggested.
   @State private var example: BotExampleSpec?
@@ -51,6 +51,10 @@ struct NewBotPage: View {
   private var agent: String { agentId.isEmpty ? host?.botAgentChoices.first?.id ?? "claude-code" : agentId }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if prefill == nil {
         Section {
@@ -63,7 +67,7 @@ struct NewBotPage: View {
         if example == nil { pictureRow }
         HStack(spacing: 16) {
           Text("Name").foregroundStyle(Palette.ink)
-          TextField("Name", text: $name, prompt: Text("Such as Dev").foregroundStyle(Palette.faint))
+          TextField("Name", text: $name, prompt: Text("Such as Dev").kettuTextColor(Palette.faint))
             .multilineTextAlignment(.trailing)
             .font(Typography.scaled(15, relativeTo: .subheadline))
             .foregroundStyle(Palette.ink2)
@@ -91,7 +95,7 @@ struct NewBotPage: View {
         Text("Runs on")
       }
       Section {
-        ForEach(grants) { grant in place(grant) }
+        ForEach(grants) { grant in observingReads { place(grant) } }
         Button {
           adding = true
         } label: {
@@ -109,18 +113,20 @@ struct NewBotPage: View {
       }
     }
     .formPage(Text("New Bot"))
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
     .navigationBarBackButtonHidden()
     .toolbar {
       ToolbarItem(placement: .cancellationAction) {
         Button("Close", image: .close) { app.goBack() }.labelStyle(.iconOnly)
       }
       ToolbarItem(placement: .confirmationAction) {
-        Button(creating ? "Creating…" : "Create", action: create)
-          .disabled(trimmedName.isEmpty || !online || creating)
+        observingReads {
+          Button(creating ? "Creating…" : "Create", action: create)
+            .disabled(trimmedName.isEmpty || !online || creating)
+        }
       }
     }
-    .navigationDestination(isPresented: $writing) {
+    .kettuNavigationDestination(isPresented: $writing) {
       BotRoleEditor(name: trimmedName, role: role) { text in
         role = text
         return true
@@ -130,9 +136,11 @@ struct NewBotPage: View {
       BotAvatarPicker(initialAvatar: avatar, botName: name) { avatar = $0 }
     }
     .drawer(isPresented: $adding) {
-      if let host {
-        BotAddPlacesDrawer(host: host, name: trimmedName, existing: grants) {
-          grants = BotGrant.merging(grants, with: $0)
+      observingReads {
+        if let host {
+          BotAddPlacesDrawer(host: host, name: trimmedName, existing: grants) {
+            grants = BotGrant.merging(grants, with: $0)
+          }
         }
       }
     }
@@ -147,7 +155,7 @@ struct NewBotPage: View {
   // MARK: Start from
 
   private var starts: some View {
-    ScrollView(.horizontal) {
+    KettuHorizontalScroll {
       HStack(spacing: 8) {
         ForEach(BotExampleSpec.all) { item in
           start(on: example == item, name: BotV2Labels.exampleTitle(item.id), line: BotV2Labels.exampleLine(item.id)) {
@@ -167,7 +175,6 @@ struct NewBotPage: View {
       .padding(.vertical, 2)
       .padding(.horizontal, 16)
     }
-    .scrollIndicators(.hidden)
     .padding(.horizontal, -16)
   }
 
@@ -189,7 +196,11 @@ struct NewBotPage: View {
       .frame(minWidth: 95, minHeight: 92)
       .background {
         if on {
-          shape.fill(Palette.primaryBg).strokeBorder(Palette.control, lineWidth: 1.5)
+          if #available(iOS 17.0, *) {
+            shape.fill(Palette.primaryBg).strokeBorder(Palette.control, lineWidth: 1.5)
+          } else {
+            shape.fill(Palette.primaryBg).overlay(shape.strokeBorder(Palette.control, lineWidth: 1.5))
+          }
         } else {
           Color.clear.raised(.card, in: shape)
         }

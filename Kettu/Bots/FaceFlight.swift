@@ -5,15 +5,15 @@ import UIKit
 /// Carries a Bot's face between its row on Home and the top of its chat: opening the chat, the face
 /// flies up from the row and grows, and going back it flies down into the row again, under the
 /// finger when the page is swiped away. Both pages leave their own face out while it is in the air.
-@MainActor @Observable
+@MainActor
 final class FaceFlight {
   static let shared = FaceFlight()
 
   /// Whose face is in the air.
-  private(set) var flying: String?
-  @ObservationIgnored private var rows: [String: Weak] = [:]
-  @ObservationIgnored private var flyer: UIHostingController<BotAvatarView>?
-  @ObservationIgnored private var flight = 0
+  @KettuTracked private(set) var flying: String? = nil
+  private var rows: [String: Weak] = [:]
+  private var flyer: UIViewController?
+  private var flight = 0
 
   private struct Weak {
     weak var view: UIView?
@@ -73,8 +73,14 @@ final class FaceFlight {
   private func take(off key: String, _ face: BotAvatarView, on nav: UINavigationController, at start: CGRect) -> Int {
     let now = flyer.flatMap { flying == key ? $0.view.layer.presentation()?.frame : nil }
     flyer?.view.removeFromSuperview()
-    let next = UIHostingController(rootView: face)
-    next.safeAreaRegions = []
+    let next: UIViewController
+    if #available(iOS 16.4, *) {
+      let host = UIHostingController(rootView: face)
+      host.safeAreaRegions = []
+      next = host
+    } else {
+      next = UIHostingController(rootView: face.ignoresSafeArea())
+    }
     next.view.backgroundColor = .clear
     next.view.isUserInteractionEnabled = false
     next.view.accessibilityElementsHidden = true
@@ -110,7 +116,9 @@ private struct LeftOut: ViewModifier {
   let key: String
 
   func body(content: Content) -> some View {
-    content.opacity(FaceFlight.shared.flying == key ? 0 : 1)
+    observingProperties([FaceFlight.shared.$flying]) {
+      content.opacity(FaceFlight.shared.flying == key ? 0 : 1)
+    }
   }
 }
 

@@ -17,6 +17,10 @@ struct SessionBranchesSheet: View {
   }
 
   var body: some View {
+    observingProperties([model.$session, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       DrawerHead(
         title: Text("Branches"),
@@ -45,7 +49,7 @@ struct SessionBranchesSheet: View {
         }
         .padding(.bottom, 20)
       } else {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label("No branches yet", image: .branch)
         }
         .frame(maxWidth: .infinity, minHeight: 200)

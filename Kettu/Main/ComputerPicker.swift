@@ -63,10 +63,12 @@ struct ComputerDot: View {
   var size: CGFloat = 7
 
   var body: some View {
-    if host.needsKettuUpdate {
-      Circle().fill(Palette.limitWarn).frame(width: size, height: size).accessibilityHidden(true)
-    } else {
-      ConnectionMark(signal: host.signal, size: size)
+    observingReads {
+      if host.needsKettuUpdate {
+        Circle().fill(Palette.limitWarn).frame(width: size, height: size).accessibilityHidden(true)
+      } else {
+        ConnectionMark(signal: host.signal, size: size)
+      }
     }
   }
 }
@@ -75,10 +77,14 @@ struct ComputerDot: View {
 /// mark, name and state. A tap brings up the drawer with how busy each computer is; a long press
 /// opens a short menu of them.
 struct ComputerScope: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var picking = false
 
   var body: some View {
+    observingReads { pickerContent }
+  }
+
+  @ViewBuilder private var pickerContent: some View {
     let host = app.hostFilter.flatMap(app.host) ?? (app.hosts.count == 1 ? app.hosts.first : nil)
     PopButton(items: menu, primary: { picking = true }) {
       HStack(spacing: 7) {
@@ -137,13 +143,17 @@ struct ComputerScope: View {
 /// it says more. A tap shows that computer's lists in every tab. What the list on Home shows and
 /// adding a computer stand at the top.
 struct ComputerDrawer: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @State private var pulledUp = false
 
   private var several: Bool { app.hosts.count > 1 }
 
   var body: some View {
+    observingReads { pickerContent }
+  }
+
+  @ViewBuilder private var pickerContent: some View {
     let hosts = app.hosts
     let picked = app.pickedComputer
     let waiting = app.waitingByComputer
@@ -170,14 +180,16 @@ struct ComputerDrawer: View {
           }
           card {
             ForEach(hosts) { host in
-              if host.id != hosts.first?.id {
-                Palette.line.frame(height: 0.5).padding(.leading, 48)
+              observingReads {
+                if host.id != hosts.first?.id {
+                  Palette.line.frame(height: 0.5).padding(.leading, 48)
+                }
+                choice(host.id, on: several && picked == host.id) {
+                  ComputerDrawerRow(
+                    host: host, needs: waiting[host.id] ?? 0, on: several && picked == host.id, full: full)
+                }
+                .contextMenu { order(host) }
               }
-              choice(host.id, on: several && picked == host.id) {
-                ComputerDrawerRow(
-                  host: host, needs: waiting[host.id] ?? 0, on: several && picked == host.id, full: full)
-              }
-              .contextMenu { order(host) }
             }
           }
           if !several {
@@ -290,10 +302,16 @@ struct DrawerScroll<Content: View>: View {
   @Environment(\.drawerPulledUp) private var pulledUp
 
   var body: some View {
-    ScrollView { content }
-      .scrollDisabled(!pulledUp)
-      .scrollBounceBehavior(.basedOnSize)
-      .scrollIndicators(.hidden)
+    if #available(iOS 16.4, *) {
+      ScrollView { content }
+        .scrollDisabled(!pulledUp)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+    } else if #available(iOS 16.0, *) {
+      FittingScrollView(showsIndicators: false) { content }.scrollDisabled(!pulledUp)
+    } else {
+      FittingScrollView(showsIndicators: false, scrolling: pulledUp) { content }
+    }
   }
 }
 
@@ -322,6 +340,10 @@ private struct ComputerDrawerRow: View {
   let full: Bool
 
   var body: some View {
+    observingReads { computerRow }
+  }
+
+  @ViewBuilder private var computerRow: some View {
     let running = host.homeCounts.running
     let load = host.load.shownLive?.load
     HStack(alignment: .top, spacing: 12) {
@@ -336,7 +358,9 @@ private struct ComputerDrawerRow: View {
         HStack(spacing: 6) {
           Group {
             if host.signal == .reconnecting {
-              TimelineView(.periodic(from: .now, by: 30)) { context in way(running, at: context.date) }
+              TimelineView(.periodic(from: .now, by: 30)) { context in
+                observingReads { way(running, at: context.date) }
+              }
             } else {
               way(running, at: .now)
             }
@@ -378,7 +402,7 @@ private struct ComputerDrawerRow: View {
         name: Text("CPU"), value: load.map { LoadText.percent($0.cpu.percent) }, share: (load?.cpu.percent ?? 0) / 100,
         note: full ? load.map(LoadText.cores) : nil)
       LoadMeter(
-        name: Text(LocalizedStringResource("Computer memory", defaultValue: "Memory")),
+        name: Text.computerMemory,
         value: load.map { LoadText.percent($0.memory.percent) },
         share: (load?.memory.percent ?? 0) / 100, level: load?.memory.level ?? .ok,
         note: full ? load.map { LoadText.memoryOf($0.memory) } : nil)

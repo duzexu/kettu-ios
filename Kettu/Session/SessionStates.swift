@@ -40,10 +40,9 @@ struct WorktreeWaitNote: View {
 }
 
 /// The setup command's output, read every 2 s while it runs and is shown.
-@Observable
 private final class SetupLog {
-  var text: String?
-  var error: String?
+  @KettuTracked var text: String? = nil
+  @KettuTracked var error: String? = nil
 
   func follow(_ model: SessionModel, live: Bool) async {
     repeat {
@@ -53,7 +52,7 @@ private final class SetupLog {
       } catch {
         self.error = error.localizedDescription
       }
-      if live { try? await Task.sleep(for: .seconds(2)) }
+      if live { try? await Task.kettuSleep(for: .seconds(2)) }
     } while live && !Task.isCancelled
   }
 }
@@ -71,16 +70,22 @@ private struct PreparingCard: View {
   }
 
   var body: some View {
+    observingProperties([log.$text]) { preparing }
+  }
+
+  @ViewBuilder private var preparing: some View {
     WorktreeCard {
       HStack(spacing: 8) {
         ProgressView().controlSize(.small).frame(width: 18)
         Text(creating ? "Creating the worktree…" : "Preparing the worktree…")
         Spacer(minLength: 8)
         TimelineView(.periodic(from: .now, by: 1)) { context in
-          Text(verbatim: Elapsed.text(max(0, context.date.timeIntervalSince(since))))
-            .threadFont(13, relativeTo: .footnote)
-            .monospacedDigit()
-            .foregroundStyle(Palette.threadFaint)
+          observingReads {
+            Text(verbatim: Elapsed.text(max(0, context.date.timeIntervalSince(since))))
+              .threadFont(13, relativeTo: .footnote)
+              .monospacedDigit()
+              .foregroundStyle(Palette.threadFaint)
+          }
         }
       }
       .threadFont(15, .medium, relativeTo: .callout)
@@ -143,6 +148,10 @@ private struct SetupFailedCard: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     WorktreeCard {
       HStack(spacing: 8) {
         Image(icon: .alertCircle).font(Typography.icon(18)).foregroundStyle(Palette.dangerStrong)
@@ -190,13 +199,14 @@ private struct SetupFailedCard: View {
         .layoutPriority(1)
         Spacer(minLength: 0)
         // Where the three don't fit, Show output keeps only its icon so Skip and continue reads whole.
-        ViewThatFits(in: .horizontal) {
+        KettuHorizontalFit {
           outputButton(
             Label {
               Text("Show output")
             } icon: {
               Image(icon: .list)
             })
+        } narrow: {
           outputButton(
             Label {
               Text("Show output")
@@ -224,7 +234,7 @@ private struct SetupFailedCard: View {
   private static func log(_ text: String) -> some View {
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { index, line in
       Text(verbatim: (index > 0 ? "\n" : "") + line)
-        .foregroundStyle(line.hasPrefix("$ ") ? Palette.threadInk : Palette.dangerStrong)
+        .kettuTextColor(line.hasPrefix("$ ") ? Palette.threadInk : Palette.dangerStrong)
     }
     let combined = BalancedReduce.reduce(lines) { Text("\($0)\($1)") } ?? Text(verbatim: "")
     return
@@ -257,7 +267,7 @@ private struct MissingNote: View {
   let missing: Bool
 
   var body: some View {
-    let name = Text(verbatim: branch).font(Typography.mono(12.5, relativeTo: .footnote)).foregroundStyle(
+    let name = Text(verbatim: branch).font(Typography.mono(12.5, relativeTo: .footnote)).kettuTextColor(
       Palette.threadText)
     HStack(alignment: .top, spacing: 10) {
       Image(icon: .folderSearch).font(Typography.icon(16)).foregroundStyle(Palette.threadMuted)
@@ -290,7 +300,11 @@ private struct SetupOutputSheet: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    NavigationStack {
+    observingProperties([log.$text, log.$error]) { output }
+  }
+
+  @ViewBuilder private var output: some View {
+    KettuNavigationStack {
       ScrollView {
         Group {
           if let text = log.text {
@@ -304,22 +318,21 @@ private struct SetupOutputSheet: View {
         .padding(16)
       }
       // Short output sits at the top; longer output opens and follows at its end.
-      .defaultScrollAnchor(.top, for: .alignment)
-      .defaultScrollAnchor(.bottom, for: .initialOffset)
-      .defaultScrollAnchor(.bottom, for: .sizeChanges)
+      .kettuScrollAnchors(initial: .bottom, changes: .bottom, alignment: .top)
       .navigationTitle("Worktree setup output")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button("Copy", image: .copy) { UIPasteboard.general.string = log.text }
             .disabled(log.text?.isEmpty != false)
+            .kettuBarIcon()
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        KettuTrailingIcon {
           Button("Done", image: .check) { dismiss() }
         }
       }
     }
-    .presentationDetents([.large])
+    .kettuSheetSizes()
     .task { await log.follow(model, live: live) }
   }
 }
@@ -330,7 +343,7 @@ private struct SetupOutputSheet: View {
 struct WorktreeGoneBar: View {
   let model: SessionModel
   let summary: SessionSummary
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -356,6 +369,10 @@ struct SignInNeededCard: View {
   let agentId: String
 
   var body: some View {
+    observingProperties([model.host.$agents, model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let agent = model.host.harnessName(agentId)
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
@@ -392,6 +409,10 @@ struct SignedOutLine: View {
   let agentId: String
 
   var body: some View {
+    observingProperties([model.host.$agents, model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     QuietLine(icon: .logout, text: Text("Signed out on \(model.host.displayName)"))
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .ignore)
@@ -458,7 +479,7 @@ struct HeldOutsideBar: View {
   var body: some View {
     NoComposerBar(icon: .terminal) {
       Text(
-        "This session is open in a terminal. Exit it there with \(Text(verbatim: "/exit").font(.system(size: 13.5, design: .monospaced)).foregroundStyle(Palette.ink)), and its conversation shows up here."
+        "This session is open in a terminal. Exit it there with \(Text(verbatim: "/exit").font(.system(size: 13.5, design: .monospaced)).kettuTextColor(Palette.ink)), and its conversation shows up here."
       )
     }
   }
@@ -471,15 +492,19 @@ struct AwayBar: View {
   var continueOnAnother: (() -> Void)? = nil
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 8) {
       NoComposerBar(icon: .wifiOff) {
         if let since {
           Text(
-            "\(Text(verbatim: host.displayName).fontWeight(.medium).foregroundStyle(Palette.ink)) is not connected: offline since \(OfflineCapsule.time(since)). You can send messages again once it is back."
+            "\(Text(verbatim: host.displayName).fontWeight(.medium).kettuTextColor(Palette.ink)) is not connected: offline since \(OfflineCapsule.time(since)). You can send messages again once it is back."
           )
         } else {
           Text(
-            "\(Text(verbatim: host.displayName).fontWeight(.medium).foregroundStyle(Palette.ink)) is not connected. You can send messages again once it is back."
+            "\(Text(verbatim: host.displayName).fontWeight(.medium).kettuTextColor(Palette.ink)) is not connected. You can send messages again once it is back."
           )
         }
       }

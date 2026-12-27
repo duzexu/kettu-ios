@@ -27,6 +27,10 @@ struct HostLoadPage: View {
   @State private var window: TimeWindow = .fiveMinutes
 
   var body: some View {
+    observingReads { loadContent }
+  }
+
+  @ViewBuilder private var loadContent: some View {
     let live = host.load.shownLive
     let now = live?.readings.last?.received ?? Date()
     let windowStart = now.addingTimeInterval(-window.seconds)
@@ -91,7 +95,7 @@ struct HostLoadPage: View {
   private func heading(_ load: HostLoad?) -> some View {
     let power = load?.power?.primaryReading != nil ? load?.power : nil
     let battery = load?.battery
-    return ViewThatFits(in: .horizontal) {
+    return KettuHorizontalFit {
       HStack(spacing: 6) {
         name.fixedSize()
         Spacer(minLength: 8)
@@ -107,6 +111,7 @@ struct HostLoadPage: View {
         }
         live
       }
+    } narrow: {
       VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
           name

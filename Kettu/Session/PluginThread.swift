@@ -16,7 +16,7 @@ struct PluginDenialLine: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(
-          "\(Text(verbatim: entry.plugin).fontWeight(.medium).foregroundStyle(Palette.danger)) denied \(Text(verbatim: entry.request).font(Typography.mono(12.5, relativeTo: .footnote)))"
+          "\(Text(verbatim: entry.plugin).fontWeight(.medium).kettuTextColor(Palette.danger)) denied \(Text(verbatim: entry.request).font(Typography.mono(12.5, relativeTo: .footnote)))"
         )
         .lineLimit(2)
         if !entry.reason.isEmpty {
@@ -244,7 +244,7 @@ struct PluginLinkSheet: View {
         }
       }
       .buttonStyle(.secondary(.regular, fill: true))
-      .sensoryFeedback(.success, trigger: copied) { _, new in new }
+      .kettuSensoryFeedback(.success, trigger: copied) { _, new in new }
       Button {
         confirming = true
       } label: {

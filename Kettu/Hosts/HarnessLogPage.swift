@@ -49,20 +49,24 @@ struct HarnessLogPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let harness { content(harness) }
     }
     .formPage(title, computer: host)
     .confirmation($confirm)
     .failureAlert($failure)
-    .onChange(of: harness?.task?.kind, initial: true) { _, now in if let now { kind = now } }
-    .onChange(of: harness?.installsPackage == true, initial: true) { _, now in
+    .kettuOnChange(of: harness?.task?.kind, initial: true) { _, now in if let now { kind = now } }
+    .kettuOnChange(of: harness?.installsPackage == true, initial: true) { _, now in
       if now {
         kind = "install"
         followedPackage = true
       }
     }
-    .onChange(of: harness?.progress, initial: true) { _, now in
+    .kettuOnChange(of: harness?.progress, initial: true) { _, now in
       if harness?.installsPackage == true, let now { packageLines = now }
     }
   }
@@ -115,7 +119,7 @@ struct HarnessLogPage: View {
             UIPasteboard.general.string = Self.text(task)
             copied = true
             Task {
-              try? await Task.sleep(for: .seconds(2))
+              try? await Task.kettuSleep(for: .seconds(2))
               copied = false
             }
           } row: {

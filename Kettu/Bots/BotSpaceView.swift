@@ -48,6 +48,10 @@ struct BotSpaceView: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     List {
       if let space {
         if space.notes.isEmpty && space.inbox.isEmpty && space.temp.isEmpty {
@@ -229,7 +233,7 @@ struct BotSpaceFilePreview: View {
   let bot: BotView
   let entry: BotWorkspaceEntry
 
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @State private var fileContent: BotWorkspaceFileContent?
   @State private var showSource = false
   @State private var loading = false
@@ -247,7 +251,7 @@ struct BotSpaceFilePreview: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let fileContent {
         if fileContent.binary {
-          ContentUnavailableView(
+          KettuUnavailableView(
             "Binary file",
             image: .file,
             description: Text(
@@ -275,7 +279,7 @@ struct BotSpaceFilePreview: View {
           }
         }
       } else {
-        ContentUnavailableView("Couldn't read file", image: .alert)
+        KettuUnavailableView("Couldn't read file", image: .alert)
       }
     }
     .background(Palette.app)
@@ -296,7 +300,7 @@ struct BotSpaceFilePreview: View {
           }
           .buttonStyle(.card(.secondary))
 
-          ShareLink(item: text, subject: Text(verbatim: entry.name)) {
+          KettuShareLink(item: text, subject: entry.name) {
             Label("Share", image: .share)
               .frame(maxWidth: .infinity)
           }
@@ -311,16 +315,14 @@ struct BotSpaceFilePreview: View {
     }
     .kettuNavigationTitle(Text(verbatim: entry.name), subtitle: BotV2Labels.byteSizeText(entry.size))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if fileContent != nil, !(fileContent?.binary ?? true), isMarkdown {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            showSource.toggle()
-          } label: {
-            Image(icon: showSource ? .eye : .code)
-          }
-          .accessibilityLabel(showSource ? "Preview" : "Source")
+        Button {
+          showSource.toggle()
+        } label: {
+          Image(icon: showSource ? .eye : .code)
         }
+        .accessibilityLabel(showSource ? "Preview" : "Source")
       }
     }
     .task {

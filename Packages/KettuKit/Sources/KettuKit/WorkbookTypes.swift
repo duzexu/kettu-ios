@@ -615,8 +615,8 @@ public struct Workbook: Codable, Hashable, Sendable {
     let currencyPrefix: String
     if section.hasPrefix("$") || section.hasPrefix("¥") || section.hasPrefix("€") || section.hasPrefix("£") {
       currencyPrefix = String(section.prefix(1))
-    } else if let quoted = section.firstMatch(of: /^"([^"]+)"/) {
-      currencyPrefix = String(quoted.1)
+    } else if let quoted = section.kettuFirstMatch(of: #"^"([^"]+)""#) {
+      currencyPrefix = String(quoted[1])
     } else {
       currencyPrefix = ""
     }

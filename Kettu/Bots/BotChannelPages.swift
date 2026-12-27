@@ -23,11 +23,15 @@ struct BotChannelsPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$botChannels, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let used = host.botChannels.filter(isUsed)
     let more = host.botChannels.filter { !isUsed($0) }
     Form {
       Section {
-        LabeledContent {
+        KettuLabeledContent {
           Text("Always on").fixedSize()
         } label: {
           TwoLineLabel(
@@ -50,7 +54,7 @@ struct BotChannelsPage: View {
       }
       Section("Can connect") {
         ForEach(more) { channel in offer(channel) }
-        NavigationLink(value: AppRoute.marketplace(hostId: host.id, tab: .plugins)) {
+        KettuRouteLink(value: AppRoute.marketplace(hostId: host.id, tab: .plugins)) {
           HStack(spacing: 12) {
             Image(icon: .marketplace).font(.system(size: 17)).foregroundStyle(Palette.iconInk)
               .frame(width: 30, height: 30)
@@ -189,10 +193,14 @@ struct BotChannelPage: View {
   private var set: Bool { connection?.set.isEmpty == false }
 
   var body: some View {
+    observingProperties([host.$state, host.$botChannels]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if let bot, let channel {
       page(bot, channel)
     } else {
-      ContentUnavailableView("Channel not found", image: .plug)
+      KettuUnavailableView("Channel not found", image: .plug)
     }
   }
 
@@ -239,7 +247,7 @@ struct BotChannelPage: View {
     }
     .botPage(Text(verbatim: title), bot: bot, on: host)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         PopButton(items: { menu(channel) }) { Image(icon: .more) }.accessibilityLabel("More")
       }
     }
@@ -547,7 +555,7 @@ struct BotChannelPage: View {
     act { _ = try await host.disconnectBotChannel(botId: botId, channelKey: channelKey) }
   }
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 }
 
 extension BotView {
@@ -574,6 +582,10 @@ struct BotChannelConnectDrawer: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let locale = WorkflowLocale.code
     VStack(spacing: 0) {
       DrawerBar(title: Text("Connect \(channel.shownTitle(locale: locale))")) {

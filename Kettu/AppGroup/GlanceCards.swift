@@ -190,12 +190,15 @@ extension AppModel {
           _ = host.summaries.count
         }
       }
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.kettuSleep(for: .seconds(3))
     }
   }
 
   private var faceSubjects: [BotFaceWriter.Subject] {
-    hosts.filter { !$0.wasRemoved && $0.loaded }.flatMap { host in host.bots.map { (host, $0) } }
+    let subjects: [(HostModel, BotView)] = hosts.filter { !$0.wasRemoved && $0.loaded }
+      .flatMap { host in host.bots.map { (host, $0) } }
+    return
+      subjects
       .sorted { ($0.1.lastActivityAt ?? $0.1.createdAt) > ($1.1.lastActivityAt ?? $1.1.createdAt) }
       .prefix(BotFaces.most)
       .map { host, bot in
@@ -228,7 +231,7 @@ extension AppModel {
   /// Adds up what the computers' agents used, for the Usage widget: when one connects, and then
   /// every quarter hour while the app is in front.
   func keepSpend(_ file: AppGroupFile<UsageSnapshot>) async {
-    var read: [String: (summary: UsageSummary, at: ContinuousClock.Instant)] = [:]
+    var read: [String: (summary: UsageSummary, at: KettuClock.Instant)] = [:]
     while !Task.isCancelled {
       let calendar = UsageCalendar()
       let today = calendar.day(of: Date.now.timeIntervalSince1970 * 1000)
@@ -237,7 +240,7 @@ extension AppModel {
       var changed = false
       if UIApplication.shared.applicationState == .active {
         for host in hosts where host.state == .connected && !host.wasRemoved {
-          if let last = read[host.id], ContinuousClock.now - last.at < .seconds(900) { continue }
+          if let last = read[host.id], KettuClock.now - last.at < .seconds(900) { continue }
           guard
             let summary = try? await host.client.usageSummary(
               dayStarts: starts, from: range.from, to: range.to, scope: .computer)
@@ -257,9 +260,9 @@ extension AppModel {
       }
       let connected = Set(hosts.filter { $0.state == .connected }.map(\.id))
       if connected.subtracting(read.keys).isEmpty {
-        try? await Task.sleep(for: .seconds(900))
+        try? await Task.kettuSleep(for: .seconds(900))
       } else {
-        try? await Task.sleep(for: .seconds(20))
+        try? await Task.kettuSleep(for: .seconds(20))
       }
     }
   }

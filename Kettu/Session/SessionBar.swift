@@ -41,6 +41,10 @@ struct SessionTitleLabel: View {
   }
 
   var body: some View {
+    observingReads { titleContent }
+  }
+
+  @ViewBuilder private var titleContent: some View {
     VStack(alignment: leading ? .leading : .center, spacing: 1) {
       HStack(spacing: 6) {
         Text(title)
@@ -231,16 +235,20 @@ struct AlsoOpenOnCapsule: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { viewersCapsule }
+  }
+
+  @ViewBuilder private var viewersCapsule: some View {
     Button(action: action) {
       HStack(spacing: 6) {
         Image(icon: .eye)
           .font(Typography.icon(14))
           .foregroundStyle(Palette.ink2)
         if viewers.count == 1 {
-          Text("Also open on \(Text(verbatim: primaryName).fontWeight(.semibold).foregroundStyle(Palette.ink))")
+          Text("Also open on \(Text(verbatim: primaryName).fontWeight(.semibold).kettuTextColor(Palette.ink))")
         } else {
           Text(
-            "Also open on \(Text(verbatim: primaryName).fontWeight(.semibold).foregroundStyle(Palette.ink)) +\(viewers.count - 1)"
+            "Also open on \(Text(verbatim: primaryName).fontWeight(.semibold).kettuTextColor(Palette.ink)) +\(viewers.count - 1)"
           )
         }
         Image(icon: .chevronDown)
@@ -285,7 +293,7 @@ struct BotWorkHeaderPill: View {
             .foregroundStyle(Palette.ink2)
         }
         Text(
-          "Bot work · \(Text(verbatim: botName).fontWeight(.semibold).foregroundStyle(Palette.ink)) runs this session"
+          "Bot work · \(Text(verbatim: botName).fontWeight(.semibold).kettuTextColor(Palette.ink)) runs this session"
         )
         .lineLimit(1)
         if openBotChat != nil {
@@ -566,6 +574,10 @@ struct OfflineCapsule: View {
   let since: Date?
 
   var body: some View {
+    observingProperties([host.$info]) { capsule }
+  }
+
+  @ViewBuilder private var capsule: some View {
     let name = Text(host.displayName).fontWeight(.medium)
     HStack(spacing: 7) {
       ConnectionMark(signal: .offline)

@@ -78,12 +78,18 @@ struct DeskCard<Content: View>: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          if index > 0 { Palette.line.frame(height: 0.5).padding(.leading, inset) }
-          row
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              if index > 0 { Palette.line.frame(height: 0.5).padding(.leading, inset) }
+              row
+            }
+          }
         }
+      } else {
+        LegacyCardRows(inset: inset, spacing: 0.5) { content }
       }
     }
     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -229,7 +235,7 @@ struct DeskEmpty: View {
 /// A pressed row's wash, clipped by its card.
 struct DeskPressStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label.background(configuration.isPressed ? Palette.subtle : .clear)
+    configuration.label.background(configuration.kettuRowPressed ? Palette.subtle : .clear)
   }
 }
 

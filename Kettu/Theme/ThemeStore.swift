@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import KettuKit
 import SwiftUI
@@ -11,15 +12,27 @@ struct BrokenThemeNotice: Hashable, Sendable {
   var marketplace: ThemeMarketplaceSource?
 }
 
+@available(iOS 17.0, *)
+extension ThemeStore: Observable {}
+
 /// Manages Kettu theme packages on this iPhone/iPad:
 /// - Tracks this device's own chosen theme ID (`kettu` or an installed theme)
 /// - Caches the chosen theme manifest and applicable package assets on disk for offline & cold start
 /// - Applies mapped color tokens, clamped radii, bundled/package fonts, image backgrounds,
 ///   notification sounds, and single-mode color scheme pinning
 /// - Recovers cleanly to the built-in Kettu palette when a chosen theme fails to load.
-@Observable
 @MainActor
-final class ThemeStore {
+final class ThemeStore: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $selectedId, $installed, $failed, $failedPlugins,
+        $activeSnapshot, $brokenActiveTheme, $loadingThemes, $installingListingId,
+        $sourceHostId, $sourceHostName, $generation, $cachedAssets,
+        $optionValuesByTheme,
+      ].compactMap { $0 })
+  }
+
   static let shared = ThemeStore()
 
   private static let legacySelectedIdKey = "kettu.theme.selectedId.v1"
@@ -29,21 +42,21 @@ final class ThemeStore {
   private let cache: KettuThemeCache
   private let fontRegistrar = ThemeFontRegistrar()
 
-  private(set) var selectedId: String
-  private(set) var installed: [InstalledTheme] = []
-  private(set) var failed: [FailedThemeEntry] = []
-  private(set) var failedPlugins: [FailedPluginTheme] = []
-  private(set) var activeSnapshot: InstalledTheme?
-  private(set) var brokenActiveTheme: BrokenThemeNotice?
-  private(set) var loadingThemes = false
-  private(set) var installingListingId: String?
-  private(set) var sourceHostId: String?
-  private(set) var sourceHostName: String?
-  private(set) var generation = 0
-  private(set) var cachedAssets: [String: URL] = [:]
-  private(set) var optionValuesByTheme: [String: [String: KettuThemeOptionValue]] = [:]
+  @KettuTracked private(set) var selectedId: String
+  @KettuTracked private(set) var installed: [InstalledTheme] = []
+  @KettuTracked private(set) var failed: [FailedThemeEntry] = []
+  @KettuTracked private(set) var failedPlugins: [FailedPluginTheme] = []
+  @KettuTracked private(set) var activeSnapshot: InstalledTheme? = nil
+  @KettuTracked private(set) var brokenActiveTheme: BrokenThemeNotice? = nil
+  @KettuTracked private(set) var loadingThemes = false
+  @KettuTracked private(set) var installingListingId: String? = nil
+  @KettuTracked private(set) var sourceHostId: String? = nil
+  @KettuTracked private(set) var sourceHostName: String? = nil
+  @KettuTracked private(set) var generation = 0
+  @KettuTracked private(set) var cachedAssets: [String: URL] = [:]
+  @KettuTracked private(set) var optionValuesByTheme: [String: [String: KettuThemeOptionValue]] = [:]
 
-  @ObservationIgnored private var assetSyncTask: Task<Void, Never>?
+  private var assetSyncTask: Task<Void, Never>?
 
   private init(cache: KettuThemeCache = KettuThemeCache(rootDirectory: KettuThemeCache.defaultDirectory())) {
     self.cache = cache
@@ -380,6 +393,10 @@ final class ThemeStore {
 
   /// Applies the current theme generation trait to all connected window scenes.
   func syncWindowScenes() {
+    guard #available(iOS 17.0, *) else {
+      NotificationCenter.default.post(name: .kettuPaletteChanged, object: nil)
+      return
+    }
     for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
       scene.traitOverrides[KettuThemeGenerationTrait.self] = generation
     }

@@ -8,7 +8,7 @@ import SwiftUI
 struct ContextSheet: View {
   let session: SessionModel
   @Environment(\.putAway) private var putAway
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(PlanLimitDisplayMode.storageKey) private var planLimitDisplayMode = PlanLimitDisplayMode.used
   @State private var breakdown: ContextBreakdown?
   @State private var failure: String?
@@ -47,8 +47,12 @@ struct ContextSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
+      FittingScrollView {
         VStack(alignment: .leading, spacing: 0) {
           HStack(alignment: .top, spacing: 10) {
             if let view { AgentMark(view.agentId, size: 22).padding(.top, 2) }
@@ -90,10 +94,9 @@ struct ContextSheet: View {
         .padding(.top, 22)
         .padding(.bottom, 24)
       }
-      .scrollBounceBehavior(.basedOnSize)
-      .toolbar(.hidden, for: .navigationBar)
-      .containerBackground(Palette.card, for: .navigation)
-      .navigationDestination(for: ContextList.self) { ContextListView(list: $0) }
+      .kettuNavigationBarHidden()
+      .kettuNavigationBackground(Palette.card)
+      .contextListDestination()
     }
     .drawerHeight(.full, fill: Palette.card)
     .task(id: readKey) { await read() }
@@ -104,7 +107,7 @@ struct ContextSheet: View {
   /// tapping a truncated composer tray item always reveals the complete workspace context.
   @ViewBuilder private var locationSection: some View {
     if location.hasAnyDetail {
-      Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 9) {
+      KettuGrid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 9) {
         if !location.hostName.isEmpty {
           place(Text("Computer"), location.hostName) {
             HostIcon(session.host.info, size: 13, relativeTo: .footnote)
@@ -140,8 +143,8 @@ struct ContextSheet: View {
 
   /// Where the session is, one line each: the gray name and what it is, whole.
   private func place(_ label: Text, _ value: String, @ViewBuilder mark: () -> some View) -> some View {
-    GridRow {
-      label.foregroundStyle(Palette.ink3)
+    KettuGridRow {
+      label.foregroundStyle(Palette.ink3).kettuGridColumn(0)
       HStack(spacing: 6) {
         mark().fixedSize().accessibilityHidden(true)
         Text(verbatim: value).foregroundStyle(Palette.ink).textSelection(.enabled)
@@ -152,8 +155,8 @@ struct ContextSheet: View {
   }
 
   private func folder(_ label: Text, _ path: String) -> some View {
-    GridRow {
-      label.foregroundStyle(Palette.ink3)
+    KettuGridRow {
+      label.foregroundStyle(Palette.ink3).kettuGridColumn(0)
       Text(verbatim: path).font(Typography.mono(12.5, relativeTo: .footnote)).foregroundStyle(Palette.ink2)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
@@ -279,10 +282,19 @@ struct ContextSheet: View {
         VStack(spacing: 0) {
           ForEach(Array(rows.enumerated()), id: \.offset) { _, category in
             if let list = breakdown?.list(for: category) {
-              NavigationLink(value: list) {
-                ContextRow(
-                  name: ContextRow.name(category.name), tokens: category.tokens, size: usage.size,
-                  color: Self.color(category), opens: true)
+              let row = ContextRow(
+                name: ContextRow.name(category.name), tokens: category.tokens, size: usage.size,
+                color: Self.color(category), opens: true)
+              Group {
+                if #available(iOS 16.0, *) {
+                  NavigationLink(value: list) { row }
+                } else {
+                  NavigationLink {
+                    ContextListView(list: list)
+                  } label: {
+                    row
+                  }
+                }
               }
               .buttonStyle(.plain)
             } else {
@@ -328,7 +340,7 @@ struct ContextSheet: View {
     }
     let share = usage.size > 0 ? Double(usage.used) / Double(usage.size) : 0
     return Text(
-      "\(UsageFormat.count(usage.used)) of \(UsageFormat.count(usage.size)) · \(Text(UsageFormat.wholePercent(share * 100)).foregroundStyle(ContextPie.color(share)))"
+      "\(UsageFormat.count(usage.used)) of \(UsageFormat.count(usage.size)) · \(Text(UsageFormat.wholePercent(share * 100)).kettuTextColor(ContextPie.color(share)))"
     )
   }
 
@@ -472,7 +484,8 @@ private struct ContextValue<Value: View>: View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
       label.foregroundStyle(.secondary).layoutPriority(1)
       Spacer(minLength: 8)
-      value.fontWeight(.medium).foregroundStyle(Palette.ink).multilineTextAlignment(.trailing).monospacedDigit()
+      value.font(.system(size: size, weight: .medium)).foregroundStyle(Palette.ink).multilineTextAlignment(.trailing)
+        .monospacedDigit()
     }
     .font(.system(size: size))
     .padding(.vertical, 3)
@@ -591,6 +604,16 @@ struct ContextBar: View {
   private func width(_ tokens: Int, _ total: CGFloat) -> CGFloat {
     guard size > 0 else { return 0 }
     return max(1, total * CGFloat(tokens) / CGFloat(size))
+  }
+}
+
+private extension View {
+  @ViewBuilder func contextListDestination() -> some View {
+    if #available(iOS 16.0, *) {
+      navigationDestination(for: ContextList.self) { ContextListView(list: $0) }
+    } else {
+      self
+    }
   }
 }
 
@@ -723,7 +746,7 @@ private struct PromptCacheRows: View {
     } else {
       raw = Text(verbatim: "")
     }
-    return warn ? raw.foregroundStyle(Palette.warning) : raw
+    return warn ? raw.kettuTextColor(Palette.warning) : raw
   }
 
   /// What the next message costs once the cache is gone.

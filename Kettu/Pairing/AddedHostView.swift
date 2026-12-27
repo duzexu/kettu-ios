@@ -10,11 +10,15 @@ struct AddedHostView: View {
   let host: HostModel
   var onboarding: OnboardingWay?
   let done: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var asking = false
 
   var body: some View {
-    NavigationStack {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
       AddedHostPage(host: host, onboarding: onboarding) {
         if onboarding == nil && !app.localMode && NotificationsModel.shared.authorization == .notDetermined {
           asking = true
@@ -22,7 +26,7 @@ struct AddedHostView: View {
           done()
         }
       }
-      .navigationDestination(isPresented: $asking) {
+      .kettuNavigationDestination(isPresented: $asking) {
         NotificationsAskView(host: host, done: done)
       }
     }
@@ -31,10 +35,11 @@ struct AddedHostView: View {
 }
 
 private struct AddedHostPage: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let host: HostModel
   let onboarding: OnboardingWay?
   let next: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var name: String
   @State private var failure: String?
   @FocusState private var editing: Bool
@@ -47,12 +52,16 @@ private struct AddedHostPage: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let onboarding { step(onboarding) } else { page }
     }
-    .scrollDismissesKeyboard(.interactively)
-    .toolbar(.hidden, for: .navigationBar)
-    .onChange(of: editing) { if !editing { save() } }
+    .kettuFittingKeyboardDismissal()
+    .kettuNavigationBarHidden()
+    .kettuOnChange(of: editing) { if !editing { save() } }
     .alert(
       "Couldn't rename this device", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
     ) {
@@ -65,67 +74,69 @@ private struct AddedHostPage: View {
   /// The onboarding's step: the fox looking up at the computer, and this device's name on it.
   private func step(_ way: OnboardingWay) -> some View {
     GeometryReader { proxy in
-      // While the name is edited the stage gives way, so the field stays above the keyboard, whose
-      // height the bottom inset then holds.
-      let full = onboardingStageHeight(330, in: proxy)
-      let stage = editing ? (full * 0.4).rounded() : full
-      ZStack(alignment: .top) {
-        OnboardingInk.page
-        OnboardingStage(design: 330) { AddedPicture(info: host.info) }
-          .frame(height: stage)
-          .frame(maxWidth: .infinity)
-          .clipped()
-        OnboardingContent(title: Text("\(host.info.name) is added"), lead: Text(verbatim: detail)) {
-          VStack(alignment: .leading, spacing: 6) {
-            Text("This \(UIDevice.current.model)'s name on \(host.info.name)")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-              Image(icon: UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone)
-                .font(Typography.icon(15))
+      observingReads {
+        // While the name is edited the stage gives way, so the field stays above the keyboard, whose
+        // height the bottom inset then holds.
+        let full = onboardingStageHeight(330, in: proxy)
+        let stage = editing ? (full * 0.4).rounded() : full
+        ZStack(alignment: .top) {
+          OnboardingInk.page
+          OnboardingStage(design: 330) { AddedPicture(info: host.info) }
+            .frame(height: stage)
+            .frame(maxWidth: .infinity)
+            .clipped()
+          OnboardingContent(title: Text("\(host.info.name) is added"), lead: Text(verbatim: detail)) {
+            VStack(alignment: .leading, spacing: 6) {
+              Text("This \(UIDevice.current.model)'s name on \(host.info.name)")
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-              nameField
-              Image(icon: .edit).font(Typography.icon(14)).foregroundStyle(.tertiary).accessibilityHidden(true)
+              HStack(spacing: 10) {
+                Image(icon: UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone)
+                  .font(Typography.icon(15))
+                  .foregroundStyle(.secondary)
+                  .accessibilityHidden(true)
+                nameField
+                Image(icon: .edit).font(Typography.icon(14)).foregroundStyle(.tertiary).accessibilityHidden(true)
+              }
+              .padding(.horizontal, 14)
+              .frame(height: 48)
+              .background(OnboardingInk.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(OnboardingInk.edge, lineWidth: 0.5))
+              if way == .local && !editing && !app.star.starred(app) {
+                StarBlock().padding(.top, 12)
+              }
+              Text(
+                "One-way connection: this \(UIDevice.current.model) can access \(host.info.name), not the other way around."
+              )
+              .font(Typography.facts)
+              .foregroundStyle(surfaceColors.ink3)
+              .fixedSize(horizontal: false, vertical: true)
+              .padding(.top, 8)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            .background(OnboardingInk.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(OnboardingInk.edge, lineWidth: 0.5))
-            if way == .local && !editing && !app.star.starred(app) {
-              StarBlock().padding(.top, 12)
+            .padding(.top, 22)
+            .task { await app.star.refresh(app) }
+          } actions: {
+            Button(way == .local ? "Start using Kettu" : "Done") {
+              save()
+              next()
             }
-            Text(
-              "One-way connection: this \(UIDevice.current.model) can access \(host.info.name), not the other way around."
-            )
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 8)
+            .buttonStyle(.primary(.large, fill: true))
           }
-          .padding(.top, 22)
-          .task { await app.star.refresh(app) }
-        } actions: {
-          Button(way == .local ? "Start using Kettu" : "Done") {
-            save()
-            next()
-          }
-          .buttonStyle(.primary(.large, fill: true))
+          .padding(.top, stage)
+          .padding(.leading, proxy.safeAreaInsets.leading)
+          .padding(.trailing, proxy.safeAreaInsets.trailing)
+          .padding(.bottom, editing ? 0 : proxy.safeAreaInsets.bottom)
         }
-        .padding(.top, stage)
-        .padding(.leading, proxy.safeAreaInsets.leading)
-        .padding(.trailing, proxy.safeAreaInsets.trailing)
-        .padding(.bottom, editing ? 0 : proxy.safeAreaInsets.bottom)
+        .ignoresSafeArea(.container)
+        .animation(.easeInOut(duration: 0.3), value: editing)
       }
-      .ignoresSafeArea(.container)
-      .animation(.easeInOut(duration: 0.3), value: editing)
     }
   }
 
   private var nameField: some View {
     TextField("Name", text: $name)
-      .fontWeight(.medium)
+      .kettuMediumWeight()
       .focused($editing)
       .submitLabel(.done)
       .onSubmit(save)
@@ -136,15 +147,15 @@ private struct AddedHostPage: View {
       VStack(alignment: .leading, spacing: 0) {
         StartCenterHead(title: Text("\(host.info.name) is added"), detail: Text(verbatim: detail)) {
           Bubble(size: 56) {
-            HostIcon(host.info, size: 28).foregroundStyle(Palette.ink)
+            HostIcon(host.info, size: 28).foregroundStyle(surfaceColors.ink)
           }
           .overlay(alignment: .bottomTrailing) {
             Image(icon: .check)
               .font(Typography.icon(13))
               .foregroundStyle(.white)
               .frame(width: Typography.iconSpace(20), height: Typography.iconSpace(20))
-              .background(Palette.ok, in: Circle())
-              .overlay(Circle().stroke(Palette.app, lineWidth: 2))
+              .background(surfaceColors.ok, in: Circle())
+              .overlay(Circle().stroke(surfaceColors.app, lineWidth: 2))
               .offset(x: 3, y: 3)
           }
         }
@@ -229,11 +240,16 @@ private struct AddedHostPage: View {
 /// Asked once, right after the first computer is added: what a notification will look like, then
 /// the iOS prompt. Not now still finishes adding the computer.
 private struct NotificationsAskView: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let host: HostModel
   let done: () -> Void
   @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 13
 
   var body: some View {
+    observingProperties([host.$info, host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     StartPage {
       VStack(alignment: .leading, spacing: 0) {
         StartHead(
@@ -259,7 +275,7 @@ private struct NotificationsAskView: View {
       .buttonStyle(.primary(.large, fill: true))
       Button("Not now", action: done).buttonStyle(.secondary(.large, fill: true))
     }
-    .toolbar(.hidden, for: .navigationBar)
+    .kettuNavigationBarHidden()
   }
 
   /// A request as it will arrive, from this computer's latest session.
@@ -277,7 +293,7 @@ private struct NotificationsAskView: View {
           Text("now").font(.system(size: size - 1)).foregroundStyle(.secondary)
         }
         Text(
-          "\(session?.title ?? String(localized: "A session")) wants to run \(Text(verbatim: "npm test").font(Typography.code).foregroundStyle(Palette.codeInline))"
+          "\(session?.title ?? String(localized: "A session")) wants to run \(Text(verbatim: "npm test").font(Typography.code).kettuTextColor(surfaceColors.codeInline))"
         )
         .font(.system(size: size))
         .foregroundStyle(.secondary)
@@ -309,6 +325,10 @@ struct DeviceNameView: View {
   }
 
   var body: some View {
+    observingProperties([host.$deviceName, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         TextField("Name", text: $name)
@@ -322,7 +342,7 @@ struct DeviceNameView: View {
       }
     }
     .formPage(Text("This \(UIDevice.current.model)'s name"))
-    .toolbar(.visible, for: .navigationBar)
+    .kettuNavigationBarHidden(false)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
         Button("Save", action: save).disabled(!canSave)

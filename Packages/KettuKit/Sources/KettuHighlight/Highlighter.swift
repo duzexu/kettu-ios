@@ -75,9 +75,41 @@ public final class SyntaxHighlighter: Sendable {
   }
 
   // Queries are read once per language; a Query is immutable after it is built.
-  private let grammars = Mutex<[CodeLanguage: Grammar]>([:])
+  private typealias Grammars = [CodeLanguage: Grammar]
+  private let grammars: any GrammarLock
 
-  public init() {}
+  public init() {
+    if #available(iOS 18.0, *) {
+      grammars = NativeLock()
+    } else {
+      grammars = LegacyLock()
+    }
+  }
+
+  // KettuHighlight does not depend on KettuKit. Keep its iOS 15–17 lock private to the cache.
+  private protocol GrammarLock: Sendable {
+    func withLock<Result>(_ body: (inout Grammars) -> Result) -> Result
+  }
+
+  @available(iOS 18.0, *)
+  private final class NativeLock: GrammarLock {
+    let lock = Mutex<Grammars>([:])
+
+    func withLock<Result>(_ body: (inout Grammars) -> Result) -> Result {
+      lock.withLock { body(&$0) }
+    }
+  }
+
+  private final class LegacyLock: GrammarLock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: Grammars = [:]
+
+    func withLock<Result>(_ body: (inout Grammars) -> Result) -> Result {
+      lock.lock()
+      defer { lock.unlock() }
+      return body(&values)
+    }
+  }
 
   /// The spans to color, in order, less specific ones first so later ones win where they overlap.
   public func spans(in text: String, language: CodeLanguage) -> [HighlightSpan] {

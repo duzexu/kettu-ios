@@ -77,12 +77,16 @@ struct MentionList: View {
   var pickPlugin: (PluginMentionGroup, PluginMentionItem) -> Void = { _, _ in }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let sessions = model?.sessionsToMention(query) ?? []
     let bots = model?.botsToMention(query) ?? []
     let hasMatches =
       !sessions.isEmpty || !bots.isEmpty || !rows.isEmpty || !browserTabs.isEmpty || !resources.isEmpty
       || plugins.contains { !$0.items.isEmpty }
-    ScrollView {
+    FittingScrollView {
       VStack(alignment: .leading, spacing: 0) {
         if !hasMatches {
           Group {
@@ -97,25 +101,27 @@ struct MentionList: View {
         }
         if !sessions.isEmpty { heading(Text("Sessions")) }
         ForEach(sessions) { summary in
-          Button {
-            write(String(SessionMentionDraft.token(summary.id).dropFirst()))
-          } label: {
-            HStack(spacing: 10) {
-              AgentMark(summary.agentId, size: 18).frame(width: 20)
-              VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: summary.shownTitle).font(Typography.scaled(16, relativeTo: .callout))
-                  .foregroundStyle(Palette.ink)
-                Text(verbatim: model?.mentionNote(summary) ?? "").font(Typography.scaled(12.5, relativeTo: .caption))
-                  .foregroundStyle(Palette.ink3)
+          observingReads {
+            Button {
+              write(String(SessionMentionDraft.token(summary.id).dropFirst()))
+            } label: {
+              HStack(spacing: 10) {
+                AgentMark(summary.agentId, size: 18).frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(verbatim: summary.shownTitle).font(Typography.scaled(16, relativeTo: .callout))
+                    .foregroundStyle(Palette.ink)
+                  Text(verbatim: model?.mentionNote(summary) ?? "").font(Typography.scaled(12.5, relativeTo: .caption))
+                    .foregroundStyle(Palette.ink3)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
               }
-              .lineLimit(1)
-              Spacer(minLength: 0)
+              .padding(.horizontal, 10)
+              .frame(minHeight: 52)
+              .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 52)
-            .contentShape(Rectangle())
+            .buttonStyle(MenuCardRowStyle())
           }
-          .buttonStyle(MenuCardRowStyle())
         }
         if !bots.isEmpty { heading(Text("Bots")) }
         ForEach(bots) { bot in
@@ -234,7 +240,6 @@ struct MentionList: View {
       }
       .padding(6)
     }
-    .scrollBounceBehavior(.basedOnSize)
     .frame(maxHeight: 300)
     .fixedSize(horizontal: false, vertical: true)
     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))

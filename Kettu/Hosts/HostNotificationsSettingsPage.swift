@@ -5,11 +5,17 @@ import SwiftUI
 /// "Only while I'm away" where supported, and muted sessions with a visible Unmute button
 /// (replacing swipe-to-unmute for discoverability).
 struct HostNotificationsSettingsPage: View {
+  @ObservedObject private var notifications = NotificationsModel.shared
   let host: HostModel
   @State private var failure: String?
 
   var body: some View {
-    let notifications = NotificationsModel.shared
+    observingProperties(
+      [host.$features, host.$info, host.$projects, host.$state, host.$summaries]
+    ) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let state = notifications.states[host.id]
     let screenless = notifications.screenless.contains(host.id)
     let editable = state != nil && host.state == .connected

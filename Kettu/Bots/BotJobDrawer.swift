@@ -7,7 +7,7 @@ struct BotJobDrawer: View {
   let bot: BotView
   var sent: (BotRequest) -> Void = { _ in }
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
 
   @State private var words = ""
@@ -41,6 +41,10 @@ struct BotJobDrawer: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let targets = targets
     let place = place(in: targets)
     VStack(spacing: 0) {
@@ -57,8 +61,7 @@ struct BotJobDrawer: View {
         } else {
           blocker
           Section {
-            TextField("What to do", text: $words, prompt: Text("What should it do?"), axis: .vertical)
-              .lineLimit(4...9)
+            KettuMultilineField(Text("What to do"), text: $words, prompt: Text("What should it do?"), lines: 4...9)
               .focused($writing)
           } footer: {
             if let failure {
@@ -90,7 +93,7 @@ struct BotJobDrawer: View {
       }
       .deskForm()
       .toggleStyle(.soft)
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
     }
     .popHost()
     .drawerHeight(.half(470, tall: 720))
@@ -262,6 +265,10 @@ struct BotJobDrawer: View {
     @State private var adding = false
 
     var body: some View {
+      observingProperties([host.$state]) { observedContent }
+    }
+
+    @ViewBuilder private var observedContent: some View {
       Button {
         adding = true
       } label: {

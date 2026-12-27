@@ -32,7 +32,7 @@ extension Palette {
   /// A model or a project by its rank, the largest in the full attention orange.
   static func usageRank(_ rank: Int) -> Color {
     let steps = [1, 0.74, 0.54, 0.38, 0.24, 0.14]
-    return attDot.mix(with: app, by: 1 - steps[min(rank, steps.count - 1)])
+    return attDot.kettuMix(with: app, by: 1 - steps[min(rank, steps.count - 1)])
   }
   static let usageRest = ink.opacity(0.14)
 
@@ -63,7 +63,33 @@ extension Palette {
 extension Text {
   /// A figure inside a gray sentence.
   static func figure(_ value: String) -> Text {
-    Text(verbatim: value).fontWeight(.medium).foregroundStyle(Palette.ink)
+    Text(verbatim: value).fontWeight(.medium).kettuTextColor(Palette.ink)
+  }
+}
+
+extension Text {
+  static func usageLabel(_ key: StaticString, defaultValue: String.LocalizationValue) -> Text {
+    if #available(iOS 16.0, *) {
+      return Text(LocalizedStringResource(key, defaultValue: defaultValue))
+    }
+    return Text(verbatim: String(localized: key, defaultValue: defaultValue))
+  }
+}
+
+func usageRoomWidth(_ width: CGFloat) -> CGFloat {
+  let grown = Typography.scale(.systemFont(ofSize: 100), like: .footnote).pointSize / 100
+  return width * grown
+}
+
+/// Width-based choices with live gestures or menus must not mount a hidden second control.
+struct LegacyUsageWidth<Content: View>: View {
+  @ViewBuilder let content: (CGFloat) -> Content
+  @State private var width: CGFloat?
+
+  var body: some View {
+    content(width ?? .infinity)
+      .frame(minWidth: 0, maxWidth: .infinity)
+      .kettuGeometry(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
   }
 }
 
@@ -71,8 +97,24 @@ extension View {
   /// Asks a `ViewThatFits` for `width` points at the default text size, more at a larger one, and
   /// takes what there is. A narrow window or large text then goes on to the next layout.
   func usageRoom(_ width: CGFloat) -> some View {
-    let grown = Typography.scale(.systemFont(ofSize: 100), like: .footnote).pointSize / 100
-    return frame(minWidth: 0, idealWidth: width * grown, maxWidth: .infinity)
+    frame(minWidth: 0, idealWidth: usageRoomWidth(width), maxWidth: .infinity)
+  }
+}
+
+extension GraphicsContext {
+  nonisolated func fillUsageBar(_ rect: CGRect, top: CGFloat, bottom: CGFloat = 0, with shading: Shading) {
+    if #available(iOS 16.0, *) {
+      fill(
+        Path(
+          roundedRect: rect,
+          cornerRadii: RectangleCornerRadii(
+            topLeading: top, bottomLeading: bottom, bottomTrailing: bottom, topTrailing: top)),
+        with: shading)
+      return
+    }
+    let shape = KettuUnevenRoundedRectangle(
+      topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
+    fill(shape.path(in: rect), with: shading)
   }
 }
 
@@ -140,7 +182,7 @@ struct UsageChip<Label: View>: View {
         label
         Image(icon: .close).font(Typography.icon(12, .medium)).opacity(0.7)
       }
-      .font(Typography.scaled(14, relativeTo: .subheadline)).tracking(-0.14).lineLimit(1)
+      .font(Typography.scaled(14, relativeTo: .subheadline)).lineLimit(1)
       .foregroundStyle(Palette.primaryInk)
       .padding(.horizontal, 10)
       .frame(minHeight: 34)
@@ -207,22 +249,40 @@ struct UsageFoot<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 10) {
-        Group(subviews: content) { parts in
-          ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-            if index > 0 { Spacer(minLength: 0) }
-            part
+    rows
+      .font(Typography.facts).monospacedDigit().foregroundStyle(Palette.ink3).lineLimit(1)
+      .padding(.top, 11)
+      .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
+      .padding(.top, 8)
+  }
+
+  @ViewBuilder private var rows: some View {
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .horizontal) {
+        if #available(iOS 18.0, *) {
+          HStack(spacing: 10) {
+            Group(subviews: content) { parts in
+              ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                if index > 0 { Spacer(minLength: 0) }
+                part
+              }
+            }
           }
+        } else {
+          UsageFootLine { content }
         }
+        VStack(alignment: .leading, spacing: 3) { content }
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
-      VStack(alignment: .leading, spacing: 3) { content }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      LegacyMeasuredItems(spacing: 20, positions: UsageFootLine.origins) { content }
     }
-    .font(Typography.facts).tracking(-0.2).monospacedDigit().foregroundStyle(Palette.ink3).lineLimit(1)
-    .padding(.top, 11)
-    .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
-    .padding(.top, 8)
+  }
+}
+
+extension Text {
+  func usageFootItem() -> some View {
+    tracking(-0.2).kettuFlowItem()
   }
 }
 
@@ -309,13 +369,25 @@ struct UsagePulse: View {
       .accessibilityHidden(true)
     if still {
       bar
-    } else {
+    } else if #available(iOS 17.0, *) {
       bar.phaseAnimator([1, 0.45]) {
         $0.opacity($1)
       } animation: { _ in
         .easeInOut(duration: 0.75)
       }
+    } else {
+      bar.modifier(UsageFade())
     }
+  }
+}
+
+private struct UsageFade: ViewModifier {
+  @State private var dim = false
+
+  func body(content: Content) -> some View {
+    content.opacity(dim ? 0.45 : 1)
+      .onAppear { withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) { dim = true } }
+      .onDisappear { dim = false }
   }
 }
 
@@ -347,6 +419,7 @@ struct UsageDrawerHead<Trail: View>: View {
 
 /// A finger that slides along a chart. It starts only on a sideways move, so the page still
 /// scrolls when the finger goes up or down over the chart, and a tap reads one place.
+@available(iOS 18.0, *)
 struct UsageScrub: UIGestureRecognizerRepresentable {
   /// The place under the finger, and whether the finger only tapped it.
   let at: (CGPoint, Bool) -> Void
@@ -379,6 +452,7 @@ struct UsageScrub: UIGestureRecognizerRepresentable {
 }
 
 /// A finger that rests on a card for a moment, and then slides along it.
+@available(iOS 18.0, *)
 private struct UsageHold: UIGestureRecognizerRepresentable {
   let at: (CGPoint) -> Void
   let ended: () -> Void
@@ -406,12 +480,9 @@ struct UsageReader<Part: Equatable>: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .gesture(UsageHold(at: { read = part($0) }, ended: { read = nil }))
-      .gesture(UsageScrub(at: { point, _ in read = part(point) }, ended: { read = nil }))
-      .onContinuousHover { phase in
-        if case .active(let point) = phase { read = part(point) } else { read = nil }
-      }
-      .sensoryFeedback(.selection, trigger: read) { $1 != nil }
+      .usageReadingGestures(at: { read = part($0) }, ended: { read = nil })
+      .usageHover(at: { read = part($0) }, ended: { read = nil })
+      .kettuSensoryFeedback(.selection, trigger: read) { $1 != nil }
       .animation(.easeOut(duration: 0.12), value: read)
   }
 }
@@ -430,7 +501,187 @@ extension View {
   /// Reads the place under a tap or a sideways finger.
   func usageScrub(_ at: @escaping (CGPoint, Bool) -> Void) -> some View {
     contentShape(Rectangle())
-      .onTapGesture(coordinateSpace: .local) { at($0, true) }
-      .gesture(UsageScrub(at: at))
+      .usageTap { at($0, true) }
+      .usagePan(at: at)
+  }
+
+  @ViewBuilder func usageTap(_ at: @escaping (CGPoint) -> Void) -> some View {
+    if #available(iOS 16.0, *) {
+      onTapGesture(coordinateSpace: .local, perform: at)
+    } else {
+      background(UsageTouch(input: .tap, at: at, ended: {}))
+    }
+  }
+
+  @ViewBuilder fileprivate func usageHover(at: @escaping (CGPoint) -> Void, ended: @escaping () -> Void) -> some View {
+    if #available(iOS 16.0, *) {
+      onContinuousHover { phase in
+        if case .active(let point) = phase { at(point) } else { ended() }
+      }
+    } else {
+      background(UsageTouch(input: .hover, at: at, ended: ended))
+    }
+  }
+
+  @ViewBuilder fileprivate func usageReadingGestures(at: @escaping (CGPoint) -> Void, ended: @escaping () -> Void)
+    -> some View
+  {
+    if #available(iOS 18.0, *) {
+      gesture(UsageHold(at: at, ended: ended))
+        .gesture(UsageScrub(at: { point, _ in at(point) }, ended: ended))
+    } else {
+      background(UsageTouch(duration: 0.18, at: at, ended: ended))
+        .background(UsageTouch(at: at, ended: ended))
+    }
+  }
+
+  @ViewBuilder private func usagePan(at: @escaping (CGPoint, Bool) -> Void) -> some View {
+    if #available(iOS 18.0, *) {
+      gesture(UsageScrub(at: at))
+    } else {
+      background(UsageTouch(at: { at($0, false) }, ended: {}))
+    }
+  }
+}
+
+// Each original spacer has a ten-point gap on each side. Report the
+// minimum width to ViewThatFits so the vertical alternative still wins.
+nonisolated private struct UsageFootLine {
+  static func minimum(_ sizes: [CGSize]) -> CGFloat {
+    sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, sizes.count - 1)) * 20
+  }
+
+  static func origins(_ width: CGFloat, _ sizes: [CGSize]) -> [CGPoint] {
+    if minimum(sizes) > width {
+      var y: CGFloat = 0
+      return sizes.map { size in
+        defer { y += size.height + 3 }
+        return CGPoint(x: 0, y: y)
+      }
+    }
+    return horizontal(width, sizes)
+  }
+
+  static func horizontal(_ width: CGFloat, _ sizes: [CGSize]) -> [CGPoint] {
+    let available = width.isFinite ? width : minimum(sizes)
+    let gap = (available - sizes.reduce(0) { $0 + $1.width }) / CGFloat(max(1, sizes.count - 1))
+    let height = sizes.map(\.height).max() ?? 0
+    var x: CGFloat = 0
+    return sizes.map { size in
+      defer { x += size.width + gap }
+      return CGPoint(x: x, y: (height - size.height) / 2)
+    }
+  }
+}
+
+@available(iOS 16.0, *)
+nonisolated extension UsageFootLine: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    return CGSize(width: max(Self.minimum(sizes), proposal.width ?? 0), height: sizes.map(\.height).max() ?? 0)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    let origins = Self.horizontal(bounds.width, sizes)
+    for (view, point) in zip(subviews, origins) {
+      view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+    }
+  }
+}
+
+// UIGestureRecognizerRepresentable is new in iOS 18. Install the same
+// recognizers on the surrounding scroll view without covering card buttons.
+final class LegacyUsageGesture: UIView, UIGestureRecognizerDelegate {
+  let recognizer: UIGestureRecognizer
+  private var hovering = false
+  var action: ((UIGestureRecognizer, CGPoint) -> Void)?
+
+  convenience init(duration: TimeInterval?) {
+    if let duration {
+      let press = UILongPressGestureRecognizer()
+      press.minimumPressDuration = duration
+      self.init(recognizer: press)
+    } else {
+      let pan = UIPanGestureRecognizer()
+      pan.maximumNumberOfTouches = 1
+      self.init(recognizer: pan)
+    }
+  }
+
+  init(recognizer: UIGestureRecognizer) {
+    self.recognizer = recognizer
+    super.init(frame: .zero)
+    isUserInteractionEnabled = false
+    recognizer.delegate = self
+    recognizer.addTarget(self, action: #selector(handle))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    recognizer.view?.removeGestureRecognizer(recognizer)
+    guard let window else { return }
+    var parent = superview
+    while let view = parent, !(view is UIScrollView) { parent = view.superview }
+    (parent ?? window).addGestureRecognizer(recognizer)
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if gestureRecognizer is UIHoverGestureRecognizer { return true }
+    guard let host = recognizer.view, let touched = touch.view, touched.isDescendant(of: host) else { return false }
+    return bounds.contains(touch.location(in: self))
+  }
+
+  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+    let speed = pan.velocity(in: pan.view)
+    return abs(speed.x) > abs(speed.y)
+  }
+
+  @objc private func handle() {
+    let point = recognizer.location(in: self)
+    if recognizer is UIHoverGestureRecognizer {
+      let inside = (recognizer.state == .began || recognizer.state == .changed) && bounds.contains(point)
+      guard inside || hovering else { return }
+      hovering = inside
+    }
+    action?(recognizer, point)
+  }
+}
+
+private struct UsageTouch: UIViewRepresentable {
+  enum Input { case touch, tap, hover }
+  var input: Input = .touch
+  var duration: TimeInterval?
+  var at: (CGPoint) -> Void
+  var ended: () -> Void
+
+  func makeUIView(context: Context) -> LegacyUsageGesture {
+    switch input {
+    case .touch: LegacyUsageGesture(duration: duration)
+    case .tap: LegacyUsageGesture(recognizer: UITapGestureRecognizer())
+    case .hover: LegacyUsageGesture(recognizer: UIHoverGestureRecognizer())
+    }
+  }
+
+  func updateUIView(_ view: LegacyUsageGesture, context: Context) {
+    view.action = { [weak view] recognizer, point in
+      if input == .tap {
+        if recognizer.state == .ended { at(point) }
+        return
+      }
+      if input == .hover, view?.bounds.contains(point) != true {
+        ended()
+        return
+      }
+      switch recognizer.state {
+      case .began, .changed: at(point)
+      case .ended, .cancelled, .failed: ended()
+      default: break
+      }
+    }
   }
 }

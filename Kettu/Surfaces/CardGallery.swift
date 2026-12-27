@@ -484,9 +484,7 @@
     }
 
     private static func picture(_ view: some View) -> UIImage? {
-      let renderer = ImageRenderer(content: view.frame(width: 256, height: 256))
-      renderer.isOpaque = true
-      return renderer.uiImage
+      kettuMarkImage(view.frame(width: 256, height: 256), side: 256, scale: 1, opaque: true)
     }
 
     private static var photo: UIImage? {

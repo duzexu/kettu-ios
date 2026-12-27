@@ -98,11 +98,16 @@ enum MarketTileArt {
     "web-artifacts-builder": .globe, "doc-coauthoring": .edit,
   ]
 
-  private static let workflows: [(Regex<Substring>, ImageResource)] = [
-    (/bug|fix/, .bug), (/feature|ship|launch/, .rocket), (/secur|audit/, .shieldCheck),
-    (/front|back|stack/, .layers), (/refactor/, .repeat), (/test/, .test), (/design/, .design),
-    (/doc|write/, .book), (/release|check/, .plan), (/review/, .review), (/research/, .research),
+  private static let workflowPatterns: [(String, ImageResource)] = [
+    ("bug|fix", .bug), ("feature|ship|launch", .rocket), ("secur|audit", .shieldCheck),
+    ("front|back|stack", .layers), ("refactor", .repeat), ("test", .test), ("design", .design),
+    ("doc|write", .book), ("release|check", .plan), ("review", .review), ("research", .research),
   ]
+
+  @available(iOS 16.0, *)
+  private static let workflows: [(Regex<Substring>, ImageResource)] = workflowPatterns.compactMap { pattern, icon in
+    (try? Regex(pattern)).map { ($0, icon) }
+  }
 
   static let server = ImageResource.mcp
   static let plugin = ImageResource.puzzle
@@ -135,7 +140,10 @@ enum MarketTileArt {
   /// A workflow's icon from what its name says it does.
   static func workflowIcon(_ name: String) -> ImageResource {
     let words = name.lowercased()
-    return workflows.first { words.contains($0.0) }?.1 ?? workflow
+    if #available(iOS 16.0, *) {
+      return workflows.first { words.contains($0.0) }?.1 ?? workflow
+    }
+    return workflowPatterns.first { words.range(of: $0.0, options: .regularExpression) != nil }?.1 ?? workflow
   }
 
   static func of(_ item: MarketItem, site: UIImage? = nil) -> MarketTileArt {
@@ -282,8 +290,10 @@ struct MarketKind: View {
   let text: String
   var icon: ImageResource?
 
-  var body: some View {
-    KindTag(Text(verbatim: text), icon: icon)
+  var body: some View { KindTag(Text(verbatim: text), icon: icon) }
+
+  fileprivate func tracked(_ spacing: CGFloat) -> some View {
+    KindTag(Text(verbatim: text).tracking(spacing), icon: icon)
   }
 
   static func of(_ item: MarketItem) -> MarketKind {
@@ -336,24 +346,22 @@ struct MarketFacts: View {
 
   var body: some View {
     // Where the row is too narrow, the last facts go before the publisher is cut.
-    ViewThatFits(in: .horizontal) {
-      ForEach(Array(stride(from: parts.count, through: 1, by: -1)), id: \.self) { count in
-        line(Array(parts.prefix(count))).fixedSize(horizontal: true, vertical: false)
-      }
+    KettuHorizontalChoices(choices: Array(parts.indices.reversed())) { index in
+      line(Array(parts.prefix(index + 1))).fixedSize(horizontal: true, vertical: false)
+    } fallback: {
       line(Array(parts.prefix(1)))
     }
     .font(Typography.scaled(12.5, relativeTo: .caption))
-    .tracking(-0.125)
     .foregroundStyle(Palette.ink3)
   }
 
   private func line(_ shown: [Text]) -> some View {
     HStack(spacing: 5) {
-      if let kind { kind }
+      if let kind { kind.tracked(-0.125) }
       if kettu { KettuPublisherMark() }
       ForEach(Array(shown.enumerated()), id: \.offset) { index, part in
-        if index > 0 { Text(verbatim: "·").foregroundStyle(Palette.faint) }
-        part.lineLimit(1)
+        if index > 0 { Text(verbatim: "·").tracking(-0.125).foregroundStyle(Palette.faint) }
+        part.tracking(-0.125).lineLimit(1)
       }
     }
   }
@@ -406,7 +414,7 @@ struct MarketRow<Facts: View, Trailing: View>: View {
         if !holds.isEmpty { PluginTags(tags: holds, limit: holdsLimit).padding(.top, 6) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+      .kettuSeparatorLeading()
       trailing.frame(maxHeight: .infinity, alignment: .center)
     }
     .contentShape(Rectangle())
@@ -434,9 +442,13 @@ struct MarketCountHeader: View {
       title
       if let count {
         Group {
-          if more { Text(verbatim: "\(count.formatted())+") } else { Text("\(count) items") }
+          if more {
+            Text(verbatim: "\(count.formatted())+").fontWeight(.regular)
+          } else {
+            Text("\(count) items").fontWeight(.regular)
+          }
         }
-        .fontWeight(.regular).foregroundStyle(Palette.faint)
+        .foregroundStyle(Palette.faint)
       }
       if let trailing {
         Spacer(minLength: 8)
@@ -464,13 +476,15 @@ struct MarketFold: View {
             MarketTile(art: art, size: .tiny)
           }
         }
-        ViewThatFits(in: .horizontal) {
-          ForEach(Array(texts.enumerated()), id: \.offset) { index, text in
-            text.lineLimit(1).fixedSize(horizontal: index < texts.count - 1, vertical: false)
+        if let last = texts.last {
+          KettuHorizontalChoices(choices: Array(texts.dropLast())) { text in
+            text.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+          } fallback: {
+            last.lineLimit(1).fixedSize(horizontal: false, vertical: false)
           }
+          .font(Typography.scaled(14.5, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink2)
         }
-        .font(Typography.scaled(14.5, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink2)
         Spacer(minLength: 0)
         if busy {
           DotMatrix(phase: .chase, size: 14, tint: Palette.ink3)
@@ -480,7 +494,7 @@ struct MarketFold: View {
       }
       .frame(minHeight: 46)
       .contentShape(Rectangle())
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 52 }
+      .kettuSeparatorLeading(offset: 52)
     }
     .buttonStyle(.plain)
     .disabled(busy)
@@ -554,13 +568,18 @@ struct MarketCheck: View {
 
 /// The button at a Discover row's end, such as Install or Update.
 struct MarketPillButton: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let title: LocalizedStringKey
   var busy = false
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
-      if busy { DotMatrix(phase: .chase, size: 14, tint: Palette.primaryInk).frame(minWidth: 34) } else { Text(title) }
+      if busy {
+        DotMatrix(phase: .chase, size: 14, tint: surfaceColors.primaryInk).frame(minWidth: 34)
+      } else {
+        Text(title)
+      }
     }
     .buttonStyle(.primary(.small))
     .fixedSize()
@@ -655,7 +674,7 @@ struct MarketDiscoverRow<Trailing: View>: View {
           .padding(.top, 1)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+      .kettuSeparatorLeading()
       trailing
     }
     .padding(.vertical, 2)
@@ -717,8 +736,12 @@ struct MarketToastView: View {
       if toast.action == nil { close() }
     }
     .task(id: toast.id) {
-      AccessibilityNotification.Announcement(toast.text).post()
-      try? await Task.sleep(for: .seconds(toast.action != nil ? 5.5 : 4))
+      kettuAnnounce(toast.text)
+      if #available(iOS 16.0, *) {
+        try? await Task.sleep(for: .seconds(toast.action != nil ? 5.5 : 4))
+      } else {
+        try? await Task.sleep(nanoseconds: toast.action != nil ? 5_500_000_000 : 4_000_000_000)
+      }
       close()
     }
   }
@@ -788,12 +811,18 @@ struct MarketSheetCard<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 14) }
-          row.padding(.horizontal, 14)
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 14) }
+              row.padding(.horizontal, 14)
+            }
+          }
         }
+      } else {
+        LegacyCardRows(inset: 14, horizontal: 14, spacing: 0.5) { content }
       }
     }
     .hairlineCard(radius: 14)

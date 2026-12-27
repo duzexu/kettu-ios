@@ -6,7 +6,7 @@ import SwiftUI
 /// hold to import.
 struct HostMemoryPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @State private var query = ""
   @State private var adding: MemoryScope?
   @State private var importing = false
@@ -28,6 +28,14 @@ struct HostMemoryPage: View {
   private var connected: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([
+      memory.$overview, memory.$error, memory.$layers, memory.$scan, host.$bots, host.$projects, host.$state,
+    ]) {
+      memoryContent
+    }
+  }
+
+  @ViewBuilder private var memoryContent: some View {
     Form {
       if let overview = memory.overview {
         switches(overview)
@@ -42,23 +50,21 @@ struct HostMemoryPage: View {
       }
     }
     .formPage(Text("Memory"), computer: host)
-    .toolbar {
+    .kettuTrailingIcon {
       if let overview = memory.overview, memory.canWrite(.global) || memory.canWrite(.project) {
-        ToolbarItem(placement: .topBarTrailing) {
-          PopButton {
-            addItems(overview)
-          } label: {
-            Image(icon: .plus).font(Typography.icon(19)).frame(width: 30, height: 30).contentShape(Rectangle())
-          }
-          .disabled(!connected)
-          .accessibilityLabel("Add memory")
+        PopButton {
+          addItems(overview)
+        } label: {
+          Image(icon: .plus).font(Typography.icon(19)).frame(width: 30, height: 30).contentShape(Rectangle())
         }
+        .disabled(!connected)
+        .accessibilityLabel("Add memory")
       }
     }
     .task { await memory.follow() }
     .task(id: memory.overview?.projects) { await readLatest() }
     .task(id: "\(needle)\n\(connected)") { await search() }
-    .navigationDestination(item: $adding) { MemoryEntryPage(host: host, scope: $0, id: nil) }
+    .kettuNavigationDestination(item: $adding) { MemoryEntryPage(host: host, scope: $0, id: nil) }
     .drawer(isPresented: $importing) { MemoryImportDrawer(host: host) }
     .failureAlert($failure)
   }
@@ -368,7 +374,7 @@ struct HostMemoryPage: View {
       return
     }
     searching = true
-    try? await Task.sleep(for: .milliseconds(300))
+    try? await Task.kettuSleep(for: .milliseconds(300))
     guard !Task.isCancelled else { return }
     let text = needle
     // All at once; one that is slow does not hold the others up.
@@ -413,6 +419,10 @@ struct MemoryLayerPage: View {
   private var memory: HostMemory { HostMemory.of(host) }
 
   var body: some View {
+    observingProperties([memory.$overview, memory.$layers, host.$info, host.$projects, host.$state]) { layerContent }
+  }
+
+  @ViewBuilder private var layerContent: some View {
     let status = memory.layerStatus(scope.layer)
     Form {
       Section {
@@ -444,14 +454,12 @@ struct MemoryLayerPage: View {
       }
     }
     .formPage(scope.project.map { Text(verbatim: host.projectName($0)) } ?? Text("Global"), subtitle: Text("Memory"))
-    .toolbar {
+    .kettuTrailingIcon {
       if memory.canWrite(scope.layer) {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Add memory", image: .plus) { adding = true }.disabled(!host.state.isConnected)
-        }
+        Button("Add memory", image: .plus) { adding = true }.disabled(!host.state.isConnected)
       }
     }
-    .navigationDestination(isPresented: $adding) { MemoryEntryPage(host: host, scope: scope, id: nil) }
+    .kettuNavigationDestination(isPresented: $adding) { MemoryEntryPage(host: host, scope: scope, id: nil) }
     .task { await memory.follow() }
     .task(id: host.state.isConnected) { await memory.want(scope) }
   }
@@ -501,6 +509,10 @@ struct MemoryStatusRow: View {
   let retry: () -> Void
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 10) {
       if !host.state.isConnected {
         Image(icon: .unavailable).foregroundStyle(.tertiary)

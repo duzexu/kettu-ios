@@ -4,13 +4,21 @@ Guidance for coding agents working in this repository. `CLAUDE.md` imports this 
 
 ## Project
 
-Kettu for iOS & iPadOS is the native SwiftUI mobile companion for [Kettu](https://github.com/KettuAI/Kettu), targeting iOS 18+.
+Kettu for iOS & iPadOS is the native SwiftUI mobile companion for [Kettu](https://github.com/KettuAI/Kettu). On this branch the app, share extension, notification service and local Swift package target iOS 15.0. The widget extension, including Live Activity views, requires iOS 17.0. Control widgets require iOS 18.
 
-- **Structure**: `Kettu.xcodeproj` with the main `Kettu` app target, `KettuWidgets`, `KettuShare`, and `KettuNotifications` extensions, plus the local Swift package `Packages/KettuKit` (`KettuKit`, `KettuHighlight`, `KettuTerminal`).
+- **Structure**: `Kettu.xcodeproj` with the main `Kettu` app target, `KettuWidgets`, `KettuShare`, and `KettuNotifications` extensions, plus the local Swift package `Packages/KettuKit` (`KettuKit`, `KettuHighlight`, `KettuTerminal`, `KettuP2P`).
 - **Build & test**: See [docs/development.md](./docs/development.md) for Xcode setup, simulator pairing, asset generators, and TestFlight release steps, and [docs/performance.md](./docs/performance.md) for session benchmarks.
 - **Core tests**: Run `swift test --package-path Packages/KettuKit` after protocol, cache, model, or highlighting changes.
 - **Test scope**: Keep tests focused on core boundaries only: Noise/encryption, relay/direct transport, pairing/discovery, push/Live Activity, account OAuth/scope, app/terminal lock, diagnostics, GenUI/artifact/file-link security, protocol decoding, rewind, and thread state. Do not add unit tests for SwiftUI layout, animations, icons, scroll/focus plans, accessibility copy, or presentation helpers.
 - **Formatting**: Run `swift format -i -r Kettu KettuWidgets KettuShare KettuNotifications Packages/KettuKit` before committing.
+
+## Maintaining iOS 15–17 support
+
+- Read the [compatibility rules](./docs/ios15/strategy.md) and [update plan](./docs/ios15/plan.md) before bringing in upstream changes. Compare the last integrated upstream commit with the selected new commit and the working tree. Include renamed, deleted and untracked files, extension entry points, resources and callers of shared components. The original upstream tag is `v0.0.10+52`.
+- Search the [control reference](./docs/ios15/controls.md) by original API or purpose. Check the definition and a live caller in the same target. Reuse the original page, routes, bindings and callbacks. Adapt the smallest unavailable UI primitive, preserve native behavior on newer systems and update the reference when shared helpers change.
+- Preserve business logic, model ownership, permissions, persistence, authentication, networking and error handling. Existing non-UI bridges are scoped to their original uses. Get specific approval before extending that scope, replacing custom animations, adding targets or dependencies, or changing signing or entitlements.
+- Follow the original route through deferred content, modifiers, menus, sheets and dismissal. Verify affected callers with equivalent data. Track source review, builds, simulator interactions and device checks separately. Test default launch without overrides and use an already onboarded device for subsequent flows.
+- Keep build logs, screenshots, test packages and per-run checklists outside the repository. Use incremental Debug builds during iteration and the normal optimized Release configuration for release packages.
 
 ## Conventions
 

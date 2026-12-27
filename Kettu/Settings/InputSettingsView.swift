@@ -18,7 +18,7 @@ struct InputSettingsView: View {
         }
         SetMenu(Text("Send while it works"), note: Text(running.note), value: Text(running.name)) {
           [RunningSendMode.queue, .steer].map { mode in
-            .row(String(localized: mode.name), icon: mode == .queue ? .clock : .send, on: running == mode) {
+            .row(mode.name.string, icon: mode == .queue ? .clock : .send, on: running == mode) {
               running = mode
             }
           }
@@ -39,14 +39,14 @@ struct InputSettingsView: View {
 
 extension RunningSendMode {
   /// Its short name in settings.
-  var name: LocalizedStringResource {
+  var name: KettuTextResource {
     switch self {
     case .queue: "Queue"
     case .steer: "Send now"
     }
   }
 
-  fileprivate var note: LocalizedStringResource {
+  fileprivate var note: KettuTextResource {
     switch self {
     case .queue: "Your message waits until it is done"
     case .steer: "Your message goes in at the next step"

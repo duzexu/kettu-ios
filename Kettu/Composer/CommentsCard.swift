@@ -7,6 +7,10 @@ struct CommentsCard: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.$comments]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     VStack(alignment: .leading, spacing: 0) {
       HStack {

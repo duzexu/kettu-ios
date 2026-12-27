@@ -614,7 +614,7 @@ public actor AccountPairing {
     host: AccountHost, group: PairGroup? = nil, device: PairingDevice, client: ClientInfo,
     deviceKey: @escaping @Sendable () throws -> NoiseKeyPair, store: KnownHostStore?,
     relay access: RemoteChannel.RelayAccess,
-    timeout: Duration = .seconds(15)
+    timeout: KettuDuration = .seconds(15)
   ) {
     let endpoints = host.relayEndpoints.isEmpty ? host.relays.map { RelayEndpoint(origin: $0) } : host.relayEndpoints
     let ownOnly = !endpoints.isEmpty && endpoints.allSatisfy { !$0.sendsToken }

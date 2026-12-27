@@ -1,6 +1,5 @@
 import AVFoundation
 import KettuKit
-import Observation
 import UIKit
 
 /// Quick keyboard macros offered in the Remote Desktop floating toolbar.
@@ -25,7 +24,6 @@ enum RemoteDesktopMacro: String, CaseIterable, Identifiable {
 ///   key, and text edges fire-and-forget with zero drop.
 /// - Negotiates `localCursor` and tracks E2E RTT (`session.ping`/`pong`) and `session.stats` for
 ///   the Diagnostics HUD.
-@Observable
 final class RemoteDesktopStream {
   struct RestrictionInfo: Equatable {
     let officialRelayRestricted: Bool
@@ -59,85 +57,85 @@ final class RemoteDesktopStream {
     let message: String
   }
 
-  private static let monotonicOrigin = ContinuousClock.now
-  private static let p2pAutoReconnectDelays: [Duration] = [
+  private static let monotonicOrigin = KettuClock.now
+  private static let p2pAutoReconnectDelays: [KettuDuration] = [
     .milliseconds(1500),
     .milliseconds(3000),
     .milliseconds(6000),
   ]
 
   let host: HostModel
-  @ObservationIgnored let decoder = DeviceDecoder()
+  let decoder = DeviceDecoder()
 
-  private(set) var phase: Phase = .connecting
-  private(set) var routeKind: RemoteDesktopRouteKind?
-  private(set) var viewerId: String?
-  private(set) var mode: RemoteDesktopMode = .view
-  private(set) var quality: RemoteDesktopQuality = .auto
-  private(set) var codec: RemoteDesktopCodec = .h264
-  private(set) var displays: [RemoteDesktopDisplay] = []
-  private(set) var activeDisplayIndex = 0
-  private(set) var activeController: RemoteDesktopControllerInfo?
-  private(set) var agentOperator: RemoteDesktopAgentOperator?
-  private(set) var cursor = RemoteDesktopCursorState(x: 0.5, y: 0.5, visible: true, shape: .arrow)
-  private(set) var cursorIncluded = true
-  private(set) var localCursorEnabled = true
-  private(set) var hardwareEncoded = false
-  private(set) var pictureSize: CGSize?
-  private(set) var fallbackImage: UIImage?
-  private(set) var usingJpegFallback = false
-  private(set) var hasRenderedFrame = false
-  private(set) var averageDecodeMs: Double?
-  private(set) var e2eRttMs: Double?
-  private(set) var sessionStats: RemoteDesktopSessionStats?
-  private(set) var localFps: Double?
-  private(set) var localBitrateBps: Double?
-  private(set) var localIdrPerMin: Int = 0
-  private(set) var localDroppedFrames: Int = 0
-  private(set) var connectionState: ConnectionState
-  private(set) var notice: Notice?
-  private(set) var isTakingOver = false
-  private(set) var isSwitchingDisplay = false
+  @KettuTracked private(set) var phase: Phase = .connecting
+  @KettuTracked private(set) var routeKind: RemoteDesktopRouteKind? = nil
+  @KettuTracked private(set) var viewerId: String? = nil
+  @KettuTracked private(set) var mode: RemoteDesktopMode = .view
+  @KettuTracked private(set) var quality: RemoteDesktopQuality = .auto
+  @KettuTracked private(set) var codec: RemoteDesktopCodec = .h264
+  @KettuTracked private(set) var displays: [RemoteDesktopDisplay] = []
+  @KettuTracked private(set) var activeDisplayIndex = 0
+  @KettuTracked private(set) var activeController: RemoteDesktopControllerInfo? = nil
+  @KettuTracked private(set) var agentOperator: RemoteDesktopAgentOperator? = nil
+  @KettuTracked private(set) var cursor = RemoteDesktopCursorState(x: 0.5, y: 0.5, visible: true, shape: .arrow)
+  @KettuTracked private(set) var cursorIncluded = true
+  @KettuTracked private(set) var localCursorEnabled = true
+  @KettuTracked private(set) var hardwareEncoded = false
+  @KettuTracked private(set) var pictureSize: CGSize? = nil
+  @KettuTracked private(set) var fallbackImage: UIImage? = nil
+  @KettuTracked private(set) var usingJpegFallback = false
+  @KettuTracked private(set) var hasRenderedFrame = false
+  @KettuTracked private(set) var averageDecodeMs: Double? = nil
+  @KettuTracked private(set) var e2eRttMs: Double? = nil
+  @KettuTracked private(set) var sessionStats: RemoteDesktopSessionStats? = nil
+  @KettuTracked private(set) var localFps: Double? = nil
+  @KettuTracked private(set) var localBitrateBps: Double? = nil
+  @KettuTracked private(set) var localIdrPerMin: Int = 0
+  @KettuTracked private(set) var localDroppedFrames: Int = 0
+  @KettuTracked private(set) var connectionState: ConnectionState
+  @KettuTracked private(set) var notice: Notice? = nil
+  @KettuTracked private(set) var isTakingOver = false
+  @KettuTracked private(set) var isSwitchingDisplay = false
   /// Local sticky modifiers (`meta`, `ctrl`, `alt`, `shift`) applied to the next click or key.
-  var stickyModifiers = RemoteDesktopStickyModifiers()
+  @KettuTracked var stickyModifiers = RemoteDesktopStickyModifiers()
   /// Read-only touch lock toggled from the toolbar (separate from another device holding control).
-  private(set) var touchLocked = false
+  @KettuTracked private(set) var touchLocked = false
 
-  @ObservationIgnored private let client: RemoteDesktopClient
-  @ObservationIgnored private var binarySession: RemoteDesktopBinarySession?
-  @ObservationIgnored private var binaryTask: Task<Void, Never>?
-  @ObservationIgnored private var usingLegacyRpc = false
-  @ObservationIgnored private var messagesTask: Task<Void, Never>?
-  @ObservationIgnored private var openTask: Task<Void, Never>?
-  @ObservationIgnored private var ackTask: Task<Void, Never>?
-  @ObservationIgnored private var inputTask: Task<Void, Never>?
-  @ObservationIgnored private var binaryInputFlushTask: Task<Void, Never>?
-  @ObservationIgnored private var cursorReconcileTask: Task<Void, Never>?
-  @ObservationIgnored private var displaySwitchTask: Task<Void, Never>?
-  @ObservationIgnored private var pingTask: Task<Void, Never>?
-  @ObservationIgnored private var p2pReconnectTask: Task<Void, Never>?
-  @ObservationIgnored private var firstFrameWatchdogTask: Task<Void, Never>?
-  @ObservationIgnored private var openBuffer = RemoteDesktopOpenEventBuffer()
-  @ObservationIgnored private var gate = RemoteDesktopFrameGate()
-  @ObservationIgnored private var acks = RemoteDesktopAcks()
-  @ObservationIgnored private var ackScheduler = RemoteDesktopReceiveAckScheduler()
-  @ObservationIgnored private var inputs = RemoteDesktopInputQueue()
-  @ObservationIgnored private var started = false
-  @ObservationIgnored private var sceneActive = true
-  @ObservationIgnored private var pausedByScene = false
-  @ObservationIgnored private var resumingConnection = false
-  @ObservationIgnored private var generation = 0
-  @ObservationIgnored private var p2pReconnectAttempt = 0
-  @ObservationIgnored private var nextPingId = 1
-  @ObservationIgnored private var pendingJpegDecodes = 0
-  @ObservationIgnored private var latestJpegSeq = 0
-  @ObservationIgnored private var lastRecovery: ContinuousClock.Instant?
-  @ObservationIgnored private var leftButtonHeld = false
+  private let client: RemoteDesktopClient
+  private var binarySession: RemoteDesktopBinarySession?
+  private var binaryTask: Task<Void, Never>?
+  private var usingLegacyRpc = false
+  private var messagesTask: Task<Void, Never>?
+  private var openTask: Task<Void, Never>?
+  private var ackTask: Task<Void, Never>?
+  private var inputTask: Task<Void, Never>?
+  private var binaryInputFlushTask: Task<Void, Never>?
+  private var cursorReconcileTask: Task<Void, Never>?
+  private var displaySwitchTask: Task<Void, Never>?
+  private var pingTask: Task<Void, Never>?
+  private var p2pReconnectTask: Task<Void, Never>?
+  private var firstFrameWatchdogTask: Task<Void, Never>?
+  private var openBuffer = RemoteDesktopOpenEventBuffer()
+  private var gate = RemoteDesktopFrameGate()
+  private var acks = RemoteDesktopAcks()
+  private var ackScheduler = RemoteDesktopReceiveAckScheduler()
+  private var inputs = RemoteDesktopInputQueue()
+  private var started = false
+  private var sceneActive = true
+  private var pausedByScene = false
+  private var resumingConnection = false
+  private var generation = 0
+  private var p2pReconnectAttempt = 0
+  private var nextPingId = 1
+  private var pendingJpegDecodes = 0
+  private var latestJpegSeq = 0
+  private var lastRecovery: KettuClock.Instant?
+  private var leftButtonHeld = false
   /// Synchronizes the virtual trackpad cursor with authoritative host `cursor.state` events.
-  @ObservationIgnored private var cursorSync = RemoteDesktopTrackpadCursorSync()
-  @ObservationIgnored private var recentFrameTimes: [ContinuousClock.Instant] = []
-  @ObservationIgnored private var recentByteSamples: [(ContinuousClock.Instant, Int)] = []
-  @ObservationIgnored private var recentIdrTimes: [ContinuousClock.Instant] = []
+  private var cursorSync = RemoteDesktopTrackpadCursorSync()
+  private var recentFrameTimes: [KettuClock.Instant] = []
+  private var recentByteSamples: [(KettuClock.Instant, Int)] = []
+  private var recentIdrTimes: [KettuClock.Instant] = []
 
   init(host: HostModel) {
     self.host = host
@@ -364,7 +362,7 @@ final class RemoteDesktopStream {
       isTakingOver = true
       session.send(.sessionTakeOver)
       Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(600))
+        try? await Task.kettuSleep(for: .milliseconds(600))
         self?.isTakingOver = false
       }
       return
@@ -435,7 +433,7 @@ final class RemoteDesktopStream {
       displaySwitchTask?.cancel()
       let gen = generation
       displaySwitchTask = Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(600))
+        try? await Task.kettuSleep(for: .milliseconds(600))
         guard !Task.isCancelled, let self, self.generation == gen else { return }
         self.displaySwitchTask = nil
         self.isSwitchingDisplay = false
@@ -905,7 +903,7 @@ final class RemoteDesktopStream {
   }
 
   private func receiveBinaryVideo(_ packet: RemoteDesktopVideoPacket, generation gen: Int) {
-    let now = ContinuousClock.now
+    let now = KettuClock.now
     let recvAtUs = Self.monotonicMicros(at: now)
     let wireBytes = packet.wireByteCount
 
@@ -938,7 +936,7 @@ final class RemoteDesktopStream {
     phase = .reconnectingP2p
     let nextGen = generation
     p2pReconnectTask = Task { [weak self] in
-      try? await Task.sleep(for: delay)
+      try? await Task.kettuSleep(for: delay)
       guard !Task.isCancelled, let self, self.generation == nextGen, self.started, self.sceneActive else { return }
       self.openStream(bypassBackoff: true, isAutoReconnect: true)
     }
@@ -952,7 +950,7 @@ final class RemoteDesktopStream {
         let id = self.nextPingId
         self.nextPingId += 1
         session.send(.sessionPing(id: id, sentAtMs: Self.monotonicMillis()))
-        try? await Task.sleep(for: .seconds(2))
+        try? await Task.kettuSleep(for: .seconds(2))
       }
     }
   }
@@ -1178,7 +1176,7 @@ final class RemoteDesktopStream {
 
     case .jpeg:
       let data = frame.data
-      let startedAt = ContinuousClock.now
+      let startedAt = KettuClock.now
       pendingJpegDecodes += 1
       latestJpegSeq = seq
       Task { [weak self] in
@@ -1187,7 +1185,7 @@ final class RemoteDesktopStream {
         }.value
         guard let self, self.generation == gen else { return }
         self.pendingJpegDecodes = max(0, self.pendingJpegDecodes - 1)
-        let decodeMs = (ContinuousClock.now - startedAt) / .milliseconds(1)
+        let decodeMs = (KettuClock.now - startedAt) / .milliseconds(1)
         // Render only the latest JPEG frame when bursts queue up.
         if let image, seq == self.latestJpegSeq {
           self.fallbackImage = image
@@ -1220,10 +1218,10 @@ final class RemoteDesktopStream {
       requestKeyframeRecovery()
 
     case .decode:
-      let startedAt = ContinuousClock.now
+      let startedAt = KettuClock.now
       decoder.decode(frame.data, dropStaleDisplay: true) { [weak self] outcome in
         guard let self, self.generation == gen else { return }
-        let decodeMs = (ContinuousClock.now - startedAt) / .milliseconds(1)
+        let decodeMs = (KettuClock.now - startedAt) / .milliseconds(1)
         switch outcome {
         case .shown(let size):
           self.updateAverageDecodeMs(decodeMs)
@@ -1269,7 +1267,7 @@ final class RemoteDesktopStream {
     }
   }
 
-  private func recordPacketMetrics(kind: RemoteDesktopFrame.Kind, wireBytes: Int, at now: ContinuousClock.Instant) {
+  private func recordPacketMetrics(kind: RemoteDesktopFrame.Kind, wireBytes: Int, at now: KettuClock.Instant) {
     if kind != .config {
       recentFrameTimes.append(now)
       let fpsCutoff = now - .seconds(1)
@@ -1331,9 +1329,9 @@ final class RemoteDesktopStream {
   private func scheduleFirstFrameWatchdog(for targetViewerId: String, generation gen: Int) {
     firstFrameWatchdogTask?.cancel()
     firstFrameWatchdogTask = Task { [weak self] in
-      let delays: [Duration] = [.milliseconds(1500), .milliseconds(2500)]
+      let delays: [KettuDuration] = [.milliseconds(1500), .milliseconds(2500)]
       for delay in delays {
-        try? await Task.sleep(for: delay)
+        try? await Task.kettuSleep(for: delay)
         guard !Task.isCancelled, let self else { return }
         guard self.generation == gen, self.viewerId == targetViewerId, !self.hasRenderedFrame else { return }
         if self.started, self.sceneActive, !self.pausedByScene, self.connectionState.isConnected {
@@ -1414,7 +1412,7 @@ final class RemoteDesktopStream {
   /// for older legacy RPC hosts.
   private func requestKeyframeRecovery() {
     guard started, sceneActive, !pausedByScene, let currentViewerId = viewerId else { return }
-    let now = ContinuousClock.now
+    let now = KettuClock.now
     if let session = binarySession {
       if let lastRecovery, now - lastRecovery < RemoteDesktopBinaryConstants.keyframeRecoveryMinGap {
         return
@@ -1505,7 +1503,7 @@ final class RemoteDesktopStream {
     let gen = generation
     let clampedDelay = max(0.01, min(delay, RemoteDesktopTrackpadCursorSync.maxHoldOffSeconds))
     cursorReconcileTask = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(Int((clampedDelay * 1000.0).rounded(.up))))
+      try? await Task.kettuSleep(for: .milliseconds(Int((clampedDelay * 1000.0).rounded(.up))))
       guard !Task.isCancelled, let self, self.generation == gen else { return }
       self.cursorReconcileTask = nil
       let now = Self.monotonicSeconds()
@@ -1582,7 +1580,7 @@ final class RemoteDesktopStream {
     guard binaryInputFlushTask == nil else { return }
     let gen = generation
     binaryInputFlushTask = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(16))
+      try? await Task.kettuSleep(for: .milliseconds(16))
       guard let self else { return }
       self.binaryInputFlushTask = nil
       guard self.generation == gen, self.canControl, let session = self.binarySession else {
@@ -1595,19 +1593,19 @@ final class RemoteDesktopStream {
     }
   }
 
-  private static func monotonicSeconds(at now: ContinuousClock.Instant = .now) -> TimeInterval {
+  private static func monotonicSeconds(at now: KettuClock.Instant = .now) -> TimeInterval {
     let delta = now - monotonicOrigin
     let seconds = delta / .seconds(1)
     return seconds.isFinite && seconds >= 0 ? seconds : 0
   }
 
-  private static func monotonicMicros(at now: ContinuousClock.Instant = .now) -> Int64 {
+  private static func monotonicMicros(at now: KettuClock.Instant = .now) -> Int64 {
     let delta = now - monotonicOrigin
     let micros = delta / .microseconds(1)
     return micros.isFinite && micros >= 0 ? Int64(micros) : 0
   }
 
-  private static func monotonicMillis(at now: ContinuousClock.Instant = .now) -> Int64 {
+  private static func monotonicMillis(at now: KettuClock.Instant = .now) -> Int64 {
     monotonicMicros(at: now) / 1000
   }
 

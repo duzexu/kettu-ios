@@ -48,7 +48,7 @@ struct WorkLine: View {
         WorkThumbs(tools: tools, model: model).frame(height: WorkMetrics.row)
       }
     } else {
-      group
+      observingProperties([model.workDisclosureChanges(workId)]) { group }
     }
   }
 
@@ -65,7 +65,9 @@ struct WorkLine: View {
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .frame(width: WorkMetrics.chevron)
               ToolStack(kinds: kinds)
-              summary.lineLimit(1).threadFont(15, relativeTo: .callout).shimmering(running)
+              observingReads {
+                summary.lineLimit(1).threadFont(15, relativeTo: .callout).shimmering(running)
+              }
               Spacer(minLength: 0)
               if running, let live = activeTool, let started = model.toolTimes.start(of: live.id) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -124,11 +126,11 @@ struct WorkLine: View {
     if running, let live = steps.last(where: \.isActive)?.tool {
       let words = live.words(done: false, projectPath: model.folder, session: model.host.sessionTitle)
       let line = [words.verb, words.target].compactMap(\.self).joined(separator: " ")
-      return Text(verbatim: line + "\u{2026}").foregroundStyle(Palette.threadText)
+      return Text(verbatim: line + "\u{2026}").kettuTextColor(Palette.threadText)
     }
     var summary = counts
     if latest, let title = steps.lazy.reversed().compactMap(Self.thoughtTitle).first {
-      summary = Text("\(summary)\(Text(verbatim: " · " + title).foregroundStyle(Palette.threadText))")
+      summary = Text("\(summary)\(Text(verbatim: " · " + title).kettuTextColor(Palette.threadText))")
     }
     return summary
   }
@@ -145,14 +147,14 @@ struct WorkLine: View {
         if case .thought(let thought) = step { sum + (thought.durationMs ?? 0) } else { sum }
       }
       let text = ms >= 1000 ? Text("Thought for \(Int((ms / 1000).rounded())) s") : Text("Thought")
-      return text.foregroundStyle(Palette.threadText)
+      return text.kettuTextColor(Palette.threadText)
     }
     let parts = WorkSummary.parts(tools, memory: memories)
     var pieces: [Text] = []
     var first = true
     func add(_ text: String, _ color: Color) {
       let words = first ? WorkSummary.capitalized(text) : text
-      pieces.append(Text(verbatim: first ? words : ", " + words).foregroundStyle(color))
+      pieces.append(Text(verbatim: first ? words : ", " + words).kettuTextColor(color))
       first = false
     }
     if !parts.done.isEmpty { add(parts.done, Palette.threadText) }
@@ -230,6 +232,10 @@ private struct WorkThumbs: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.$folder]) { thumbnails }
+  }
+
+  @ViewBuilder private var thumbnails: some View {
     if let projectPath = model.folder {
       let items = tools.flatMap { $0.pictures(projectPath: projectPath, sessionId: model.id) }
       if !items.isEmpty {
@@ -271,6 +277,10 @@ private struct Thumb: View {
   }
 
   var body: some View {
+    observingProperties([item.isMutableFile ? model.$mediaGeneration : nil]) { thumbnail }
+  }
+
+  @ViewBuilder private var thumbnail: some View {
     let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
     // One decoded before, as for a row drawn again, shows at once.
     let currentImage = (loadedSource == item.source && loadedScale == scale) ? image : nil
@@ -350,7 +360,7 @@ private struct Thumb: View {
       } catch {
       }
     }
-    .onChange(of: fileMediaGeneration) { _, _ in
+    .kettuOnChange(of: fileMediaGeneration) { _, _ in
       guard item.isMutableFile else { return }
       refreshGeneration &+= 1
     }
@@ -446,7 +456,7 @@ struct StepRow: View {
     if case .memory(let memory) = step {
       memoryRow(memory)
     } else {
-      stepRow
+      observingProperties([model.toolDisclosureChanges(step.id), model.$folder]) { stepRow }
     }
   }
 
@@ -570,6 +580,10 @@ struct StepLine: View {
   var session: (String) -> String? = { _ in nil }
 
   var body: some View {
+    observingReads { stepContent }
+  }
+
+  @ViewBuilder private var stepContent: some View {
     let words = tool.words(done: !tool.isActive, projectPath: projectPath, session: session)
     HStack(spacing: WorkMetrics.gap) {
       ToolTile(icon: tool.kindIcon, failed: tool.status == .failed, flat: open)
@@ -825,6 +839,10 @@ struct ToolCallCard: View {
   }
 
   var body: some View {
+    observingProperties([model.$folder]) { toolCard }
+  }
+
+  @ViewBuilder private var toolCard: some View {
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     VStack(alignment: .leading, spacing: 0) {
       Button(action: close) {
@@ -860,7 +878,7 @@ struct ToolCallDetails: View {
       ForEach(sections) { section in
         sectionView(section)
       }
-      if tool.isDigested { whole }
+      if tool.isDigested { observingProperties([model.$wholeFailed]) { whole } }
       let media = MediaReferences.inTool(tool)
       if !media.isEmpty {
         NamedMedia(paths: media, model: model)
@@ -962,8 +980,8 @@ private struct CardSection<Content: View>: View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         Text(label)
-          .textCase(.uppercase)
           .tracking(0.23)
+          .textCase(.uppercase)
           .threadFont(11.5, .medium, relativeTo: .caption2)
           .foregroundStyle(Palette.threadFaint)
         if let detail {
@@ -982,7 +1000,7 @@ private struct CardSection<Content: View>: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel(copied ? "Copied" : "Copy")
-          .sensoryFeedback(.selection, trigger: copied)
+          .kettuSensoryFeedback(.selection, trigger: copied)
         }
       }
       content()
@@ -1049,7 +1067,7 @@ private struct ClampedCommand: View {
           .foregroundStyle(Palette.threadInk)
           .lineSpacing(3)
           .fixedSize()
-          .onGeometryChange(for: Bool.self) {
+          .kettuGeometry(for: Bool.self) {
             $0.size.height > Self.folded + 1
           } action: { measuredLong in
             if isLong != measuredLong { isLong = measuredLong }
@@ -1154,13 +1172,12 @@ private struct OutputSection: View {
         ScrollView(.horizontal, showsIndicators: false) {
           VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(prepared.chunks.enumerated()), id: \.offset) { _, chunk in
-              Text(chunk)
+              Text(chunk).tracking(-0.25)
                 .lineSpacing(3)
                 .fixedSize(horizontal: true, vertical: false)
             }
           }
           .font(Typography.mono(12.5, relativeTo: .footnote))
-          .tracking(-0.25)
         }
         if let exitCode = prepared.exitCode {
           Text("Exit code \(exitCode)")

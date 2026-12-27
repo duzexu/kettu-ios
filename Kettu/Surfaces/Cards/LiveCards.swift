@@ -273,10 +273,12 @@ struct LiveCard: View {
     (shown.shown.text.map { Text("It stopped: \($0)") } ?? Text("It stopped")).liveTitle().lineLimit(2).padding(.top, 7)
     place.padding(.top, 3)
     HStack(spacing: 8) {
-      Button(intent: DismissActivityIntent(dismissKey: shown.shown.facts.dismissKey)) {
-        CardButtonLabel("Close", role: .plain)
+      if #available(iOS 17.0, *) {
+        Button(intent: DismissActivityIntent(dismissKey: shown.shown.facts.dismissKey)) {
+          CardButtonLabel("Close", role: .plain)
+        }
+        .buttonStyle(.plain)
       }
-      .buttonStyle(.plain)
       if let url = shown.url { Link(destination: url) { CardButtonLabel("Open", role: .open) } }
     }
     .padding(.top, 10)
@@ -373,7 +375,7 @@ struct LiveCard: View {
       }
       Spacer(minLength: 0)
       if let at = facts.resetsAt, at > .now {
-        Text(timerInterval: Date.now...at, countsDown: true, showsHours: at.timeIntervalSinceNow > 3600)
+        LiveInterval(range: Date.now...at, countsDown: true, showsHours: at.timeIntervalSinceNow > 3600)
           .font(.system(size: 20, weight: .semibold)).monospacedDigit().multilineTextAlignment(.trailing)
           .frame(maxWidth: 92, alignment: .trailing)
       }
@@ -391,7 +393,9 @@ struct LiveCard: View {
         EmptyView()
       }
       HStack(spacing: 8) {
-        Button(intent: DismissActivityIntent()) { CardButtonLabel("Close", role: .plain) }.buttonStyle(.plain)
+        if #available(iOS 17.0, *) {
+          Button(intent: DismissActivityIntent()) { CardButtonLabel("Close", role: .plain) }.buttonStyle(.plain)
+        }
         Link(destination: CardLink.home) { CardButtonLabel("Open Kettu", role: .open) }
       }
     }
@@ -401,14 +405,17 @@ struct LiveCard: View {
 enum LiveTime {
   /// "45s", "18 min", "1h 12m".
   static func length(_ seconds: TimeInterval) -> String {
-    let units: Set<Duration.UnitsFormatStyle.Unit> =
+    let units: [KettuTimeText.Unit] =
       seconds < 60 ? [.seconds] : seconds < 3600 ? [.minutes] : [.hours, .minutes]
-    return Duration.seconds(seconds.rounded()).formatted(.units(allowed: units, width: .narrow))
+    return KettuTimeText.units(seconds.rounded(), allowed: units, width: .narrow)
   }
 }
 
+extension Text {
+  fileprivate func liveTitle() -> some View { tracking(-0.33).font(.system(size: 16.5, weight: .semibold)) }
+}
+
 extension View {
-  fileprivate func liveTitle() -> some View { font(.system(size: 16.5, weight: .semibold)).tracking(-0.33) }
   fileprivate func liveNote() -> some View { modifier(LiveNote()) }
 }
 
@@ -504,7 +511,7 @@ struct LiveClock: View {
 
   var body: some View {
     if let since {
-      Text(timerInterval: since...since.addingTimeInterval(8 * 3600), countsDown: false)
+      LiveInterval(range: since...since.addingTimeInterval(8 * 3600), countsDown: false)
         .font(.system(size: size, weight: .medium)).monospacedDigit().multilineTextAlignment(.trailing)
         .frame(maxWidth: size * 4, alignment: .trailing)
     } else {
@@ -570,7 +577,7 @@ extension LiveAnswers {
 
     var body: some View {
       let facts = shown.shown.facts
-      if let answer = shown.shown.answer {
+      if #available(iOS 17.0, *), let answer = shown.shown.answer {
         if let quick = facts.quickOptions, quick.target == .question, quick.questionCount == 1, !quick.multiSelect,
           let url = shown.url
         {
@@ -693,7 +700,7 @@ struct IslandHow: View {
               if isNarrow {
                 Text(verbatim: "\(Int((at.timeIntervalSinceNow / 60).rounded(.up)))m").monospacedDigit().fixedSize()
               } else {
-                Text(timerInterval: Date.now...at, countsDown: true, showsHours: false).monospacedDigit()
+                LiveInterval(range: Date.now...at, countsDown: true, showsHours: false).monospacedDigit()
                   .multilineTextAlignment(.trailing).frame(maxWidth: 44, alignment: .trailing)
               }
             }
@@ -726,16 +733,22 @@ struct IslandWidth<Content: View>: View {
   @ViewBuilder let content: (_ isNarrow: Bool) -> Content
 
   var body: some View {
-    if #available(iOS 27.0, *) { Reader(content: content) } else { content(false) }
+    #if compiler(>=6.4)
+      if #available(iOS 27.0, *) { Reader(content: content) } else { content(false) }
+    #else
+      content(false)
+    #endif
   }
 
-  @available(iOS 27.0, *)
-  private struct Reader: View {
-    let content: (Bool) -> Content
-    @Environment(\.isDynamicIslandLimitedInWidth) private var isNarrow
+  #if compiler(>=6.4)
+    @available(iOS 27.0, *)
+    private struct Reader: View {
+      let content: (Bool) -> Content
+      @Environment(\.isDynamicIslandLimitedInWidth) private var isNarrow
 
-    var body: some View { content(isNarrow) }
-  }
+      var body: some View { content(isNarrow) }
+    }
+  #endif
 }
 
 /// How long one session has worked, or that it works where a clock has no room.
@@ -876,13 +889,25 @@ private struct IslandPlace: View {
     let facts = shown.shown.facts
     let folder = facts.projectName.map { FolderName(name: $0, repo: facts.projectIsRepo) }
     let computer = shown.shown.hostName.map { ComputerName(name: $0, platform: shown.platform) }
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 8) {
-        folder
-        computer
+    let both = HStack(spacing: 8) {
+      folder
+      computer
+    }
+    let single = Group { if computer != nil { computer } else { folder } }
+    let empty = Color.clear.frame(width: 0, height: 0)
+    if #available(iOS 16.0, *) {
+      ViewThatFits(in: .horizontal) {
+        both
+        single
+        empty
       }
-      if computer != nil { computer } else { folder }
-      Color.clear.frame(width: 0, height: 0)
+    } else {
+      // The app can preview the island even on systems without ActivityKit.
+      LegacyHorizontalChoices(count: 2) { index in
+        if index == 0 { both } else { single }
+      } content: { index in
+        if index == 0 { both } else if index == 1 { single } else { empty }
+      }
     }
   }
 }
@@ -1259,5 +1284,37 @@ extension FollowAttributes {
     case .session(let hostId, let id): CardLink.make("session", ["host": hostId, "id": id])
     case .task(let hostId, let id): CardLink.make("task", ["host": hostId, "id": id])
     }
+  }
+}
+
+/// Live Activities can use the interval initializer. The iOS 15 card previews
+/// use the same bounds and direction, updating only while the timer is running.
+private struct LiveInterval: View {
+  let range: ClosedRange<Date>
+  let countsDown: Bool
+  var showsHours = true
+
+  var body: some View {
+    if #available(iOS 16.0, *) {
+      Text(timerInterval: range, countsDown: countsDown, showsHours: showsHours)
+    } else {
+      TimelineView(.periodic(from: .now, by: 1)) { tick in
+        let now = min(range.upperBound, max(range.lowerBound, tick.date))
+        let seconds = countsDown ? range.upperBound.timeIntervalSince(now) : now.timeIntervalSince(range.lowerBound)
+        Text(verbatim: clock(seconds))
+      }
+    }
+  }
+
+  private func clock(_ seconds: Double) -> String {
+    let value = countsDown ? seconds.rounded(.up) : seconds.rounded(.down)
+    if showsHours, value >= 3600 {
+      let formatter = DateComponentsFormatter()
+      formatter.allowedUnits = [.hour, .minute, .second]
+      formatter.zeroFormattingBehavior = .pad
+      formatter.unitsStyle = .positional
+      return formatter.string(from: value) ?? ""
+    }
+    return KettuTimeText.minuteSecond(value)
   }
 }

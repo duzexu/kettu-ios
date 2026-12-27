@@ -1,7 +1,6 @@
 #if DEBUG
   import Foundation
   import KettuKit
-  import Synchronization
 
   /// The Bots on made-up data: `-KettuGallery bots` is three computers with a Bot in each state a
   /// Bot can be in, `-KettuGallery bots-empty` none. The whole-app demo takes its Bots from here.
@@ -47,19 +46,19 @@
   /// One computer's Bots, with what is changed on them kept while the app runs.
   private final class BotsGalleryChannel: HostChannel {
     private let base: [String: JSONValue]
-    private let state: Mutex<BotsFixture>
+    private let state: KettuMutex<BotsFixture>
     private let stream: AsyncStream<ChannelMessage>
     private let events: AsyncStream<ChannelMessage>.Continuation
 
     init(computer: BotsFixture.Computer, empty: Bool, base: [String: JSONValue]) {
       self.base = base
-      state = Mutex(BotsFixture(computer: computer, empty: empty))
+      state = KettuMutex(BotsFixture(computer: computer, empty: empty))
       (stream, events) = AsyncStream.makeStream(of: ChannelMessage.self)
       events.yield(.state(.connected))
       if computer == .studio {
         // It keeps the lists it sent before it went away.
         Task { [events] in
-          try? await Task.sleep(for: .seconds(1.5))
+          try? await Task.kettuSleep(for: .seconds(1.5))
           events.yield(.state(.hostOffline(since: Date(timeIntervalSinceNow: -3 * 86_400))))
         }
       }

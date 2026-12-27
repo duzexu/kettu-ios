@@ -1,22 +1,20 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 /// The SSH servers of a computer as its pages share them: what the vault holds, who holds access
 /// now, what the last check of each server found, and what ran on them lately.
-@Observable
 final class SshServersModel {
   let host: HostModel
-  private(set) var snapshot = SshVaultFullSnapshot.empty
-  private(set) var leases: [SshAccessLease] = []
-  private(set) var forwards: [SshPortForward] = []
-  private(set) var records: [SshAuditRecord] = []
+  @KettuTracked private(set) var snapshot = SshVaultFullSnapshot.empty
+  @KettuTracked private(set) var leases: [SshAccessLease] = []
+  @KettuTracked private(set) var forwards: [SshPortForward] = []
+  @KettuTracked private(set) var records: [SshAuditRecord] = []
   /// What each check from this device found, newer than the server's own `lastCheck`.
-  private(set) var probes: [String: SshProbeResult] = [:]
-  private(set) var checking: Set<String> = []
-  private(set) var loaded = false
-  private(set) var unsupported = false
-  var failure: String?
+  @KettuTracked private(set) var probes: [String: SshProbeResult] = [:]
+  @KettuTracked private(set) var checking: Set<String> = []
+  @KettuTracked private(set) var loaded = false
+  @KettuTracked private(set) var unsupported = false
+  @KettuTracked var failure: String? = nil
 
   init(host: HostModel) {
     self.host = host

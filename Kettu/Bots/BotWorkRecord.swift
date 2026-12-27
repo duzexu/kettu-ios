@@ -44,7 +44,7 @@ struct BotWorkRecordView: View {
   /// Only what ended in the last seven days.
   var week = false
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var query = ""
   @State private var notDoneOnly = false
   @State private var byChat = false
@@ -80,6 +80,10 @@ struct BotWorkRecordView: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let rows = rows
     List {
       SearchField(prompt: Text("Search work record"), text: $query, raised: true)
@@ -120,12 +124,12 @@ struct BotWorkRecordView: View {
     .kettuNavigationTitle(week ? Text("Last 7 days") : Text("Work record"), subtitle: bot.name)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         PopButton(items: menu) { Image(icon: .sort) }
           .accessibilityLabel("Sort and filter")
       }
     }
-    .navigationDestination(item: $opened) { BotTaskDetailView(host: host, bot: bot, requestId: $0) }
+    .kettuNavigationDestination(item: $opened) { BotTaskDetailView(host: host, bot: bot, requestId: $0) }
     .failureAlert($failure)
     .refreshable { await host.refreshBots() }
   }

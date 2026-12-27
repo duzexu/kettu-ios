@@ -86,7 +86,9 @@ Kettu iOS & iPadOS 版开源免费。局域网或 VPN 内的全部功能**无需
 
 ## 源码构建与开发
 
-构建需要 **Xcode 26+**（目标系统 **iOS 18+**）。完整环境搭建、模拟器配对、共享资源生成与 TestFlight 发布流程见 [docs/development.md](./docs/development.md)，性能基准测试见 [docs/performance.md](./docs/performance.md)。
+源码构建需要 **Xcode 26+**。主应用、分享扩展和通知服务扩展最低支持 **iOS 15.0**，小组件扩展最低支持 **iOS 17.0**。完整环境搭建、模拟器配对、共享资源生成与 TestFlight 发布流程见 [docs/development.md](./docs/development.md)，性能基准测试见 [docs/performance.md](./docs/performance.md)。
+
+维护 iOS 15–17 兼容性时，请查阅[适配方案](./docs/ios15/strategy.md)、[更新与适配计划](./docs/ios15/plan.md)和[通用控件查询手册](./docs/ios15/controls.md)。
 
 ```sh
 # 运行 KettuKit 核心测试（协议、加密、中继、推送与语法高亮）

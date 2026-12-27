@@ -1,16 +1,18 @@
 import KettuKit
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension StarPrompt: Observable {}
+
 /// Starring Kettu's repository on GitHub through a computer's GitHub CLI, as the desktop asks for
 /// it: the one-time card and New session's line once this iPhone opened sessions on enough days,
 /// and the lasting entries. The record stays on this iPhone; nothing about it is sent anywhere.
-@Observable
 final class StarPrompt {
   enum Phase { case idle, starring, starred }
 
   static let repository = URL(string: "https://github.com/KettuAI/Kettu")!
   /// How long a prompt shows its thanks before it leaves.
-  static let thanks: Duration = .milliseconds(2600)
+  static let thanks: KettuDuration = .milliseconds(2600)
   private static let minDays = 3
   private static let minOpens = 20
   private static let key = "githubStar"
@@ -28,19 +30,19 @@ final class StarPrompt {
     var dismissed = false
   }
 
-  private(set) var record: Record {
+  @KettuTracked private(set) var record: Record {
     didSet {
       if let data = try? JSONEncoder().encode(record) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
   }
-  private(set) var starring = false
+  @KettuTracked private(set) var starring = false
   /// Bumps on each star made here, so its burst plays once.
-  private(set) var burst = 0
+  @KettuTracked private(set) var burst = 0
   /// The prompts were showing when a star was asked for here, and stay to thank before they leave.
-  private(set) var thanking = false
+  @KettuTracked private(set) var thanking = false
   #if DEBUG
     /// A gallery shows the card without the days and opens it needs.
-    var galleryShown = false
+    @KettuTracked var galleryShown = false
   #endif
 
   init() {
@@ -120,7 +122,7 @@ final class StarPrompt {
     }
     record.starred = true
     burst += 1
-    try? await Task.sleep(for: Self.thanks)
+    try? await Task.kettuSleep(for: Self.thanks)
     withAnimation(.easeInOut(duration: 0.36)) { thanking = false }
   }
 

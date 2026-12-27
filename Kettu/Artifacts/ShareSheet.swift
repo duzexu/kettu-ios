@@ -29,6 +29,10 @@ struct ShareSheet: View {
   }
 
   var body: some View {
+    observingProperties(model.versionChanges + [model.$sharing, host.$cloudEnabled, host.$info]) { sharingPage }
+  }
+
+  @ViewBuilder private var sharingPage: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Share"))
       VStack(alignment: .leading, spacing: 0) {
@@ -52,7 +56,7 @@ struct ShareSheet: View {
     .drawerHeight(.fit, fill: Palette.card)
     .task(id: "\(page?.id ?? ""):\(page?.access.rawValue ?? ""):\(host.cloudEnabled)") { await followVisitors() }
     .onAppear { editCode = page?.code ?? "" }
-    .onChange(of: page?.code) { _, next in editCode = next ?? "" }
+    .kettuOnChange(of: page?.code) { _, next in editCode = next ?? "" }
   }
 
   // MARK: Parts
@@ -301,7 +305,7 @@ struct ShareSheet: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
           .submitLabel(.done)
-          .onChange(of: editCode) { _, next in
+          .kettuOnChange(of: editCode) { _, next in
             if next.count > ShareAccessCode.maxLength {
               editCode = String(next.prefix(ShareAccessCode.maxLength))
             }
@@ -433,7 +437,7 @@ struct ShareSheet: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .disabled(busy)
-            .onChange(of: publishCode) { _, next in
+            .kettuOnChange(of: publishCode) { _, next in
               if next.count > ShareAccessCode.maxLength {
                 publishCode = String(next.prefix(ShareAccessCode.maxLength))
               }
@@ -494,7 +498,7 @@ struct ShareSheet: View {
     UINotificationFeedbackGenerator().notificationOccurred(.success)
     copied = true
     Task {
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       copied = false
     }
   }
@@ -504,7 +508,7 @@ struct ShareSheet: View {
     UINotificationFeedbackGenerator().notificationOccurred(.success)
     codeCopied = true
     Task {
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       codeCopied = false
     }
   }
@@ -525,7 +529,7 @@ struct ShareSheet: View {
     }
     while !Task.isCancelled {
       visitors = try? await host.client.shareVisitors(page.id)
-      try? await Task.sleep(for: .seconds(15))
+      try? await Task.kettuSleep(for: .seconds(15))
     }
   }
 

@@ -4,33 +4,39 @@ import SwiftUI
 /// Home's sessions with a circle before each, to pin, mark, archive or delete many at once.
 struct SelectSessionsPage: View {
   let hosts: [HostModel]
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @AppStorage(HomeBotOrder.key) private var botOrder = ""
   @State private var chosen: Set<String> = []
   @State private var deleting = false
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let groups = groups
     let all = groups.flatMap(\.projects).flatMap(\.nodes)
     let picked = all.filter { chosen.contains($0.id) }.compactMap { node in node.session.map { (node.host, $0) } }
-    NavigationStack {
+    KettuNavigationStack {
       List {
         ForEach(groups, id: \.host.id) { group in
-          Section {
-            ForEach(group.projects) { project in
-              folder(project)
-              ForEach(project.nodes) { row($0) }
+          observingReads {
+            Section {
+              ForEach(group.projects) { project in
+                folder(project)
+                ForEach(project.nodes) { row($0) }
+              }
+            } header: {
+              if groups.count > 1 { heading(group.host, first: group.host.id == groups.first?.host.id) }
             }
-          } header: {
-            if groups.count > 1 { heading(group.host, first: group.host.id == groups.first?.host.id) }
+            .listSectionSeparator(.hidden)
           }
-          .listSectionSeparator(.hidden)
         }
       }
       .environment(\.defaultMinListHeaderHeight, 0)
       .plainList()
-      .listSectionSpacing(0)
+      .kettuContiguousSections()
       .navigationTitle(picked.isEmpty ? Text("Select sessions") : Text("\(picked.count) selected"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -62,7 +68,7 @@ struct SelectSessionsPage: View {
     } message: {
       Text("They are deleted from the computer with everything in them. This cannot be undone.")
     }
-    .sensoryFeedback(.selection, trigger: chosen)
+    .kettuSensoryFeedback(.selection, trigger: chosen)
   }
 
   private struct Group {

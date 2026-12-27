@@ -12,6 +12,10 @@ struct PortTunnelsPage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
+    observingProperties([admin.$settings, admin.$forwards, host.$info, host.$state]) { tunnelsContent }
+  }
+
+  @ViewBuilder private var tunnelsContent: some View {
     Form {
       if let settings = admin.settings {
         let allowed = settings.remote.allowUserForwards ?? true
@@ -33,7 +37,7 @@ struct PortTunnelsPage: View {
         if !open.isEmpty {
           Section {
             ForEach(open) { tunnel in
-              LabeledContent {
+              KettuLabeledContent {
                 Text(verbatim: tunnel.deviceName).lineLimit(1)
               } label: {
                 Text(verbatim: "\(tunnel.targetHost):\(tunnel.targetPort)")
@@ -57,7 +61,7 @@ struct PortTunnelsPage: View {
             if let ports {
               if ports.isEmpty { Text("Nothing listens there now.").foregroundStyle(Palette.ink3) }
               ForEach(ports) { port in
-                LabeledContent {
+                KettuLabeledContent {
                   Text(verbatim: port.process ?? port.label ?? "").lineLimit(1)
                 } label: {
                   Text(verbatim: "\(port.address):\(port.port)").font(Typography.mono(14, relativeTo: .callout))
@@ -103,18 +107,22 @@ struct FileInboxPage: View {
   let host: HostModel
 
   var body: some View {
+    observingProperties([host.admin.$inbox]) { inboxContent }
+  }
+
+  @ViewBuilder private var inboxContent: some View {
     Form {
       if let inbox = host.admin.inbox {
         Section {
-          NavigationLink(value: AppRoute.hostFiles(host.id, path: inbox.dir)) {
-            LabeledContent {
+          KettuRouteLink(value: AppRoute.hostFiles(host.id, path: inbox.dir)) {
+            KettuLabeledContent {
               Text(verbatim: NewSessionView.shortPath(inbox.dir)).lineLimit(1).truncationMode(.head)
             } label: {
               Label("Folder", image: .folder)
             }
           }
           if let free = inbox.availableBytes {
-            LabeledContent {
+            KettuLabeledContent {
               Text(verbatim: FilePreview.bytes(free))
             } label: {
               Label("Free there", image: .hardDrive)
@@ -124,7 +132,7 @@ struct FileInboxPage: View {
         Section {
           if inbox.recent.isEmpty { Text("Nothing was sent yet.").foregroundStyle(Palette.ink3) }
           ForEach(inbox.recent) { item in
-            LabeledContent {
+            KettuLabeledContent {
               Text(verbatim: FilePreview.bytes(item.sizeBytes)).monospacedDigit()
             } label: {
               TwoLineLabel(

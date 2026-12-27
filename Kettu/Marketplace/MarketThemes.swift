@@ -126,7 +126,7 @@ struct ThemeDetailPreviewCard: View {
   let imageDataURL: String?
   var installed: InstalledTheme? = nil
   @Environment(\.colorScheme) private var systemScheme
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
   @State private var selectedMode: KettuThemeMode = .light
   @State private var initialized = false
 
@@ -247,7 +247,7 @@ struct ThemeOptionsSection: View {
   let host: HostModel?
 
   @Environment(\.colorScheme) private var colorScheme
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   private var visibleOptions: [KettuThemeOption] {
     installed.theme.mobileVisibleOptions
@@ -320,7 +320,7 @@ struct ThemeOptionsSection: View {
         }
       }
 
-      MarketFlow(spacing: 8) {
+      KettuFlow(.market, spacing: 8) {
         ForEach(option.choices) { choice in
           let isSelected = choice.value == selectedValue
           Button {
@@ -352,6 +352,7 @@ struct ThemeOptionsSection: View {
           }
           .buttonStyle(.plain)
           .accessibilityAddTraits(isSelected ? .isSelected : [])
+          .kettuFlowItem()
         }
       }
     }
@@ -455,10 +456,10 @@ struct ThemeOptionsSection: View {
 /// Theme card on Discover rendered purely from `MarketThemeSummary` and verified `themeImage`
 /// without downloading the package.
 struct ThemeDiscoverRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let item: CommunityItem
   var hideKind: Bool = true
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
   @State private var conflict: ThemeConflictState?
 
   private var summary: MarketThemeSummary? { item.theme }
@@ -479,6 +480,10 @@ struct ThemeDiscoverRow: View {
   private var publisher: String { item.official == true ? "Kettu" : "@\(item.handle)" }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     RowLink {
       CommunityItemPage(model: model, listingId: item.id, name: title)
     } label: {
@@ -511,7 +516,7 @@ struct ThemeDiscoverRow: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .kettuSeparatorLeading()
 
         trailingAction
       }
@@ -640,11 +645,11 @@ struct ThemeSmallChip: View {
 
 /// Theme-specific detail sections shown inside `CommunityItemPage` for `kind == "theme"`.
 struct ThemeListingDetailSections: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let listing: MarketListing
   var preview: Bool = false
 
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   private var summary: MarketThemeSummary {
     listing.theme ?? MarketThemeSummary()
@@ -655,6 +660,10 @@ struct ThemeListingDetailSections: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Section {
       ThemeDetailPreviewCard(
         summary: summary,
@@ -787,10 +796,10 @@ struct ThemeListingDetailSections: View {
 /// `Installed > Themes`: built-in Kettu, Marketplace themes, plugin-provided themes, file-installed
 /// themes, broken-theme recovery banner, and local `.json`/`.zip` package import.
 struct InstalledThemesSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let needle: String
 
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
   @State private var removing: InstalledTheme?
   @State private var conflict: ThemeConflictState?
   @State private var showFileImporter = false
@@ -823,6 +832,10 @@ struct InstalledThemesSection: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let broken = themes.brokenActiveTheme {
         brokenThemeBanner(broken)
@@ -943,18 +956,18 @@ struct InstalledThemesSection: View {
         HStack(alignment: .top, spacing: 10) {
           Image(icon: .alertCircle)
             .font(Typography.icon(18, .semibold))
-            .foregroundStyle(Palette.danger)
+            .foregroundStyle(SurfacePalette.protected.danger)
           VStack(alignment: .leading, spacing: 3) {
             Text("Couldn't load \"\(broken.name)\"")
               .font(Typography.scaled(15, .semibold, relativeTo: .callout))
-              .foregroundStyle(Palette.ink)
+              .foregroundStyle(SurfacePalette.protected.ink)
             Text(verbatim: broken.reason)
               .font(Typography.scaled(13, relativeTo: .footnote))
-              .foregroundStyle(Palette.ink2)
+              .foregroundStyle(SurfacePalette.protected.ink2)
               .fixedSize(horizontal: false, vertical: true)
             Text("Showing built-in Kettu until you switch or reinstall it.")
               .font(Typography.scaled(12.5, relativeTo: .caption))
-              .foregroundStyle(Palette.ink3)
+              .foregroundStyle(SurfacePalette.protected.ink3)
           }
         }
         HStack(spacing: 10) {
@@ -980,10 +993,10 @@ struct InstalledThemesSection: View {
       }
       .padding(14)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Palette.dangerTint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .background(SurfacePalette.protected.dangerTint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 14, style: .continuous)
-          .strokeBorder(Palette.dangerBorder, lineWidth: 0.75)
+          .strokeBorder(SurfacePalette.protected.dangerBorder, lineWidth: 0.75)
       )
       .kettuProtectedSurface()
       .formBareRow()
@@ -1171,16 +1184,16 @@ struct InstalledThemesSection: View {
         HStack(spacing: 12) {
           Image(icon: .alertCircle)
             .font(Typography.icon(18))
-            .foregroundStyle(Palette.danger)
+            .foregroundStyle(SurfacePalette.protected.danger)
             .frame(width: 32, height: 32)
-            .background(Palette.dangerTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(SurfacePalette.protected.dangerTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: entry.id)
               .font(Typography.scaled(15, .medium, relativeTo: .callout))
-              .foregroundStyle(Palette.ink)
+              .foregroundStyle(SurfacePalette.protected.ink)
             Text(verbatim: ThemeStore.describeFailure(entry.failure))
               .font(Typography.scaled(12.5, relativeTo: .caption))
-              .foregroundStyle(Palette.ink3)
+              .foregroundStyle(SurfacePalette.protected.ink3)
           }
           Spacer(minLength: 8)
           if let market = entry.marketplace, isOnline {
@@ -1198,20 +1211,21 @@ struct InstalledThemesSection: View {
         .padding(.vertical, 2)
       }
       ForEach(themes.failedPlugins) { entry in
-        NavigationLink(value: AppRoute.plugin(hostId: host.id, pluginId: entry.plugin.id)) {
+        KettuRouteLink(value: AppRoute.plugin(hostId: host.id, pluginId: entry.plugin.id)) {
           HStack(spacing: 12) {
             Image(icon: .alertCircle)
               .font(Typography.icon(18))
-              .foregroundStyle(Palette.danger)
+              .foregroundStyle(SurfacePalette.protected.danger)
               .frame(width: 32, height: 32)
-              .background(Palette.dangerTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .background(
+                SurfacePalette.protected.dangerTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
               Text(verbatim: entry.id)
                 .font(Typography.scaled(15, .medium, relativeTo: .callout))
-                .foregroundStyle(Palette.ink)
+                .foregroundStyle(SurfacePalette.protected.ink)
               Text("From \(entry.plugin.title) - \(ThemeStore.describeFailure(entry.failure))")
                 .font(Typography.scaled(12.5, relativeTo: .caption))
-                .foregroundStyle(Palette.ink3)
+                .foregroundStyle(SurfacePalette.protected.ink3)
             }
           }
         }
@@ -1294,7 +1308,7 @@ struct InstalledThemesSection: View {
 /// Shown from Settings > Appearance when no computer is paired yet, letting users view built-in
 /// Kettu and any cached themes on this device.
 struct StandaloneInstalledThemesPage: View {
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
 
   var body: some View {
     Form {
@@ -1303,10 +1317,10 @@ struct StandaloneInstalledThemesPage: View {
           VStack(alignment: .leading, spacing: 10) {
             Text("Couldn't load \"\(broken.name)\"")
               .font(Typography.scaled(15, .semibold, relativeTo: .callout))
-              .foregroundStyle(Palette.ink)
+              .foregroundStyle(SurfacePalette.protected.ink)
             Text(verbatim: broken.reason)
               .font(Typography.scaled(13, relativeTo: .footnote))
-              .foregroundStyle(Palette.ink2)
+              .foregroundStyle(SurfacePalette.protected.ink2)
             Button("Use Kettu") {
               themes.select(id: KettuThemeConstants.builtinId, crossFade: true)
             }
@@ -1314,7 +1328,7 @@ struct StandaloneInstalledThemesPage: View {
           }
           .padding(14)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(Palette.dangerTint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .background(SurfacePalette.protected.dangerTint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
           .kettuProtectedSurface()
           .formBareRow()
         }
@@ -1402,7 +1416,7 @@ struct InstalledThemeDetailPage: View {
   let item: InstalledTheme
 
   @Environment(\.dismiss) private var dismiss
-  @State private var themes = ThemeStore.shared
+  @ObservedObject private var themes = ThemeStore.shared
   @State private var confirmingRemove = false
 
   private var current: InstalledTheme {
@@ -1424,6 +1438,10 @@ struct InstalledThemeDetailPage: View {
   }
 
   var body: some View {
+    observingProperties([host?.$state]) { observingReads { marketContent } }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     Form {
       Section {
         ThemeDetailPreviewCard(summary: syntheticSummary, imageDataURL: nil, installed: current)
@@ -1452,8 +1470,8 @@ struct InstalledThemeDetailPage: View {
 
       if let plugin = current.plugin, let host {
         Section {
-          NavigationLink(value: AppRoute.plugin(hostId: host.id, pluginId: plugin.id)) {
-            LabeledContent {
+          KettuRouteLink(value: AppRoute.plugin(hostId: host.id, pluginId: plugin.id)) {
+            KettuLabeledContent {
               Text(verbatim: plugin.title)
             } label: {
               Label("Plugin", image: .puzzle)
@@ -1473,12 +1491,12 @@ struct InstalledThemeDetailPage: View {
               .fixedSize(horizontal: false, vertical: true)
           }
           if let author = current.theme.author, !author.isEmpty {
-            LabeledContent("Author", value: author)
+            KettuLabeledContent("Author", value: author)
           }
           if let version = current.theme.version, !version.isEmpty {
-            LabeledContent("Version", value: version)
+            KettuLabeledContent("Version", value: version)
           }
-          LabeledContent(
+          KettuLabeledContent(
             "Modes",
             value: ThemePresentation.modesDescription(for: syntheticSummary.modes))
         } header: {
@@ -1488,7 +1506,7 @@ struct InstalledThemeDetailPage: View {
     }
     .formPage(Text(verbatim: current.theme.name))
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         PopButton {
           var items: [PopItem] = []
           if let market = current.marketplace, let model, isOnline {

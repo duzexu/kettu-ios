@@ -7,7 +7,7 @@ import SwiftUI
 
 /// 插件单一家园主体区块集合，由 `KettuPluginPage` 与已安装的 `CommunityItemPage` 共同复用。
 struct PluginHomeSections: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   @Binding var sheet: MarketSheet?
 
@@ -29,7 +29,7 @@ struct PluginHomeSections: View {
 
 /// 开发版插件的重载入口。
 struct PluginReloadSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   var body: some View {
@@ -104,12 +104,16 @@ private struct PluginWarningsNote: View {
 
 /// 插件声明的配置项表单（含必填缺失横幅、布尔/下拉/密钥/文本与 URL 编辑）。
 struct PluginSettingsSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   @State private var secret: PluginSetting?
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let settings = plugin.contents.settings
     Group {
       if !settings.isEmpty {
@@ -153,7 +157,7 @@ struct PluginSettingsSection: View {
 
 /// 单个插件配置项行（拆分独立非泛型 View，降低外层 Section 类型复杂度）。
 private struct PluginSettingRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   let setting: PluginSetting
   let onOpenSecret: () -> Void
@@ -167,7 +171,7 @@ private struct PluginSettingRow: View {
       }
     case "select":
       let locale = WorkflowLocale.code
-      LabeledContent {
+      KettuLabeledContent {
         PopButton {
           (setting.options ?? []).map { option in
             .row(option.shownTitle(locale: locale), on: option.value == textValue) { save(.text(option.value)) }
@@ -182,7 +186,7 @@ private struct PluginSettingRow: View {
       }
     case "secret":
       Button(action: onOpenSecret) {
-        LabeledContent {
+        KettuLabeledContent {
           HStack(spacing: 6) {
             if plugin.secretIsSet(setting.key) {
               Text("Set").foregroundStyle(Palette.success)
@@ -249,7 +253,7 @@ private struct PluginSettingTitle: View {
 
 /// 文本或 URL 配置项行：失焦或提交时自动保存回宿主。
 private struct PluginTextSettingRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   let setting: PluginSetting
   let onFailure: (String) -> Void
@@ -258,7 +262,7 @@ private struct PluginTextSettingRow: View {
 
   var body: some View {
     let title = setting.shownTitle(locale: WorkflowLocale.code)
-    LabeledContent {
+    KettuLabeledContent {
       TextField(title, text: $draft)
         .multilineTextAlignment(.trailing)
         .textInputAutocapitalization(.never)
@@ -271,8 +275,8 @@ private struct PluginTextSettingRow: View {
       PluginSettingTitle(setting: setting)
     }
     .onAppear { draft = current }
-    .onChange(of: current) { if !focused { draft = current } }
-    .onChange(of: focused) { _, now in if !now { save() } }
+    .kettuOnChange(of: current) { if !focused { draft = current } }
+    .kettuOnChange(of: focused) { _, now in if !now { save() } }
   }
 
   private var current: String {
@@ -297,7 +301,7 @@ private struct PluginTextSettingRow: View {
 
 /// 密钥设置抽屉：仅经加密通道发送给宿主钥匙串保存。
 struct PluginSecretSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let pluginId: String
   let setting: PluginSetting
   @Environment(\.putAway) private var putAway
@@ -312,6 +316,10 @@ struct PluginSecretSheet: View {
   private var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     let title = setting.shownTitle(locale: WorkflowLocale.code)
     VStack(alignment: .leading, spacing: 0) {
       MarketSheetHead(
@@ -384,7 +392,7 @@ struct PluginSecretSheet: View {
 
 /// 插件声明的通知渠道配置：按 5 类提醒事件自由开关。
 struct PluginChannelsSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   var body: some View {
@@ -399,7 +407,7 @@ struct PluginChannelsSection: View {
 }
 
 private struct PluginChannelGroup: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   let channel: PluginChannelDecl
   let locale: String
@@ -456,11 +464,15 @@ extension PluginNoticeKind {
 
 /// 插件声明的双向 Bot 渠道清单（如飞书、Telegram、GitHub 等）及直达 Bots 管理的入口。
 struct PluginBotChannelsSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let channels = plugin.declaredBotChannels
     if !channels.isEmpty {
       let locale = WorkflowLocale.code
@@ -539,9 +551,9 @@ private struct PluginBotChannelRow: View {
 
 /// 展示该插件出现在 Kettu 的哪些位置，并允许按 Agent 分配插件自带工具。
 struct PluginWhereSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var choosingAgents = false
 
   /// Remote Desktop shows the computer's screen on this phone, from the computer's page.
@@ -550,6 +562,10 @@ struct PluginWhereSection: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$info, model.host.$remoteDesktopUnsupported]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let contents = plugin.contents
     let locale = WorkflowLocale.code
     let hasWhere =
@@ -573,7 +589,7 @@ struct PluginWhereSection: View {
             Button {
               choosingAgents = true
             } label: {
-              LabeledContent {
+              KettuLabeledContent {
                 HStack(spacing: 6) {
                   marketAgentWords(plugin.toolAgents ?? .all, model: model)
                     .foregroundStyle(Palette.ink3)
@@ -624,7 +640,7 @@ struct PluginWhereSection: View {
             NavigationLink {
               HostMemoryPage(host: model.host)
             } label: {
-              LabeledContent {
+              KettuLabeledContent {
                 Text("Settings › Memory")
                   .foregroundStyle(Palette.ink3)
                   .lineLimit(1)
@@ -647,7 +663,7 @@ struct PluginWhereSection: View {
 
 /// 插件工具按 Agent 分配抽屉。
 private struct PluginToolAgentsSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   private var current: MarketAgents {
@@ -655,6 +671,10 @@ private struct PluginToolAgentsSheet: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       MarketSheetHead(
         title: String(localized: "\(model.pluginName(plugin)) · Agent tools"),
@@ -667,7 +687,7 @@ private struct PluginToolAgentsSheet: View {
               isOn: Binding(get: { current.includes(agent.id) }, set: { on in set(agent.id, on: on) })
             )
             .toggleStyle(.soft)
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
           }
         }
       }
@@ -685,7 +705,7 @@ private struct PluginToolAgentsSheet: View {
 
 /// 已安装插件带来的子项列表：MCP 与 Skill 子项可点击进入对应详情页查看配置与状态。
 struct PluginInstalledItemsSection: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   var body: some View {
@@ -707,7 +727,7 @@ struct PluginInstalledItemsSection: View {
 }
 
 private struct PluginInstalledItemLink: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   let row: PluginItemRow
 
@@ -750,7 +770,7 @@ private struct PluginInstalledItemLink: View {
 
   @MainActor private var title: Text {
     row.kind == .command
-      ? Text(verbatim: row.title).font(Typography.mono(15, relativeTo: .body)).foregroundStyle(Palette.primaryInk)
+      ? Text(verbatim: row.title).font(Typography.mono(15, relativeTo: .body)).kettuTextColor(Palette.primaryInk)
       : Text(verbatim: row.title)
   }
 

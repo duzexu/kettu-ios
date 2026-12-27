@@ -34,6 +34,10 @@ struct ProvidersSection: View {
   @State private var pending: String?
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let connected = (agent.providers ?? []).filter { !($0.accounts ?? []).isEmpty }
     Section {
       if let error = agent.providersError {
@@ -176,6 +180,10 @@ struct AddAgentProviderDrawer: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       if let chosen {
         ProviderKeyForm(host: host, agent: agent, provider: chosen)
@@ -239,6 +247,10 @@ private struct ProviderKeyForm: View {
   private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text(verbatim: provider.name))
       SetFieldCard {

@@ -18,6 +18,10 @@ struct EditFromHereSheet: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     PromptCacheClock(expiry: cacheExpiry) { nowMs in
       VStack(alignment: .leading, spacing: 14) {
         Text("Edit from here?")
@@ -39,7 +43,7 @@ struct EditFromHereSheet: View {
             putAway()
             model.editFromMessage(facts.entryId)
           } label: {
-            Text(LocalizedStringResource("Edit from here: confirm", defaultValue: "Edit"))
+            Text(KettuTextResource("Edit from here: confirm", defaultValue: "Edit"))
           }
           .buttonStyle(.primary(.large, fill: true))
           Button {

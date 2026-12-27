@@ -5,7 +5,7 @@ import SwiftUI
 struct KettuApp: App {
   @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
   @State private var app = AppModel()
-  @State private var themeStore = ThemeStore.shared
+  @ObservedObject private var themeStore = ThemeStore.shared
   @AppStorage("appearance") private var appearance = Appearance.system
   @AppStorage(TextSizeChoice.key) private var textSize = TextSizeChoice.followsIOS
   /// The text size the interface was last drawn at; a new one draws every page again, its stacks
@@ -27,25 +27,25 @@ struct KettuApp: App {
       #if DEBUG
         if UserDefaults.standard.string(forKey: "KettuGallery") == "requests" {
           RequestGallery()
-            .environment(themeStore)
+            .kettuThemeStore(themeStore)
             .preferredColorScheme(themeStore.effectiveColorScheme(for: appearance))
             .onAppear { themeStore.syncWindowScenes() }
         } else if UserDefaults.standard.string(forKey: "KettuGallery") == "mcp" {
           McpGallery()
-            .environment(app)
-            .environment(themeStore)
+            .kettuApplication(app)
+            .kettuThemeStore(themeStore)
             .preferredColorScheme(themeStore.effectiveColorScheme(for: appearance))
             .onAppear { themeStore.syncWindowScenes() }
         } else if UserDefaults.standard.string(forKey: "KettuGallery") == "thread" {
           ThreadGallery()
-            .environment(themeStore)
+            .kettuThemeStore(themeStore)
             .preferredColorScheme(themeStore.effectiveColorScheme(for: appearance))
             .onAppear { themeStore.syncWindowScenes() }
         } else if CardGallery.isOn {
           CardGallery()
         } else if UserDefaults.standard.bool(forKey: "KettuGallery") {
           KitGallery()
-            .environment(themeStore)
+            .kettuThemeStore(themeStore)
             .preferredColorScheme(themeStore.effectiveColorScheme(for: appearance))
             .onAppear { themeStore.syncWindowScenes() }
         } else {
@@ -58,12 +58,21 @@ struct KettuApp: App {
   }
 
   private var root: some View {
+    observingProperties([app.$allHosts, app.$hostFilter, app.$hostOrder, app.account.$status]) {
+      observingProperties(app.allHosts.flatMap { [$0.$info, $0.$state, $0.$account, $0.$refusedAccount] }) {
+        themedRoot
+      }
+    }
+  }
+
+  private var themedRoot: some View {
     let _ = themeStore.generation
     let onlineHostId = themeStore.targetHost(in: app)?.id
     return RootView()
       .modifier(LanguageStage())
-      .environment(app)
-      .environment(themeStore)
+      .kettuTextSize(drawnTextSize)
+      .kettuApplication(app)
+      .kettuThemeStore(themeStore)
       .preferredColorScheme(themeStore.effectiveColorScheme(for: appearance))
       .toggleStyle(.soft)
       .tint(Palette.control)
@@ -74,10 +83,10 @@ struct KettuApp: App {
         TextSizeChoice.apply(textSize)
         themeStore.syncWindowScenes()
       }
-      .onChange(of: themeStore.generation) { _, _ in
+      .kettuOnChange(of: themeStore.generation) { _, _ in
         themeStore.syncWindowScenes()
       }
-      .onChange(of: textSize) { _, next in
+      .kettuOnChange(of: textSize) { _, next in
         TextSizeChoice.apply(next)
         drawnTextSize = next
       }
@@ -89,13 +98,26 @@ struct KettuApp: App {
   }
 }
 
+private extension View {
+  @ViewBuilder func kettuTextSize(_ choice: Int) -> some View {
+    if #available(iOS 17.0, *) {
+      self
+    } else if TextSizeChoice.sizes.indices.contains(choice) {
+      dynamicTypeSize(TextSizeChoice.size(choice))
+    } else {
+      self
+    }
+  }
+}
+
 /// Draws the interface again in a newly chosen language: it fades out, changes and rises back, its
 /// pages and their stacks as they were.
 private struct LanguageStage: ViewModifier {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var shown: String?
   @State private var hidden = false
+  @State private var pendingLanguage: String?
 
   func body(content: Content) -> some View {
     content
@@ -105,17 +127,32 @@ private struct LanguageStage: ViewModifier {
       .blur(radius: hidden && !reduceMotion ? 4 : 0)
       .offset(y: hidden && !reduceMotion ? 4 : 0)
       .background(Palette.app.ignoresSafeArea())
-      .onChange(of: app.language) { _, next in
+      .kettuLegacyCompletion(finished: hidden) {
+        guard hidden, let code = pendingLanguage else { return }
+        pendingLanguage = nil
+        reveal(code)
+      }
+      .kettuOnChange(of: app.language) { _, next in
         let code = next.localization
         guard code != (shown ?? ShownLanguage.code ?? Bundle.main.preferredLocalizations.first) else { return }
-        withAnimation(.easeOut(duration: 0.14)) {
-          hidden = true
-        } completion: {
-          ShownLanguage.show(code)
-          shown = code
-          withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)) { hidden = false }
+        let fade = Animation.easeOut(duration: 0.14)
+        if #available(iOS 17.0, *) {
+          withAnimation(fade) {
+            hidden = true
+          } completion: {
+            reveal(code)
+          }
+        } else {
+          pendingLanguage = code
+          withAnimation(fade) { hidden = true }
         }
       }
+  }
+
+  private func reveal(_ code: String) {
+    ShownLanguage.show(code)
+    shown = code
+    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)) { hidden = false }
   }
 }
 
@@ -142,7 +179,7 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
@@ -152,9 +189,9 @@ struct RootView: View {
       case .main: MainView()
       }
     }
-    .onChange(of: app.phase == .main, initial: true) { _, main in app.lock.showsMain(main) }
+    .kettuOnChange(of: app.phase == .main, initial: true) { _, main in app.lock.showsMain(main) }
     // Its first phase counts too: the model starts in the background until the scene says otherwise.
-    .onChange(of: scenePhase, initial: true) { old, new in
+    .kettuOnChange(of: scenePhase, initial: true) { old, new in
       if old == .active && new == .inactive {
         // Refresh the Live Activity as soon as the app begins leaving the foreground so the
         // Dynamic Island already reflects the focused session before the swipe-up transition ends.

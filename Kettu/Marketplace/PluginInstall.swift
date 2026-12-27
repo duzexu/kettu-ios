@@ -14,13 +14,13 @@ private func names(_ list: [String], prefix: String = "") -> String {
 
 /// A GitHub address without its scheme.
 func githubShort(_ url: String) -> String {
-  url.replacing(/^https?:\/\//, with: "").replacing(/\/$/, with: "")
+  url.kettuReplacing(#"^https?:\/\/"#, with: "").kettuReplacing(#"\/$"#, with: "")
 }
 
 /// Whether text is an address on github.com the host can read a plugin from.
 func isGithubAddress(_ text: String) -> Bool {
   guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)) else { return false }
-  return url.scheme == "https" && url.host() == "github.com" && url.path.count > 1
+  return url.scheme == "https" && url.kettuHost() == "github.com" && url.path.count > 1
 }
 
 // MARK: What a package adds and may do
@@ -136,7 +136,7 @@ struct PluginHolds: View {
 /// The one card an install asks for. It reads the package first, and a card closed without
 /// installing gives the held package back.
 struct PluginConsentSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let source: PluginSource
   let title: String
 
@@ -152,7 +152,7 @@ struct PluginConsentSheet: View {
   @State private var failure: String?
   /// The other computers that get it too.
   @State private var also: Set<String> = []
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
 
   private var host: HostModel { model.host }
@@ -177,7 +177,11 @@ struct PluginConsentSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
       Form {
         switch phase {
         case .loading:
@@ -200,17 +204,19 @@ struct PluginConsentSheet: View {
       .formPage(replaces ? Text("Replace \(name)") : Text("Install \(name)"))
       .toolbar {
         ToolbarItem(placement: .principal) {
-          VStack(spacing: 1) {
-            Group { replaces ? Text("Replace \(name)") : Text("Install \(name)") }
-              .font(Typography.navTitle).foregroundStyle(Palette.ink).lineLimit(1)
-            HStack(spacing: 4) {
-              HostIcon(host.info, size: 11, relativeTo: .caption)
-              Text(verbatim: host.displayName).lineLimit(1)
+          observingReads {
+            VStack(spacing: 1) {
+              Group { replaces ? Text("Replace \(name)") : Text("Install \(name)") }
+                .font(Typography.navTitle).foregroundStyle(Palette.ink).lineLimit(1)
+              HStack(spacing: 4) {
+                HostIcon(host.info, size: 11, relativeTo: .caption)
+                Text(verbatim: host.displayName).lineLimit(1)
+              }
+              .font(Typography.scaled(12.5, relativeTo: .caption))
+              .foregroundStyle(Palette.ink3)
             }
-            .font(Typography.scaled(12.5, relativeTo: .caption))
-            .foregroundStyle(Palette.ink3)
+            .accessibilityElement(children: .combine)
           }
-          .accessibilityElement(children: .combine)
         }
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") { dismiss() }
@@ -271,17 +277,19 @@ struct PluginConsentSheet: View {
     if !replaces, !others.isEmpty {
       Section {
         ForEach(others) { other in
-          Toggle(
-            isOn: Binding(
-              get: { also.contains(other.id) },
-              set: { if $0 { also.insert(other.id) } else { also.remove(other.id) } })
-          ) {
-            HStack(spacing: 10) {
-              HostIcon(other.info, size: 19)
-              Text(verbatim: other.displayName)
+          observingReads {
+            Toggle(
+              isOn: Binding(
+                get: { also.contains(other.id) },
+                set: { if $0 { also.insert(other.id) } else { also.remove(other.id) } })
+            ) {
+              HStack(spacing: 10) {
+                HostIcon(other.info, size: 19)
+                Text(verbatim: other.displayName)
+              }
             }
+            .disabled(busy)
           }
-          .disabled(busy)
         }
       } header: {
         Text("Install on these too")
@@ -383,7 +391,7 @@ struct PluginConsentSheet: View {
 
 /// The card of an update that asks for more: only what is new, the rest folded away.
 struct PluginUpdateSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let pluginId: String
   @State private var busy = false
   @State private var failure: String?
@@ -394,7 +402,11 @@ struct PluginUpdateSheet: View {
   private var plugin: InstalledKettuPlugin? { model.kettuPlugins.plugin(pluginId) }
 
   var body: some View {
-    NavigationStack {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    KettuNavigationStack {
       Form {
         if let plugin, let held = plugin.held {
           content(plugin, held)
@@ -407,31 +419,37 @@ struct PluginUpdateSheet: View {
       .formPage(Text("Update"))
       .toolbar {
         ToolbarItem(placement: .principal) {
-          VStack(spacing: 1) {
-            heading.font(Typography.navTitle).foregroundStyle(Palette.ink).lineLimit(1)
-            HStack(spacing: 4) {
-              HostIcon(host.info, size: 11, relativeTo: .caption)
-              Text(verbatim: host.displayName).lineLimit(1)
+          observingReads {
+            VStack(spacing: 1) {
+              heading.font(Typography.navTitle).foregroundStyle(Palette.ink).lineLimit(1)
+              HStack(spacing: 4) {
+                HostIcon(host.info, size: 11, relativeTo: .caption)
+                Text(verbatim: host.displayName).lineLimit(1)
+              }
+              .font(Typography.scaled(12.5, relativeTo: .caption))
+              .foregroundStyle(Palette.ink3)
             }
-            .font(Typography.scaled(12.5, relativeTo: .caption))
-            .foregroundStyle(Palette.ink3)
+            .accessibilityElement(children: .combine)
           }
-          .accessibilityElement(children: .combine)
         }
         ToolbarItem(placement: .cancellationAction) {
-          Button("Stay on current version") { Task { await stay() } }
-            .disabled(busy || plugin?.held == nil)
+          observingReads {
+            Button("Stay on current version") { Task { await stay() } }
+              .disabled(busy || plugin?.held == nil)
+          }
         }
         ToolbarItem(placement: .confirmationAction) {
-          if busy {
-            DotMatrix(phase: .chase, size: 16, tint: Palette.ink3)
-          } else {
-            Button {
-              Task { await apply() }
-            } label: {
-              Text("Update").foregroundStyle(plugin?.held == nil ? Palette.faint : Palette.primaryInk)
+          observingReads {
+            if busy {
+              DotMatrix(phase: .chase, size: 16, tint: Palette.ink3)
+            } else {
+              Button {
+                Task { await apply() }
+              } label: {
+                Text("Update").foregroundStyle(plugin?.held == nil ? Palette.faint : Palette.primaryInk)
+              }
+              .disabled(plugin?.held == nil)
             }
-            .disabled(plugin?.held == nil)
           }
         }
       }
@@ -520,7 +538,7 @@ struct PluginUpdateSheet: View {
 
 /// A plugin from a GitHub address: the computer reads it and the consent follows.
 struct AddPluginSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   /// Asks for a sheet to follow this one once it closes.
   let follow: (MarketSheet) -> Void
   @State private var url = ""
@@ -529,6 +547,10 @@ struct AddPluginSheet: View {
   private var link: String { url.trimmingCharacters(in: .whitespaces) }
 
   var body: some View {
+    observingProperties([model.host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       MarketSheetHead(
         title: String(localized: "Add a plugin from GitHub"),

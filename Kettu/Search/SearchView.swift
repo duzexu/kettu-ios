@@ -7,7 +7,7 @@ import SwiftUI
 /// from 2 characters, and a hit opens its thread at the message; a computer that is offline is
 /// named at the end as not searched.
 struct SearchView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var query = ""
   @State private var scope = SearchScope.all
@@ -28,6 +28,10 @@ struct SearchView: View {
   private static let shownInAll = 5
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       bar
       if !trimmed.isEmpty { chips }
@@ -37,17 +41,17 @@ struct SearchView: View {
         }
         .padding(.bottom, 30)
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
     }
     .listGround()
-    .toolbar(.hidden, for: .navigationBar)
+    .kettuNavigationBarHidden()
     .task {
-      try? await Task.sleep(for: .milliseconds(300))
+      try? await Task.kettuSleep(for: .milliseconds(300))
       guard !Task.isCancelled else { return }
       focused = true
     }
     .onDisappear { focused = false }
-    .onChange(of: trimmed) {
+    .kettuOnChange(of: trimmed) {
       if trimmed.isEmpty { scope = .all }
       refresh()
     }
@@ -187,7 +191,7 @@ struct SearchView: View {
       if asking {
         ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
       } else {
-        ContentUnavailableView {
+        KettuUnavailableView {
           Label {
             Text("No results for \u{201C}\(trimmed)\u{201D}")
           } icon: {
@@ -227,14 +231,16 @@ struct SearchView: View {
       SettingsHitRow(entry: entry, words: words, opened: remember)
     }
     ForEach(app.hosts.filter { !$0.state.isConnected }) { host in
-      HStack(spacing: 7) {
-        HostIcon(host.info, size: 12, relativeTo: .footnote)
-        Text("\(host.displayName) is offline and was not searched.")
+      observingReads {
+        HStack(spacing: 7) {
+          HostIcon(host.info, size: 12, relativeTo: .footnote)
+          Text("\(host.displayName) is offline and was not searched.")
+        }
+        .font(Typography.facts)
+        .foregroundStyle(Palette.ink3)
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
       }
-      .font(Typography.facts)
-      .foregroundStyle(Palette.ink3)
-      .padding(.horizontal, 20)
-      .padding(.top, 18)
     }
   }
 
@@ -312,7 +318,7 @@ struct SearchView: View {
       return
     }
     asking = true
-    try? await Task.sleep(for: .milliseconds(250))
+    try? await Task.kettuSleep(for: .milliseconds(250))
     guard !Task.isCancelled else { return }
     var next: [String: ConversationSearch] = [:]
     var older: [HostModel] = []
@@ -396,6 +402,10 @@ private struct PlaceLine: View {
   var host: HostModel?
 
   var body: some View {
+    observingProperties([host?.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 10) {
       if let words { Text(verbatim: words) }
       if let host {
@@ -416,7 +426,7 @@ private struct BotHitRow: View {
   let hit: BotSearchHit
   let words: [String]
   let opened: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Button {
@@ -454,10 +464,14 @@ private struct SessionHitRow: View {
   let hit: SessionSearchHit
   let words: [String]
   let opened: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let summary = hit.summary
     Button {
       opened()
@@ -486,9 +500,13 @@ private struct LibraryHitRow: View {
   let hit: LibrarySearchHit
   let words: [String]
   let opened: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Button {
       opened()
       switch hit {
@@ -531,7 +549,7 @@ private struct SettingsHitRow: View {
   let entry: SettingsEntry
   let words: [String]
   let opened: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Button {

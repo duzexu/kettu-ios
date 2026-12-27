@@ -1,6 +1,15 @@
 import KettuKit
 import SwiftUI
 
+extension ButtonStyleConfiguration {
+  /// Only suppress transient row feedback on iOS 15. A persistent selection,
+  /// focus or open state continues to be drawn by the individual row.
+  var kettuRowPressed: Bool {
+    if #available(iOS 16.0, *) { return isPressed }
+    return false
+  }
+}
+
 // The kit's lists (`.sec`, `.row`, `.mk`): dense and flat on the white page, gray section titles
 // with a count, and two-line rows led by a round mark, with no cards and no dividers.
 
@@ -10,7 +19,7 @@ extension View {
   func listGround() -> some View {
     background {
       ZStack {
-        Palette.app
+        SurfaceGround(desk: false)
         ThemeBackgroundLayer(region: .window)
       }
       .ignoresSafeArea()
@@ -25,9 +34,34 @@ extension View {
   /// A `List` drawn as a dense plain list on `listGround()`; its rows set their own insets.
   func plainList() -> some View {
     listStyle(.plain)
-      .scrollContentBackground(.hidden)
+      .kettuPlainListBackground()
       .environment(\.defaultMinListRowHeight, 1)
       .listGround()
+  }
+
+  /// Plain lists already stack their sections on the earlier systems.
+  @ViewBuilder func kettuContiguousSections() -> some View {
+    if #available(iOS 17.0, *) { listSectionSpacing(0) } else { self }
+  }
+
+  @ViewBuilder func kettuListMargin(_ edge: VerticalEdge, _ points: CGFloat?) -> some View {
+    if #available(iOS 17.0, *) {
+      contentMargins(edge == .top ? .top : .bottom, points, for: .scrollContent)
+    } else {
+      // Keep the scroll view mounted when the measured bar first acquires a height.
+      safeAreaInset(edge: edge, spacing: min(0, points ?? 0)) {
+        Color.clear.frame(height: max(0, points ?? 0)).allowsHitTesting(false)
+      }
+    }
+  }
+
+  /// Before iOS 16 the list positions its own row separators.
+  @ViewBuilder func kettuSeparatorLeading(offset: CGFloat = 0) -> some View {
+    if #available(iOS 16.0, *) {
+      alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + offset }
+    } else {
+      self
+    }
   }
 
   /// A row of a plain list: edge to edge, no separator, nothing behind it.
@@ -48,7 +82,7 @@ struct SectionTitle<Trail: View>: View {
     HStack(spacing: 8) {
       Group {
         if let count {
-          Text("\(text)  \(Text(count, format: .number).foregroundStyle(Palette.faint).fontWeight(.regular))")
+          Text("\(text)  \(Text(count, format: .number).kettuTextColor(Palette.faint).fontWeight(.regular))")
         } else {
           text
         }
@@ -159,8 +193,8 @@ struct Row<Lead: View, Trail: View, Extra: View>: View {
 
   private var second: Text? {
     switch (note, detail) {
-    case (let note?, let detail?): Text("\(note.foregroundStyle(Palette.ink3))  \(detail)")
-    case (let note?, nil): note.foregroundStyle(Palette.ink3)
+    case (let note?, let detail?): Text("\(note.kettuTextColor(Palette.ink3))  \(detail)")
+    case (let note?, nil): note.kettuTextColor(Palette.ink3)
     case (nil, let detail?): detail
     case (nil, nil): nil
     }
@@ -260,20 +294,96 @@ struct Answers: View {
   }
 }
 
-/// The ground under a top bar once the page scrolls under it: solid up to the screen's top, then
-/// fading into the page, so no text or chart shows through the bar.
+/// A non-interactive backdrop when the page scrolls under the navigation bar.
 struct TopBarGround: View {
   let shown: Bool
+  var frosted = false
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    VStack(spacing: 0) {
-      Palette.app.ignoresSafeArea(edges: .top).frame(height: 0)
-      LinearGradient(colors: [Palette.app, Palette.app.opacity(0)], startPoint: .top, endPoint: .bottom)
-        .frame(height: 18)
+    Group {
+      if frosted && !reduceTransparency {
+        // Extend only the material into the bar. The list keeps its own safe
+        // area, including the space reserved for floating thread controls.
+        Color.clear.frame(height: 18)
+          .background {
+            LegacyBarBlur()
+              .overlay {
+                LinearGradient(
+                  colors: [Palette.app.opacity(0.96), Palette.app.opacity(0.8), Palette.app.opacity(0.38)],
+                  startPoint: .top, endPoint: .bottom
+                )
+              }
+              .mask {
+                VStack(spacing: 0) {
+                  Color.black
+                  LinearGradient(
+                    colors: [.black, .black.opacity(0.95), .black.opacity(0.42), .clear],
+                    startPoint: .top, endPoint: .bottom
+                  )
+                  .frame(height: 22)
+                }
+              }
+              .ignoresSafeArea(.container, edges: .top)
+          }
+      } else {
+        VStack(spacing: 0) {
+          Palette.app.ignoresSafeArea(edges: .top).frame(height: 0)
+          LinearGradient(colors: [Palette.app, Palette.app.opacity(0)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 18)
+        }
+      }
     }
     .opacity(shown ? 1 : 0)
     .animation(.easeOut(duration: 0.15), value: shown)
     .allowsHitTesting(false)
+  }
+}
+
+/// iOS 15 has no progressive scroll edge. Hold one system material at a
+/// light blur strength, independent of scroll position and frame updates.
+private struct LegacyBarBlur: UIViewRepresentable {
+  final class Backdrop: UIVisualEffectView {
+    private var strength: UIViewPropertyAnimator?
+    var sceneActive = false {
+      didSet {
+        // UIKit completes paused visual effects when the scene backgrounds.
+        if sceneActive && !oldValue { resetBlur() }
+      }
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      resetBlur()
+    }
+
+    private func resetBlur() {
+      strength?.stopAnimation(true)
+      strength = nil
+      effect = nil
+      guard window != nil else { return }
+      // SwiftUI can attach the view in a transaction that disables UIKit
+      // animations. Set the static fraction after that transaction ends.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.window != nil, self.strength == nil else { return }
+        self.installBlur()
+      }
+    }
+
+    private func installBlur() {
+      let blur = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
+        self?.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+      }
+      blur.pauseAnimation()
+      blur.fractionComplete = 0.07
+      strength = blur
+    }
+  }
+
+  func makeUIView(context: Context) -> Backdrop { Backdrop(effect: nil) }
+
+  func updateUIView(_ view: Backdrop, context: Context) {
+    view.sceneActive = context.environment.scenePhase == .active
   }
 }
 
@@ -298,6 +408,9 @@ struct RowLink<Label: View, Page: View>: View {
   var body: some View {
     if #available(iOS 26.0, *) {
       link { label }.navigationLinkIndicatorVisibility(.hidden)
+    } else if #unavailable(iOS 16.0), case .route = target {
+      link { label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+        .buttonStyle(RowPressStyle())
     } else {
       label
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -311,7 +424,7 @@ struct RowLink<Label: View, Page: View>: View {
   @ViewBuilder
   private func link<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
     switch target {
-    case .route(let route): NavigationLink(value: route, label: content)
+    case .route(let route): KettuRouteLink(value: route, indicator: false, label: content)
     case .page(let page): NavigationLink(destination: page, label: content)
     }
   }
@@ -322,4 +435,11 @@ extension RowLink where Page == Never {
     target = .route(route)
     self.label = label()
   }
+}
+
+struct SurfaceGround: View {
+  let desk: Bool
+  @Environment(\.kettuPalette) private var surfaceColors
+
+  var body: some View { desk ? surfaceColors.desk : surfaceColors.app }
 }

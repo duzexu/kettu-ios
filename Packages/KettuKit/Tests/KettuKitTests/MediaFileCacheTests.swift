@@ -587,7 +587,7 @@ struct MediaFileCacheTests {
     let payloadV1 = Data("shared-v1".utf8)
     let payloadV2 = Data("shared-v2".utf8)
 
-    let counters = Mutex<(probes: Int, fulls: Int)>((0, 0))
+    let counters = KettuMutex<(probes: Int, fulls: Int)>((0, 0))
 
     // 1. Six concurrent cold misses coalesce into a single `readFull` RPC.
     let results = try await withThrowingTaskGroup(of: MediaBytesPayload.self) { group in

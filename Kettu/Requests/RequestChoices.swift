@@ -344,10 +344,10 @@ extension OpenRequest {
   /// `mono` is the size of a command or a path within it.
   func headline(computer: String, folder: String?, mono size: CGFloat) -> Text {
     func mono(_ text: String) -> Text {
-      Text(verbatim: text).font(Typography.mono(size, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
+      Text(verbatim: text).font(Typography.mono(size, relativeTo: .subheadline)).kettuTextColor(Palette.ink)
     }
     func bold(_ text: String) -> Text {
-      Text(verbatim: text).fontWeight(.semibold).foregroundStyle(Palette.ink)
+      Text(verbatim: text).fontWeight(.semibold).kettuTextColor(Palette.ink)
     }
     switch self {
     case .permission(let tool):
@@ -369,7 +369,7 @@ extension OpenRequest {
       return Text("Change \(bold(String(localized: "\(e.items.count) settings"))) on \(computer)")
     case .surface(let e):
       if let upload = e.browserUpload {
-        let host = URL(string: upload.url)?.host() ?? upload.url
+        let host = URL(string: upload.url)?.kettuHost() ?? upload.url
         return Text("Upload local files to \(mono(host))")
       }
       if e.browserTarget == true {
@@ -470,7 +470,7 @@ extension OpenRequest {
     case .mcpAsk(let tool):
       switch tool.permission?.elicitation {
       case .form(let server, _, _), .url(let server, _, _):
-        return Text("\(Text(verbatim: server).fontWeight(.semibold).foregroundStyle(Palette.ink)) asks for input")
+        return Text("\(Text(verbatim: server).fontWeight(.semibold).kettuTextColor(Palette.ink)) asks for input")
       default: return Text(verbatim: tool.title)
       }
     case .publish(let e):
@@ -480,7 +480,7 @@ extension OpenRequest {
       case .publish, .other: return Text("Publish \(bold(e.item.name))")
       }
     case .report(let e):
-      return Text("Send \(Text(verbatim: e.title).fontWeight(.semibold).foregroundStyle(Palette.ink)) to Kettu")
+      return Text("Send \(Text(verbatim: e.title).fontWeight(.semibold).kettuTextColor(Palette.ink)) to Kettu")
     case .suggestion(let card):
       return bold(SuggestionText.name(card))
     case .genui(let e):
@@ -499,10 +499,10 @@ enum PlanSteps {
     var bullets: [String] = []
     for line in markdown.split(whereSeparator: \.isNewline) {
       let text = String(line)
-      if let match = text.firstMatch(of: /^ {0,3}\d{1,3}[.)]\s+(.+)$/) {
-        numbered.append(String(match.1))
-      } else if let match = text.firstMatch(of: /^ ?[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$/) {
-        bullets.append(String(match.1))
+      if let match = text.kettuFirstMatch(of: #"^ {0,3}\d{1,3}[.)]\s+(.+)$"#) {
+        numbered.append(String(match[1]))
+      } else if let match = text.kettuFirstMatch(of: #"^ ?[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$"#) {
+        bullets.append(String(match[1]))
       }
     }
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)

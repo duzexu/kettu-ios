@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
@@ -5,11 +6,15 @@ import SwiftUI
 /// A session as Home lists it, with the host it runs on.
 typealias HomeSession = (host: HostModel, summary: SessionSummary)
 
+@available(iOS 17.0, *)
+extension RunLines: Observable {}
+
 /// What Home's running rows show: from the session's summary on a host that says it there, else
 /// read from each running session's latest page.
-@Observable
 final class RunLines {
-  private var lines: [SessionRef: RunLine] = [:]
+  var changes: ObservableObjectPublisher? { $lines }
+
+  @KettuTracked private var lines: [SessionRef: RunLine] = [:]
 
   func line(_ host: HostModel, _ summary: SessionSummary) -> RunLine? {
     if host.reportsRunState { return RunLine(summary: summary) }
@@ -30,7 +35,7 @@ final class RunLines {
     let rows = pagesRead(rows)
     await read(rows)
     while !rows.isEmpty, !Task.isCancelled {
-      try? await Task.sleep(for: .seconds(15))
+      try? await Task.kettuSleep(for: .seconds(15))
       if Task.isCancelled { return }
       await read(rows)
     }

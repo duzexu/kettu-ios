@@ -8,7 +8,7 @@ import SwiftUI
 struct WorkflowPage: View {
   let host: HostModel
   let workflowId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var picking: StepChoice?
   @State private var pinning: Set<String> = []
@@ -26,6 +26,10 @@ struct WorkflowPage: View {
   private var library: WorkflowLibrary { WorkflowLibrary.of(host) }
 
   var body: some View {
+    observingProperties([host.$agents, host.$state]) { observingReads { workflowPage } }
+  }
+
+  @ViewBuilder private var workflowPage: some View {
     let entry = library.entry(workflowId)
     Form {
       if let entry {
@@ -41,7 +45,7 @@ struct WorkflowPage: View {
       } else if !library.loaded {
         FormLoadingRow().formBareRow()
       } else {
-        ContentUnavailableView(
+        KettuUnavailableView(
           library.error == nil ? "This workflow isn't here" : "Couldn't read the workflows", image: .flowchart,
           description: Text(library.error ?? String(localized: "It may have been deleted."))
         )
@@ -49,11 +53,9 @@ struct WorkflowPage: View {
       }
     }
     .formPage(Text(verbatim: entry?.shownName ?? ""), subtitle: Text("Workflow"))
-    .toolbar {
+    .kettuTrailingIcon {
       if let entry, !menu(entry).isEmpty {
-        ToolbarItem(placement: .topBarTrailing) {
-          PopButton(items: { menu(entry) }) { Image(icon: .more) }.accessibilityLabel("More")
-        }
+        PopButton(items: { menu(entry) }) { Image(icon: .more) }.accessibilityLabel("More")
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -75,7 +77,7 @@ struct WorkflowPage: View {
       connections = await links ?? [:]
     }
     .drawer(item: $picking) { choice in
-      if let entry { pinSheet(choice, entry: entry) }
+      if let entry { observingReads { pinSheet(choice, entry: entry) } }
     }
     .sheet(isPresented: $viewingFile) {
       if let entry { WorkflowFileSheet(host: host, entry: entry).popHost() }
@@ -273,7 +275,9 @@ struct WorkflowPage: View {
         if entry.awaitsApproval {
           Text("You can choose who does each step once you approve it.")
         } else {
-          Text("Tap a step to choose who does it on \(host.displayName). A task can still choose for itself.")
+          observingReads {
+            Text("Tap a step to choose who does it on \(host.displayName). A task can still choose for itself.")
+          }
         }
       }
     }
@@ -297,11 +301,13 @@ struct WorkflowPage: View {
       VStack(alignment: .leading, spacing: 1) {
         Text(verbatim: workflow.shownName(step.id)).foregroundStyle(Palette.ink)
           .fixedSize(horizontal: false, vertical: true)
-        Text(verbatim: who(entry, workflow, step))
-          .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(2)
+        observingReads {
+          Text(verbatim: who(entry, workflow, step))
+            .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(2)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+      .kettuSeparatorLeading()
       if step.youReview || step.by == .you { Pill(Text("You approve"), tone: .fox) }
     }
     .contentShape(Rectangle())
@@ -352,7 +358,7 @@ struct WorkflowPage: View {
           let skill = kept?.skills.first { $0.name == name || $0.id == name }
           useRow(
             art: MarketTileArt.skillArt(skill?.name ?? name), name: MarketText.title(skill?.name ?? name),
-            state: skill == nil ? Text("Not installed").foregroundStyle(Palette.att) : Text("Ready"))
+            state: skill == nil ? Text("Not installed").kettuTextColor(Palette.att) : Text("Ready"))
         }
       } header: {
         Text("Uses")
@@ -361,7 +367,7 @@ struct WorkflowPage: View {
   }
 
   private func useRow(art: MarketTileArt, name: String, state: Text) -> some View {
-    LabeledContent {
+    KettuLabeledContent {
       state
     } label: {
       HStack(spacing: 12) {
@@ -372,11 +378,11 @@ struct WorkflowPage: View {
   }
 
   private func serverState(_ server: MarketServer?) -> Text {
-    guard let server else { return Text("Not installed").foregroundStyle(Palette.att) }
+    guard let server else { return Text("Not installed").kettuTextColor(Palette.att) }
     if !server.on { return Text("Off") }
     guard server.spec.oauthFlow != nil else { return Text("Ready") }
     if case .connected? = connections[server.id] { return Text("Ready") }
-    return Text("Not signed in").foregroundStyle(Palette.att)
+    return Text("Not signed in").kettuTextColor(Palette.att)
   }
 
   private static func unique(_ names: [String]) -> [String] {
@@ -402,8 +408,10 @@ struct WorkflowPage: View {
               Image(icon: .workflowSquare).font(Typography.icon(20)).foregroundStyle(Palette.iconInk).frame(width: 22)
               VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: line.task.title).foregroundStyle(Palette.ink).lineLimit(1)
-                Text(verbatim: host.projectName(line.task.projectPath))
-                  .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(1)
+                observingReads {
+                  Text(verbatim: host.projectName(line.task.projectPath))
+                    .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(1)
+                }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
               DeskChevron(value: line.ended)
@@ -429,7 +437,7 @@ struct WorkflowPage: View {
         .toggleStyle(.soft)
         .disabled(!host.state.isConnected)
       }
-      LabeledContent {
+      KettuLabeledContent {
         Text(verbatim: entry.source == .official ? "Kettu" : WorkflowFiles.byline(entry, host: host))
       } label: {
         Text("From")
@@ -438,7 +446,7 @@ struct WorkflowPage: View {
         Button {
           viewingFile = true
         } label: {
-          LabeledContent {
+          KettuLabeledContent {
             DeskChevron(
               value: Text(verbatim: (WorkflowFiles.shortPath(file) as NSString).lastPathComponent))
           } label: {
@@ -645,7 +653,7 @@ struct WorkflowFileSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
+    KettuNavigationStack {
       VStack(spacing: 0) {
         if read, failure == nil, hasDiff || hasTimes { header }
         content
@@ -704,7 +712,7 @@ struct WorkflowFileSheet: View {
     } else if let code {
       CodeView(code: code)
     } else if let failure {
-      ContentUnavailableView {
+      KettuUnavailableView {
         Label("Couldn't read the file", image: .alert)
       } description: {
         Text(verbatim: failure)
@@ -718,7 +726,7 @@ struct WorkflowFileSheet: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if read {
-      ContentUnavailableView("The file is gone.", image: .file)
+      KettuUnavailableView("The file is gone.", image: .file)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       DotMatrix(phase: .chase, size: 22, tint: Palette.ink3)

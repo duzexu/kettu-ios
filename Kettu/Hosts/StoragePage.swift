@@ -17,6 +17,12 @@ struct StoragePage: View {
   private var online: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([
+      host.$state, host.$summaries, host.$projects, host.$info, admin.$storage, admin.$settings, admin.$details,
+    ]) { storageContent }
+  }
+
+  @ViewBuilder private var storageContent: some View {
     Form {
       if admin.details?.storage == true {
         Section {
@@ -24,21 +30,21 @@ struct StoragePage: View {
         }
       }
       Section {
-        NavigationLink(value: AppRoute.hostSessions(host.id, filter: .all)) {
+        KettuRouteLink(value: AppRoute.hostSessions(host.id, filter: .all)) {
           value(Text("Sessions"), .sessions, host.visibleSessions.count)
         }
-        NavigationLink(value: AppRoute.archivedSessions(host.id)) {
+        KettuRouteLink(value: AppRoute.archivedSessions(host.id)) {
           value(Text("Archived sessions"), .archive, host.archivedSessions.count)
         }
-        NavigationLink(value: AppRoute.noProject(hostId: host.id)) {
-          LabeledContent {
+        KettuRouteLink(value: AppRoute.noProject(hostId: host.id)) {
+          KettuLabeledContent {
             let count = host.visibleSessions.count { $0.scratch }
             Text(count, format: .number)
           } label: {
             TwoLineLabel(title: Text("Sessions without a project"), icon: .chat)
           }
         }
-        NavigationLink(value: AppRoute.hostProjects(host.id)) {
+        KettuRouteLink(value: AppRoute.hostProjects(host.id)) {
           value(Text("Projects"), .folder, host.projects.count { !$0.missing })
         }
       } header: {
@@ -46,8 +52,8 @@ struct StoragePage: View {
       }
       if admin.details?.sessionImportV2 == true {
         Section {
-          NavigationLink(value: AppRoute.manage(host.id, .importSessions)) {
-            LabeledContent {
+          KettuRouteLink(value: AppRoute.manage(host.id, .importSessions)) {
+            KettuLabeledContent {
               if let found { Text(found.more ? "\(found.count)+ found" : "\(found.count) found") }
             } label: {
               Label("Sessions from outside Kettu", image: .download)
@@ -104,7 +110,7 @@ struct StoragePage: View {
   }
 
   private func value(_ title: Text, _ icon: ImageResource, _ count: Int) -> some View {
-    LabeledContent {
+    KettuLabeledContent {
       Text(count, format: .number).monospacedDigit()
     } label: {
       Label {
@@ -170,7 +176,7 @@ private struct StorageCard: View {
       HStack(alignment: .firstTextBaseline) {
         Text(verbatim: scan.map { LoadText.diskBytes($0.totalBytes) } ?? "–")
           .font(Typography.scaled(22, .semibold, relativeTo: .title2)).foregroundStyle(Palette.ink)
-          .contentTransition(.numericText())
+          .kettuNumericTransition()
         Spacer(minLength: 8)
         Group {
           if let freed, freed > 0 {
@@ -203,7 +209,7 @@ private struct StorageCard: View {
       .clipped()
       .padding(.top, 12)
       .accessibilityHidden(true)
-      WrapLayout(spacing: 14, lineSpacing: 6) {
+      KettuFlow(spacing: 14, lineSpacing: 6) {
         ForEach(kinds) { kind in
           HStack(spacing: 6) {
             Circle().fill(Self.color(kind.kind)).frame(width: 8, height: 8)
@@ -212,6 +218,7 @@ private struct StorageCard: View {
           }
           .fixedSize()
           .accessibilityElement(children: .combine)
+          .kettuFlowItem()
         }
       }
       .font(Typography.scaled(13, relativeTo: .footnote))

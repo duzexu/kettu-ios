@@ -21,6 +21,10 @@ struct AgentGuide: View {
   }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       PlainHead(Text("No agent on \(host.displayName) yet"))
       ForEach(statuses) { row($0) }

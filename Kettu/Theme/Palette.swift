@@ -4,16 +4,19 @@ import UIKit
 
 /// Custom trait bumped whenever the active iOS color theme changes so UIKit and SwiftUI resolve
 /// every dynamic `Palette` color again without restarting the app.
+@available(iOS 17.0, *)
 nonisolated struct KettuThemeGenerationTrait: UITraitDefinition {
   static let defaultValue = 0
 }
 
 /// Custom trait marking trust and security surfaces (pairing, sign-in, destructive recovery)
 /// so they always render with the built-in Kettu palette following color mode only.
+@available(iOS 17.0, *)
 nonisolated struct KettuProtectedSurfaceTrait: UITraitDefinition {
   static let defaultValue = false
 }
 
+@available(iOS 17.0, *)
 private struct KettuProtectedSurfaceKey: UITraitBridgedEnvironmentKey {
   static let defaultValue = false
 
@@ -26,18 +29,53 @@ private struct KettuProtectedSurfaceKey: UITraitBridgedEnvironmentKey {
   }
 }
 
+private struct LegacyProtectedSurfaceKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+private struct SurfacePaletteKey: EnvironmentKey {
+  static let defaultValue = SurfacePalette.standard
+}
+
 extension EnvironmentValues {
   var kettuProtectedSurface: Bool {
-    get { self[KettuProtectedSurfaceKey.self] }
-    set { self[KettuProtectedSurfaceKey.self] = newValue }
+    get {
+      if #available(iOS 17.0, *) { return self[KettuProtectedSurfaceKey.self] }
+      return self[LegacyProtectedSurfaceKey.self]
+    }
+    set {
+      if #available(iOS 17.0, *) {
+        self[KettuProtectedSurfaceKey.self] = newValue
+      } else {
+        self[LegacyProtectedSurfaceKey.self] = newValue
+      }
+    }
+  }
+
+  var kettuPalette: SurfacePalette {
+    get { kettuProtectedSurface ? .protected : self[SurfacePaletteKey.self] }
+    set { self[SurfacePaletteKey.self] = newValue }
   }
 }
 
 extension View {
   /// Marks a trust or security surface so theme colors, radii, and backgrounds are bypassed.
-  func kettuProtectedSurface(_ active: Bool = true) -> some View {
-    environment(\.kettuProtectedSurface, active)
+  @ViewBuilder func kettuProtectedSurface(_ active: Bool = true) -> some View {
+    if #available(iOS 17.0, *) {
+      environment(\.kettuProtectedSurface, active)
+    } else if active {
+      let colors = SurfacePalette.protected
+      environment(\.kettuProtectedSurface, true)
+        .foregroundStyle(colors.ink, colors.ink2, colors.ink3)
+        .tint(colors.control)
+    } else {
+      environment(\.kettuProtectedSurface, false)
+    }
   }
+}
+
+extension Notification.Name {
+  static let kettuPaletteChanged = Notification.Name("sh.kettu.paletteChanged")
 }
 
 /// Thread-safe storage for active theme color and radius overrides loaded from `UserDefaults.standard`.
@@ -185,19 +223,19 @@ enum Palette {
   // MARK: Grounds
 
   /// `--bg-app`: the neutral white page of Home, a session and every list.
-  static let app = Color(token: "bg-app", light: 0xFFFFFF, dark: 0x141416)
+  static let app = SurfacePalette.standard.app
   /// `--bg-desk`: the gray page behind white groups, such as Settings.
-  static let desk = Color(tokens: ["bg-sidebar", "bg-subtle"], light: 0xF6F6F7, dark: 0x0E0E10)
+  static let desk = SurfacePalette.standard.desk
   /// `--bg-surface`: cards, groups, menus' rows and the composer's field.
-  static let card = Color(token: "bg-surface", light: 0xFFFFFF, dark: 0x212124)
+  static let card = SurfacePalette.standard.card
   /// `--bg-subtle`: the sunk ground of a chip, a segmented track or a quiet button.
-  static let subtle = Color(token: "bg-subtle", light: 0xF4F4F5, dark: 0x2A2A2D)
+  static let subtle = SurfacePalette.standard.subtle
   /// `--bg-raised`: what lifts off a sunk ground, such as the chosen segment.
-  static let raised = Color(tokens: ["bg-raised", "bg-surface"], light: 0xFFFFFF, dark: 0x333336)
+  static let raised = SurfacePalette.standard.raised
   /// `--bg-hover`: a row while it is pressed.
   static let hover = Color(token: "bg-hover", light: 0x000000, 0.04, dark: 0xFFFFFF, 0.06)
   /// `--bg-selected`: a chosen row or tab.
-  static let selected = Color(token: "bg-selected", light: 0x000000, 0.06, dark: 0xFFFFFF, 0.09)
+  static let selected = SurfacePalette.standard.selected
   /// `--bg-code-block`: a code block, command bar, and sunken summary container.
   static let codeBlock = Color(token: "bg-code-block", light: 0xF5F5F7, dark: 0x1B1B1F)
   /// Subtle inner ring for sunken code blocks in dark mode; clear in light mode.
@@ -227,17 +265,17 @@ enum Palette {
   // MARK: Text and lines
 
   /// `--text-primary`.
-  nonisolated static let ink = Color(token: "text-primary", light: 0x1F1F1F, dark: 0xE9E9EA)
+  nonisolated static let ink = SurfacePalette.standard.ink
   /// `--text-secondary`.
-  static let ink2 = Color(token: "text-secondary", light: 0x5C5C5C, dark: 0xABABAD)
+  static let ink2 = SurfacePalette.standard.ink2
   /// `--text-tertiary`: facts, notes and section titles.
-  static let ink3 = Color(token: "text-tertiary", light: 0x6E6E6E, dark: 0x98989B)
+  static let ink3 = SurfacePalette.standard.ink3
   /// `--text-faint`: placeholders, chevrons and the quietest text.
-  static let faint = Color(token: "text-placeholder", light: 0x9A9A9A, dark: 0x77777A)
+  static let faint = SurfacePalette.standard.faint
   /// `--text-disabled`.
-  static let disabled = Color(token: "text-disabled", light: 0xB0B0B0, dark: 0x5E5E62)
+  static let disabled = SurfacePalette.standard.disabled
   /// `--icon-default`: a line icon at rest.
-  static let iconInk = Color(token: "icon-default", light: 0x636363, dark: 0xA5A5A7)
+  static let iconInk = SurfacePalette.standard.iconInk
   /// `--thread-prose`: an agent's reply, a shade softer than the interface's ink.
   static let prose = Color(token: "text-primary", light: 0x000000, 0.80, dark: 0xFFFFFF, 0.84)
   /// `--thread-ink`: a reply's headings and bold words.
@@ -251,11 +289,11 @@ enum Palette {
   /// `--thread-rail`: the opened timeline's track and dots.
   static let threadRail = Color(light: 0x7FAFEF, dark: 0x3F6FB8)
   /// `--border-default`: hairlines, separators and a card's edge.
-  static let line = Color(token: "border-default", light: 0x000000, 0.10, dark: 0xFFFFFF, 0.12)
+  static let line = SurfacePalette.standard.line
   /// `--border-subtle`.
-  static let lineSubtle = Color(token: "border-subtle", light: 0x000000, 0.06, dark: 0xFFFFFF, 0.08)
+  static let lineSubtle = SurfacePalette.standard.lineSubtle
   /// `--border-strong`: a radio's ring, the tree's lines, a tag's outline.
-  static let lineStrong = Color(token: "border-strong", light: 0x000000, 0.16, dark: 0xFFFFFF, 0.18)
+  static let lineStrong = SurfacePalette.standard.lineStrong
   /// `--folder`: the desktop's blue folder mark.
   static let folder = Color(light: 0x47A5F5, dark: 0x4AA3F0)
   /// `--project-icon-*`: theme-adapted preset colors for custom built-in project icons.
@@ -275,9 +313,9 @@ enum Palette {
   // MARK: Ink fill, the one dark control
 
   /// `--ink-fill`: Stop in the composer and first-run Continue, nothing else.
-  static let inkFill = Color(token: "text-primary", light: 0x1B1C1F, dark: 0xECECEE)
+  static let inkFill = SurfacePalette.standard.inkFill
   /// `--on-fill`: text and marks on the ink fill.
-  static let onFill = Color(tokens: ["primary-foreground", "bg-surface"], light: 0xFFFFFF, dark: 0x141416)
+  static let onFill = SurfacePalette.standard.onFill
   /// `--toast`, `--toast-fg`.
   static let toast = Color(token: "toast", light: 0x161C24, dark: 0x2B2B2F)
   static let toastInk = Color(token: "toast-foreground", light: 0xE9EDF2, dark: 0xE9EDF2)
@@ -285,68 +323,58 @@ enum Palette {
   // MARK: Controls, blue
 
   /// `--control-on`: a chosen radio or checkbox, the unread dot, the plan step at work.
-  static let control = Color(tokens: ["control-on", "attention"], light: 0x0060E2, dark: 0x5B9AFF)
+  static let control = SurfacePalette.standard.control
   /// `--control-on-tint`: the ground of a chosen option.
-  static let controlTint = Color(
-    tintedToken: ["control-on", "attention"], lightAlpha: 0.10, darkAlpha: 0.16,
-    light: 0x0060E2, 0.07, dark: 0x5B9AFF, 0.11)
+  static let controlTint = SurfacePalette.standard.controlTint
   /// `--primary-bg`, `--primary-fg`: the primary button's blue tint and its text.
-  static let primaryBg = Color(
-    tintedToken: ["control-on", "attention"], lightAlpha: 0.12, darkAlpha: 0.20,
-    light: 0x0060E2, 0.09, dark: 0x5B9AFF, 0.16)
-  static let primaryInk = Color(tokens: ["control-on", "attention"], light: 0x0A59CC, dark: 0xA3C6FF)
+  static let primaryBg = SurfacePalette.standard.primaryBg
+  static let primaryInk = SurfacePalette.standard.primaryInk
   /// `--switch-on`, `--track`: the switch.
-  static let switchOn = Color(tokens: ["switch-on", "control-on", "attention"], light: 0x3C85E9, dark: 0x4D8DFF)
-  static let track = Color(tokens: ["track", "border-default"], light: 0xD5DAE1, dark: 0x3A424D)
+  static let switchOn = SurfacePalette.standard.switchOn
+  static let track = SurfacePalette.standard.track
 
   // MARK: Attention, fox orange
 
   /// `--fox`: graphics only, such as the running dots.
   static let fox = Color(hex: 0xF2581B)
   /// `--attention`: waiting text and tags.
-  static let att = Color(token: "attention", light: 0xC2410C, dark: 0xFB8A55)
+  static let att = SurfacePalette.standard.att
   /// `--attention-dot`: the waiting dot and the count badge.
-  static let attDot = Color(tokens: ["attention-dot", "attention"], light: 0xFA5615, dark: 0xFA6E28)
+  static let attDot = SurfacePalette.standard.attDot
   /// `--attention-tint`.
-  static let attTint = Color(
-    tintedToken: ["attention"], lightAlpha: 0.10, darkAlpha: 0.16,
-    light: 0xFFF4EE, 1, dark: 0x2E211B, 1)
+  static let attTint = SurfacePalette.standard.attTint
   /// The ring of a card or a dock that waits for the user.
-  static let attRing = Color(
-    tintedToken: ["attention-dot", "attention"], lightAlpha: 0.30, darkAlpha: 0.34,
-    light: 0xFA5615, 0.30, dark: 0xFA6E28, 0.34)
+  static let attRing = SurfacePalette.standard.attRing
 
   // MARK: States
 
   /// `--success`, `--success-strong`, `--success-tint`, `--success-edge`: done and allowed.
-  static let success = Color(token: "success", light: 0x2E7550, dark: 0x6FBF8F)
-  static let ok = Color(token: "success", light: 0x22A06B, dark: 0x3FBF86)
-  static let successTint = Color(token: "success-tint", light: 0xEAF1ED, dark: 0x1C2B25)
+  static let success = SurfacePalette.standard.success
+  static let ok = SurfacePalette.standard.ok
+  static let successTint = SurfacePalette.standard.successTint
   static let successEdge = Color(
     tintedToken: ["success"], lightAlpha: 0.22, darkAlpha: 0.26,
     light: 0x2E7550, 0.22, dark: 0x6FBF8F, 0.26)
   /// `.dot.ok`: a computer that is online.
-  static let online = Color(token: "success", light: 0x2FB26A, dark: 0x2FB26A)
+  static let online = SurfacePalette.standard.online
   /// `--warning`, `--warning-tint`: the user's own step and warnings.
-  static let warning = Color(token: "warning", light: 0x936600, dark: 0xD9B463)
-  static let warningTint = Color(token: "warning-tint", light: 0xF9F4E6, dark: 0x2D281C)
+  static let warning = SurfacePalette.standard.warning
+  static let warningTint = SurfacePalette.standard.warningTint
   /// `--danger`, `--danger-strong`, `--danger-tint`, `--danger-border`: failures and destruction;
   /// the strong red for marks, Stop and destructive rows.
-  static let danger = Color(token: "danger", light: 0xAC3B2D, dark: 0xEA8A7D)
-  static let dangerStrong = Color(token: "danger", light: 0xDC3F3A, dark: 0xE5605A)
-  static let dangerTint = Color(token: "danger-tint", light: 0xFAF3F2, dark: 0x2D2022)
-  static let dangerBorder = Color(token: "danger-border", light: 0xF0DCD9, dark: 0x4A3034)
+  static let danger = SurfacePalette.standard.danger
+  static let dangerStrong = SurfacePalette.standard.dangerStrong
+  static let dangerTint = SurfacePalette.standard.dangerTint
+  static let dangerBorder = SurfacePalette.standard.dangerBorder
   /// `--violet`, `--violet-tint`: Auto, picked when a step starts.
   static let violet = Color(light: 0x7A5CC0, dark: 0xA78DF0)
   static let violetTint = Color(light: 0xF2EEFA, dark: 0x29243A)
   /// `--merged`, `--merged-tint`.
-  static let merged = Color(token: "merged", light: 0x6F4C8E, dark: 0xB798D4)
-  static let mergedTint = Color(
-    tintedToken: ["merged"], lightAlpha: 0.12, darkAlpha: 0.18,
-    light: 0xF3EFF6, 1, dark: 0x2A2333, 1)
+  static let merged = SurfacePalette.standard.merged
+  static let mergedTint = SurfacePalette.standard.mergedTint
   /// `--info`, `--info-tint`: a neutral pill.
-  static let info = Color(token: "info", light: 0x48525F, dark: 0xAEB6C1)
-  static let infoTint = Color(token: "info-tint", light: 0xF1F2F4, dark: 0x26292E)
+  static let info = SurfacePalette.standard.info
+  static let infoTint = SurfacePalette.standard.infoTint
   /// Ultracode's word while it is on.
   static let ultra = Color(light: 0x7C3AED, dark: 0xB79CFF)
 
@@ -354,7 +382,7 @@ enum Palette {
 
   /// `--bg-code-inline`, `--code-inline`: inline code in a reply, a pale fox orange.
   static let codeInlineBg = Color(token: "bg-code-inline", light: 0xF2581B, 0.10, dark: 0xFF6A2B, 0.14)
-  static let codeInline = Color(token: "code-inline", light: 0xA8431C, dark: 0xF2A27C)
+  static let codeInline = SurfacePalette.standard.codeInline
   /// `--thread-add`, `--thread-del`: added and removed line counts.
   static let added = Color(tokens: ["code-success", "success"], light: 0x1A7F4B, dark: 0x5CC08E)
   static let removed = Color(tokens: ["code-danger", "danger"], light: 0xDC2626, dark: 0xF87171)
@@ -382,9 +410,9 @@ enum Palette {
   // MARK: Usage, as on the desktop
 
   /// `--limit-ok`, `--limit-warn`, `--limit-bad`: a plan limit under 70% used, to 89%, and from 90%.
-  static let limitOk = Color(token: "limit-ok", light: 0x2A78D6, dark: 0x3987E5)
-  static let limitWarn = Color(token: "limit-warn", light: 0xE5A000, dark: 0xD4A017)
-  static let limitBad = Color(token: "limit-bad", light: 0xDC3F3A, dark: 0xE5605A)
+  static let limitOk = SurfacePalette.standard.limitOk
+  static let limitWarn = SurfacePalette.standard.limitWarn
+  static let limitBad = SurfacePalette.standard.limitBad
   /// A limit's figure at 70% and at 90%: the rings' colors are too light for text.
   static let planWarnText = warning
   static let planBadText = danger
@@ -434,6 +462,172 @@ enum Palette {
   static let usageRed = Color(token: "usage-red", light: 0xDC3F3A, dark: 0xE5605A)
 }
 
+extension Text {
+  // Interpolated runs need a Text result. View.foregroundStyle cannot provide it before iOS 17.
+  func kettuTextColor(_ color: Color) -> Text {
+    if #available(iOS 17.0, *) { return foregroundStyle(color) }
+    return foregroundColor(color)
+  }
+
+  func kettuSecondaryText() -> Text {
+    if #available(iOS 17.0, *) { return foregroundStyle(.secondary) }
+    return foregroundColor(Palette.ink2)
+  }
+
+  func kettuTertiaryText() -> Text {
+    if #available(iOS 17.0, *) { return foregroundStyle(.tertiary) }
+    return foregroundColor(Palette.ink3)
+  }
+
+  func kettuPrimaryText() -> Text {
+    if #available(iOS 17.0, *) { return foregroundStyle(.primary) }
+    return foregroundColor(.primary)
+  }
+}
+
+/// Before custom traits, a UIColor provider cannot see a SwiftUI environment flag.
+/// Resolve the same tokens locally, without changing the theme of a presenting window.
+nonisolated final class SurfacePalette: Sendable {
+  static let standard = SurfacePalette()
+  static let protected: SurfacePalette = {
+    if #available(iOS 17.0, *) { return standard }
+    return SurfacePalette(builtIn: true)
+  }()
+
+  let app: Color
+  let desk: Color
+  let card: Color
+  let subtle: Color
+  let raised: Color
+  let selected: Color
+  let ink: Color
+  let ink2: Color
+  let ink3: Color
+  let faint: Color
+  let disabled: Color
+  let iconInk: Color
+  let line: Color
+  let lineSubtle: Color
+  let lineStrong: Color
+  let inkFill: Color
+  let onFill: Color
+  let control: Color
+  let controlTint: Color
+  let primaryBg: Color
+  let primaryInk: Color
+  let switchOn: Color
+  let track: Color
+  let att: Color
+  let attDot: Color
+  let attTint: Color
+  let attRing: Color
+  let success: Color
+  let ok: Color
+  let successTint: Color
+  let online: Color
+  let warning: Color
+  let warningTint: Color
+  let danger: Color
+  let dangerStrong: Color
+  let dangerTint: Color
+  let dangerBorder: Color
+  let merged: Color
+  let mergedTint: Color
+  let info: Color
+  let infoTint: Color
+  let codeInline: Color
+  let limitOk: Color
+  let limitWarn: Color
+  let limitBad: Color
+
+  init(builtIn: Bool = false) {
+    func color(token: String, light: UInt32, _ la: Double = 1, dark: UInt32, _ da: Double = 1) -> Color {
+      color(tokens: [token], light: light, la, dark: dark, da)
+    }
+
+    func color(tokens: [String], light: UInt32, _ la: Double = 1, dark: UInt32, _ da: Double = 1) -> Color {
+      if builtIn { return Color(light: light, la, dark: dark, da) }
+      return Color(tokens: tokens, light: light, la, dark: dark, da)
+    }
+
+    func color(
+      tintedToken tokens: [String], lightAlpha: Double, darkAlpha: Double,
+      light: UInt32, _ la: Double, dark: UInt32, _ da: Double
+    ) -> Color {
+      if builtIn { return Color(light: light, la, dark: dark, da) }
+      return Color(
+        tintedToken: tokens, lightAlpha: lightAlpha, darkAlpha: darkAlpha, light: light, la, dark: dark, da)
+    }
+
+    app = color(token: "bg-app", light: 0xFFFFFF, dark: 0x141416)
+    desk = color(tokens: ["bg-sidebar", "bg-subtle"], light: 0xF6F6F7, dark: 0x0E0E10)
+    card = color(token: "bg-surface", light: 0xFFFFFF, dark: 0x212124)
+    subtle = color(token: "bg-subtle", light: 0xF4F4F5, dark: 0x2A2A2D)
+    raised = color(tokens: ["bg-raised", "bg-surface"], light: 0xFFFFFF, dark: 0x333336)
+    selected = color(token: "bg-selected", light: 0x000000, 0.06, dark: 0xFFFFFF, 0.09)
+    ink = color(token: "text-primary", light: 0x1F1F1F, dark: 0xE9E9EA)
+    ink2 = color(token: "text-secondary", light: 0x5C5C5C, dark: 0xABABAD)
+    ink3 = color(token: "text-tertiary", light: 0x6E6E6E, dark: 0x98989B)
+    faint = color(token: "text-placeholder", light: 0x9A9A9A, dark: 0x77777A)
+    disabled = color(token: "text-disabled", light: 0xB0B0B0, dark: 0x5E5E62)
+    iconInk = color(token: "icon-default", light: 0x636363, dark: 0xA5A5A7)
+    line = color(token: "border-default", light: 0x000000, 0.10, dark: 0xFFFFFF, 0.12)
+    lineSubtle = color(token: "border-subtle", light: 0x000000, 0.06, dark: 0xFFFFFF, 0.08)
+    lineStrong = color(token: "border-strong", light: 0x000000, 0.16, dark: 0xFFFFFF, 0.18)
+    inkFill = color(token: "text-primary", light: 0x1B1C1F, dark: 0xECECEE)
+    onFill = color(tokens: ["primary-foreground", "bg-surface"], light: 0xFFFFFF, dark: 0x141416)
+    control = color(tokens: ["control-on", "attention"], light: 0x0060E2, dark: 0x5B9AFF)
+    controlTint = color(
+      tintedToken: ["control-on", "attention"], lightAlpha: 0.10, darkAlpha: 0.16,
+      light: 0x0060E2, 0.07, dark: 0x5B9AFF, 0.11)
+    primaryBg = color(
+      tintedToken: ["control-on", "attention"], lightAlpha: 0.12, darkAlpha: 0.20,
+      light: 0x0060E2, 0.09, dark: 0x5B9AFF, 0.16)
+    primaryInk = color(tokens: ["control-on", "attention"], light: 0x0A59CC, dark: 0xA3C6FF)
+    switchOn = color(tokens: ["switch-on", "control-on", "attention"], light: 0x3C85E9, dark: 0x4D8DFF)
+    track = color(tokens: ["track", "border-default"], light: 0xD5DAE1, dark: 0x3A424D)
+    att = color(token: "attention", light: 0xC2410C, dark: 0xFB8A55)
+    attDot = color(tokens: ["attention-dot", "attention"], light: 0xFA5615, dark: 0xFA6E28)
+    attTint = color(
+      tintedToken: ["attention"], lightAlpha: 0.10, darkAlpha: 0.16,
+      light: 0xFFF4EE, 1, dark: 0x2E211B, 1)
+    attRing = color(
+      tintedToken: ["attention-dot", "attention"], lightAlpha: 0.30, darkAlpha: 0.34,
+      light: 0xFA5615, 0.30, dark: 0xFA6E28, 0.34)
+    success = color(token: "success", light: 0x2E7550, dark: 0x6FBF8F)
+    ok = color(token: "success", light: 0x22A06B, dark: 0x3FBF86)
+    successTint = color(token: "success-tint", light: 0xEAF1ED, dark: 0x1C2B25)
+    online = color(token: "success", light: 0x2FB26A, dark: 0x2FB26A)
+    warning = color(token: "warning", light: 0x936600, dark: 0xD9B463)
+    warningTint = color(token: "warning-tint", light: 0xF9F4E6, dark: 0x2D281C)
+    danger = color(token: "danger", light: 0xAC3B2D, dark: 0xEA8A7D)
+    dangerStrong = color(token: "danger", light: 0xDC3F3A, dark: 0xE5605A)
+    dangerTint = color(token: "danger-tint", light: 0xFAF3F2, dark: 0x2D2022)
+    dangerBorder = color(token: "danger-border", light: 0xF0DCD9, dark: 0x4A3034)
+    merged = color(token: "merged", light: 0x6F4C8E, dark: 0xB798D4)
+    mergedTint = color(
+      tintedToken: ["merged"], lightAlpha: 0.12, darkAlpha: 0.18,
+      light: 0xF3EFF6, 1, dark: 0x2A2333, 1)
+    info = color(token: "info", light: 0x48525F, dark: 0xAEB6C1)
+    infoTint = color(token: "info-tint", light: 0xF1F2F4, dark: 0x26292E)
+    codeInline = color(token: "code-inline", light: 0xA8431C, dark: 0xF2A27C)
+    limitOk = color(token: "limit-ok", light: 0x2A78D6, dark: 0x3987E5)
+    limitWarn = color(token: "limit-warn", light: 0xE5A000, dark: 0xD4A017)
+    limitBad = color(token: "limit-bad", light: 0xDC3F3A, dark: 0xE5605A)
+  }
+}
+
+private nonisolated extension UITraitCollection {
+  var kettuUsesProtectedColors: Bool {
+    // Earlier systems select the built-in values in SurfacePalette before creating a UIColor.
+    if #available(iOS 17.0, *) {
+      _ = self[KettuThemeGenerationTrait.self]
+      return self[KettuProtectedSurfaceTrait.self]
+    }
+    return false
+  }
+}
+
 // SwiftUI resolves dynamic colors off the main thread, so none of this may be main-actor isolated.
 nonisolated extension Color {
   init(hex: UInt32) {
@@ -468,9 +662,8 @@ nonisolated extension Color {
   fileprivate init(tokens: [String], light: UInt32, _ lightOpacity: Double, dark: UInt32, _ darkOpacity: Double) {
     self.init(
       uiColor: UIColor { @Sendable traits in
-        _ = traits[KettuThemeGenerationTrait.self]
         let isDark = traits.userInterfaceStyle == .dark
-        if !traits[KettuProtectedSurfaceTrait.self],
+        if !traits.kettuUsesProtectedColors,
           let override = PaletteThemeOverrides.shared.override(for: tokens, dark: isDark)
         {
           return override.uiColor
@@ -495,9 +688,8 @@ nonisolated extension Color {
   ) {
     self.init(
       uiColor: UIColor { @Sendable traits in
-        _ = traits[KettuThemeGenerationTrait.self]
         let isDark = traits.userInterfaceStyle == .dark
-        if !traits[KettuProtectedSurfaceTrait.self],
+        if !traits.kettuUsesProtectedColors,
           let override = PaletteThemeOverrides.shared.override(for: tokens, dark: isDark)
         {
           return override.withAlpha(isDark ? darkAlpha : lightAlpha)
@@ -514,5 +706,69 @@ nonisolated extension UIColor {
     self.init(
       red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
       blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+  }
+}
+
+nonisolated extension Color {
+  /// Color.mix needs iOS 18. Resolve both dynamic inks with the same traits so
+  /// appearance, theme changes and protected surfaces keep their original inputs.
+  func kettuMix(with other: Color, by fraction: Double, deviceRGB: Bool = false) -> Color {
+    if #available(iOS 18.0, *) {
+      return mix(with: other, by: fraction, in: deviceRGB ? .device : .perceptual)
+    }
+    let first = UIColor(self)
+    let second = UIColor(other)
+    return Color(
+      UIColor { traits in
+        func components(_ ink: UIColor) -> SIMD4<Double> {
+          var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+          ink.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+          return SIMD4(r, g, b, a)
+        }
+        let rgba = PaletteMix.interpolate(components(first), components(second), fraction, deviceRGB: deviceRGB)
+        return UIColor(red: rgba.x, green: rgba.y, blue: rgba.z, alpha: rgba.w)
+      })
+  }
+}
+
+/// Premultiply by alpha before interpolating. In Oklab the last transform
+/// from cube-root LMS is linear, so it cancels with its inverse when mixing.
+private nonisolated enum PaletteMix {
+  typealias RGB = SIMD3<Double>
+
+  static func interpolate(_ a: SIMD4<Double>, _ b: SIMD4<Double>, _ t: Double, deviceRGB: Bool) -> SIMD4<Double> {
+    let alpha = a.w * (1 - t) + b.w * t
+    guard alpha > 0 else { return .zero }
+    let weight = b.w * t / alpha
+    let lhs = RGB(a.x, a.y, a.z)
+    let rhs = RGB(b.x, b.y, b.z)
+    let rgb =
+      deviceRGB
+      ? lhs * (1 - weight) + rhs * weight
+      : fromLMS(toLMS(lhs) * (1 - weight) + toLMS(rhs) * weight)
+    return SIMD4(rgb, alpha)
+  }
+
+  private static func toLMS(_ color: RGB) -> RGB {
+    func linear(_ c: Double) -> Double {
+      abs(c) <= 0.04045 ? c / 12.92 : copysign(pow((abs(c) + 0.055) / 1.055, 2.4), c)
+    }
+    let r = linear(color.x), g = linear(color.y), b = linear(color.z)
+    return RGB(
+      cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
+      cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+      cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+  }
+
+  private static func fromLMS(_ color: RGB) -> RGB {
+    func encoded(_ c: Double) -> Double {
+      abs(c) <= 0.0031308 ? c * 12.92 : copysign(1.055 * pow(abs(c), 1 / 2.4) - 0.055, c)
+    }
+    let lms = color * color * color
+    let l = lms.x, m = lms.y, s = lms.z
+    return RGB(
+      encoded(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+      encoded(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+      encoded(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s))
   }
 }

@@ -5,11 +5,15 @@ import SwiftUI
 /// I'm away where the computer can tell, and the sessions muted on it, each unmuted by a swipe.
 /// The computer keeps them, so they change only while it is connected.
 struct HostNotificationsPage: View {
+  @ObservedObject private var notifications = NotificationsModel.shared
   let host: HostModel
   @State private var failure: String?
 
   var body: some View {
-    let notifications = NotificationsModel.shared
+    observingProperties([host.$features, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let state = notifications.states[host.id]
     let screenless = notifications.screenless.contains(host.id)
     let editable = state != nil && host.state == .connected
@@ -128,6 +132,10 @@ private struct MutedRow: View {
   let sessionId: String
 
   var body: some View {
+    observingProperties([host.$projects, host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let summary = host.summaries[sessionId]
     HStack(spacing: 0) {
       Label {
@@ -184,9 +192,9 @@ enum NotificationKind: CaseIterable, Identifiable {
 
   var id: Self { self }
 
-  var title: String { String(localized: name) }
+  var title: String { name.string }
 
-  var name: LocalizedStringResource {
+  var name: KettuTextResource {
     switch self {
     case .permission: "Needs approval"
     case .turnEnded: "Turn finished"

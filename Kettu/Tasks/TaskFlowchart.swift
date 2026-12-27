@@ -17,7 +17,7 @@ struct TaskFlowchart<Accessory: View>: View {
   @ViewBuilder var accessory: Accessory
   @State private var zoom: CGFloat = 1
   @State private var pinchFrom: CGFloat?
-  @State private var position = ScrollPosition(edge: .top)
+  @State private var position = KettuScrollPosition()
   /// 非观察矩形盒子：仅在捏合/按钮缩放计算锚点时读取，彻底消除滚动每帧写入 `@State` 驱动无效状态更新。
   @State private var visibleBox = RectBox()
   @State private var viewport: CGSize = .zero
@@ -29,23 +29,27 @@ struct TaskFlowchart<Accessory: View>: View {
 
   var body: some View {
     let layout = TaskFlowLayout.of(view.workflow) { TaskStepFacts(view, $0)?.height ?? 64 }
-    ScrollView([.horizontal, .vertical]) {
+    ScrollView([.horizontal, .vertical], showsIndicators: false) {
       TaskFlowCanvas(view: view, host: host, layout: layout, actions: actions)
         .scaleEffect(zoom, anchor: .topLeading)
         .frame(width: layout.width * zoom, height: layout.height * zoom, alignment: .topLeading)
         .frame(minWidth: viewport.width, alignment: .leading)
+        .background {
+          if #unavailable(iOS 17.0) {
+            FlowPinchProbe(changed: pinch, ended: { pinchFrom = nil })
+          }
+        }
     }
-    .scrollPosition($position)
-    .scrollIndicators(.hidden)
+    .kettuScrollPosition($position)
     // The column starts just under the view switch, as the canvas sits under it.
-    .contentMargins(.top, -20, for: .scrollContent)
-    .contentMargins(.bottom, Self.bottom, for: .scrollContent)
-    .onScrollGeometryChange(for: CGRect.self) {
+    .kettuListMargin(.top, -20)
+    .kettuListMargin(.bottom, Self.bottom)
+    .kettuScrollGeometry(for: CGRect.self) {
       $0.visibleRect
     } action: { _, rect in
       if GeometrySafety.isValidRect(rect) { visibleBox.rect = rect }
     }
-    .onGeometryChange(for: CGSize.self) {
+    .kettuGeometry(for: CGSize.self) {
       $0.size
     } action: { size in
       guard GeometrySafety.isValidSize(size) else { return }
@@ -55,7 +59,7 @@ struct TaskFlowchart<Accessory: View>: View {
         viewport = size
       }
     }
-    .simultaneousGesture(pinch)
+    .modifier(FlowPinch(changed: pinch, ended: { pinchFrom = nil }))
     .background { TaskFlowDots().ignoresSafeArea(edges: .bottom) }
     // 用顶部 14pt 纯色渐变叠加替代整屏 .mask，视觉一致且消除滚动时全屏 GPU 离屏遮罩合成。
     .overlay(alignment: .top) {
@@ -75,7 +79,7 @@ struct TaskFlowchart<Accessory: View>: View {
         .transition(.opacity)
       }
     }
-    .onChange(of: focus, initial: true) { _, id in
+    .kettuOnChange(of: focus, initial: true) { _, id in
       guard let id, let node = layout.nodes.first(where: { $0.id == id }) else { return }
       withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
         // The arrow into it shows above it.
@@ -84,13 +88,9 @@ struct TaskFlowchart<Accessory: View>: View {
     }
   }
 
-  private var pinch: some Gesture {
-    MagnifyGesture()
-      .onChanged { value in
-        if pinchFrom == nil { pinchFrom = zoom }
-        set((pinchFrom ?? zoom) * value.magnification, around: value.startLocation)
-      }
-      .onEnded { _ in pinchFrom = nil }
+  private func pinch(_ magnification: CGFloat, at start: CGPoint) {
+    if pinchFrom == nil { pinchFrom = zoom }
+    set((pinchFrom ?? zoom) * magnification, around: start)
   }
 
   /// Zooms keeping the point under `anchor`, in the screen's coordinates, where it is.
@@ -547,13 +547,15 @@ private struct TaskFlowNode: View {
         TaskFlowState(view: view, facts: facts)
       }
       .frame(height: 24)
-      Text(picked(facts))
-        .font(.system(size: 12.5))
-        .foregroundStyle(facts.step.by == .you ? Palette.warning : Palette.ink3)
-        .lineLimit(1)
-        .minimumScaleFactor(0.88)
-        .padding(.leading, 32)
-        .padding(.top, 3)
+      observingReads {
+        Text(picked(facts))
+          .font(.system(size: 12.5))
+          .foregroundStyle(facts.step.by == .you ? Palette.warning : Palette.ink3)
+          .lineLimit(1)
+          .minimumScaleFactor(0.88)
+          .padding(.leading, 32)
+          .padding(.top, 3)
+      }
       third(facts)
     }
     .padding(.horizontal, 12)
@@ -732,5 +734,82 @@ private struct TaskFlowState: View {
     if facts.round?.asking == true { return "Needs your answer" }
     if facts.waiting?.blocked != nil { return "Can't start" }
     return "Needs you"
+  }
+}
+
+private struct FlowPinch: ViewModifier {
+  let changed: (CGFloat, CGPoint) -> Void
+  let ended: () -> Void
+
+  func body(content: Content) -> some View {
+    if #available(iOS 17.0, *) {
+      content.simultaneousGesture(
+        MagnifyGesture()
+          .onChanged { changed($0.magnification, $0.startLocation) }
+          .onEnded { _ in ended() })
+    } else {
+      content
+    }
+  }
+}
+
+/// MagnificationGesture lacks a start location. Attach to the canvas scroll view so its
+/// two-finger midpoint stays in viewport coordinates and panning can continue alongside it.
+private struct FlowPinchProbe: UIViewRepresentable {
+  let changed: (CGFloat, CGPoint) -> Void
+  let ended: () -> Void
+
+  final class Probe: UIView, UIGestureRecognizerDelegate {
+    var callbacks: FlowPinchProbe?
+    private var start = CGPoint.zero
+    private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(handle))
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      detach()
+      guard window != nil else { return }
+      var ancestor = superview
+      while let view = ancestor {
+        if let scroll = view as? UIScrollView {
+          pinch.delegate = self
+          scroll.addGestureRecognizer(pinch)
+          break
+        }
+        ancestor = view.superview
+      }
+    }
+
+    func detach() {
+      pinch.view?.removeGestureRecognizer(pinch)
+    }
+
+    func gestureRecognizer(
+      _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool { true }
+
+    @objc private func handle(_ gesture: UIPinchGestureRecognizer) {
+      guard let view = gesture.view else { return }
+      switch gesture.state {
+      case .began:
+        let point = gesture.location(in: view)
+        start = CGPoint(x: point.x - view.bounds.minX, y: point.y - view.bounds.minY)
+        fallthrough
+      case .changed: callbacks?.changed(gesture.scale, start)
+      case .ended, .cancelled, .failed: callbacks?.ended()
+      default: break
+      }
+    }
+  }
+
+  func makeUIView(context: Context) -> Probe {
+    let probe = Probe()
+    probe.isUserInteractionEnabled = false
+    return probe
+  }
+
+  func updateUIView(_ probe: Probe, context: Context) { probe.callbacks = self }
+  static func dismantleUIView(_ probe: Probe, coordinator: ()) {
+    probe.detach()
+    probe.callbacks = nil
   }
 }

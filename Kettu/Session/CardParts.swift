@@ -88,7 +88,7 @@ struct ChoiceStyle: ButtonStyle {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 10)
       .padding(.vertical, 9)
-      .choiceGround(selected: selected, dashed: dashed, pressed: configuration.isPressed)
+      .choiceGround(selected: selected, dashed: dashed, pressed: configuration.kettuRowPressed)
       .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
 }
@@ -174,8 +174,9 @@ struct AnswerButtons: View {
   let answer: (Answer) -> Void
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(spacing: 7) { buttons }
+    } narrow: {
       VStack(spacing: 7) { buttons }
     }
     .disabled(busy != nil)

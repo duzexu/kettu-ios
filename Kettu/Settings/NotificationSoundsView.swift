@@ -5,13 +5,13 @@ import SwiftUI
 /// system's or none. The theme's own sounds are used until one is picked. Pairing requests always use
 /// the system's.
 struct NotificationSoundsView: View {
-  @Environment(ThemeStore.self) private var themes
-  @State private var themeSounds = ThemeSoundManager.shared
+  @ObservedObject private var notifications = NotificationsModel.shared
+  @EnvironmentObject private var themes: ThemeStore
+  @ObservedObject private var themeSounds = ThemeSoundManager.shared
   @State private var playingScenario: KettuNotificationSoundScenario?
   @State private var previewTask: Task<Void, Never>?
 
   var body: some View {
-    let notifications = NotificationsModel.shared
     let _ = themeSounds.revision
     let _ = themes.generation
     let hasThemeSounds = themeSounds.hasAnyActiveThemeSound
@@ -80,8 +80,8 @@ struct NotificationSoundsView: View {
       .disabled(isMuted)
       .accessibilityLabel(
         isMuted
-          ? Text("\(String(localized: scenario.title)): Muted")
-          : Text("Preview sound for \(String(localized: scenario.title))"))
+          ? Text("\(scenario.title.string): Muted")
+          : Text("Preview sound for \(scenario.title.string)"))
     }
   }
 
@@ -164,7 +164,7 @@ struct NotificationSoundsView: View {
     }
     playingScenario = scenario
     previewTask = Task {
-      try? await Task.sleep(for: .milliseconds(durationMs))
+      try? await Task.kettuSleep(for: .milliseconds(durationMs))
       guard !Task.isCancelled else { return }
       if playingScenario == scenario {
         playingScenario = nil
@@ -181,7 +181,7 @@ struct NotificationSoundsView: View {
 }
 
 extension KettuNotificationSoundScenario {
-  var title: LocalizedStringResource {
+  var title: KettuTextResource {
     switch self {
     case .approval: "Needs approval / prompts"
     case .turnEnded: "Turn finished"

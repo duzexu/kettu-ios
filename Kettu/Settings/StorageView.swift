@@ -70,7 +70,7 @@ enum StoredPart: CaseIterable, Identifiable {
     case .lists:
       KeptCopies(
         folders: [FilesModel.storeFolder, ArtifactCache.defaultDiskRoot],
-        files: [.init(in: .cachesDirectory, prefix: ArtifactListCopy.filePrefix)])
+        files: [.init(in: .kettuCachesDirectory, prefix: ArtifactListCopy.filePrefix)])
     case .icons: KeptCopies(folders: [SiteIcons.folder])
     }
   }
@@ -91,7 +91,7 @@ enum StoredPart: CaseIterable, Identifiable {
 /// Storage: what this iPhone keeps as one figure and a bar by use, then a row per use with its size
 /// and Clear.
 struct StorageView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var sizes: [StoredPart: Int64] = [:]
   @State private var clearing: StoredPart?
   @State private var failure: String?

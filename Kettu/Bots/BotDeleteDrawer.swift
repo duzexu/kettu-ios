@@ -23,6 +23,10 @@ struct BotDeleteDrawer: View {
   }
 
   var body: some View {
+    observingProperties([host.$botRequests, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Delete Bot"))
       Form {
@@ -97,7 +101,7 @@ struct BotDeleteDrawer: View {
           }
 
           if let exportedFileURL {
-            ShareLink(item: exportedFileURL) {
+            KettuShareLink(item: exportedFileURL) {
               Label("Save \(exportedFileURL.lastPathComponent)", image: .share)
                 .foregroundStyle(Palette.primaryInk)
             }

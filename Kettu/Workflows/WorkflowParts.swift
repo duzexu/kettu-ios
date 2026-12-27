@@ -44,6 +44,10 @@ struct StepPickLabel: View {
   var chevron = true
 
   var body: some View {
+    observingReads { pickLabel }
+  }
+
+  @ViewBuilder private var pickLabel: some View {
     HStack(spacing: 5) {
       switch who {
       case .auto:
@@ -55,7 +59,7 @@ struct StepPickLabel: View {
       case .agent(let pick):
         let names = host.pickNames(pick)
         AgentMark(pick.agentId, size: 14)
-        let model = Text(verbatim: names.model ?? host.agentName(pick.agentId)).fontWeight(.medium).foregroundStyle(
+        let model = Text(verbatim: names.model ?? host.agentName(pick.agentId)).fontWeight(.medium).kettuTextColor(
           Palette.ink)
         if let effort = names.effort {
           Text("\(model) \(Text(verbatim: effort))").lineLimit(1)
@@ -215,7 +219,7 @@ struct WhoChain: View {
   let firstAgentId: String?
 
   var body: some View {
-    WrapLayout(spacing: 5, lineSpacing: 7) {
+    KettuFlow(spacing: 5, lineSpacing: 7) {
       ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
         HStack(spacing: 5) {
           if index > 0 {
@@ -226,6 +230,7 @@ struct WhoChain: View {
             Text(verbatim: workflow.shownName(step.id)).foregroundStyle(Palette.ink)
           }
         }
+        .kettuFlowItem()
       }
     }
     .font(.system(size: 14))
@@ -244,6 +249,7 @@ struct WhoChain: View {
 }
 
 /// Lays its children out in rows, wrapping to the next line when one is full.
+@available(iOS 16.0, *)
 struct WrapLayout: Layout {
   var spacing: CGFloat = 6
   var lineSpacing: CGFloat = 6

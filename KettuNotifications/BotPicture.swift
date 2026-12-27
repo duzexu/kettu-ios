@@ -8,7 +8,7 @@ nonisolated enum BotPicture {
 
   static func attachment(_ face: BotFace, mood: BotMood, in container: URL) -> UNNotificationAttachment? {
     guard let file = face.file(mood, oneColor: false),
-      let image = UIImage(contentsOfFile: BotFaces.folder(in: container).appending(path: file).path)
+      let image = UIImage(contentsOfFile: BotFaces.folder(in: container).kettuAppendingLocal(path: file).path)
     else { return nil }
     let bounds = CGRect(x: 0, y: 0, width: side, height: side)
     let format = UIGraphicsImageRendererFormat()
@@ -28,7 +28,7 @@ nonisolated enum BotPicture {
       image.draw(in: face.shape == .picture ? bounds : bounds.insetBy(dx: side * 0.1, dy: side * 0.1))
     }
     // The system moves the file into its own store.
-    let place = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
+    let place = FileManager.default.temporaryDirectory.kettuAppendingLocal(path: "\(UUID().uuidString).png")
     guard (try? data.write(to: place)) != nil else { return nil }
     return try? UNNotificationAttachment(identifier: "bot", url: place)
   }

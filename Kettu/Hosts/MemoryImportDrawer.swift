@@ -6,7 +6,7 @@ import SwiftUI
 /// when ticked here.
 struct MemoryImportDrawer: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   /// The sources unticked, by id.
   @State private var left: Set<String> = []
@@ -39,11 +39,15 @@ struct MemoryImportDrawer: View {
   }
 
   var body: some View {
+    observingProperties([memory.$overview, memory.$scan, memory.$scanError, host.$state]) { importContent }
+  }
+
+  @ViewBuilder private var importContent: some View {
     VStack(spacing: 0) {
       SetDrawerBar(title: Text("Import agents' memories"), subtitle: Text("The originals stay as they are"))
       Form { content }
         .deskForm()
-        .contentMargins(.bottom, 80, for: .scrollContent)
+        .kettuListMargin(.bottom, 80)
         .overlay(alignment: .bottom) {
           if memory.scan?.count ?? 0 > 0 {
             SetPickBar(

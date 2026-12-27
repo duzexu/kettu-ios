@@ -5,7 +5,7 @@ import SwiftUI
 /// are several. A Bot opens its main chat, a project unfolds its sessions, and the bar over the
 /// list picks the computer and leads to usage and search.
 struct HomeView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.inSplitLayout) private var inSplitLayout
   @AppStorage(HomeBotOrder.key) private var botOrder = ""
   @State private var runs = RunLines()
@@ -23,6 +23,18 @@ struct HomeView: View {
   private var hosts: [HostModel] { filtered.map { [$0] } ?? app.hosts }
 
   var body: some View {
+    observingProperties(
+      [board.changes, runs.changes, app.folds.changes]
+        + app.allHosts.flatMap {
+          [
+            $0.$info, $0.$account, $0.$refusedAccount, $0.$state, $0.$loaded, $0.$homeGroups, $0.$noProject,
+            $0.$reportsRunState,
+          ]
+        }
+    ) { observingReads { homePage } }
+  }
+
+  @ViewBuilder private var homePage: some View {
     let (app, hosts, botOrder) = (app, hosts, botOrder)
     let content = board.content(HomeBoard.Key(app, hosts: hosts, botOrder: botOrder)) {
       HomeContent.build(app, hosts: hosts, botOrder: botOrder)
@@ -38,7 +50,7 @@ struct HomeView: View {
       }
     }
     .tabTopBar(home: !app.hosts.isEmpty)
-    .onChange(of: app.hostFilter) { dragging = nil }
+    .kettuOnChange(of: app.hostFilter) { dragging = nil }
     .onAppear {
       onScreen = true
       board.setCovered(false)
@@ -54,7 +66,9 @@ struct HomeView: View {
       if onScreen { await runs.follow(followed) }
     }
     .sheet(isPresented: Binding(get: { app.cleaningBots }, set: { app.cleaningBots = $0 })) {
-      IdleBotsSheet(items: HostBot.idle(on: hosts))
+      observingReads {
+        IdleBotsSheet(items: HostBot.idle(on: hosts))
+      }
     }
     .fullScreenCover(isPresented: Binding(get: { app.selectingSessions }, set: { app.selectingSessions = $0 })) {
       SelectSessionsPage(hosts: hosts)
@@ -99,10 +113,10 @@ struct HomeView: View {
     }
     .environment(\.defaultMinListHeaderHeight, 0)
     .plainList()
-    .listSectionSpacing(0)
-    .contentMargins(.top, 0, for: .scrollContent)
-    .contentMargins(.bottom, 24, for: .scrollContent)
-    .onScrollPhaseChange { _, phase in board.setMoving(phase != .idle) }
+    .kettuContiguousSections()
+    .kettuListMargin(.top, 0)
+    .kettuListMargin(.bottom, 24)
+    .kettuScrollPhase { _, phase in board.setMoving(phase != .idle) }
   }
 
   // MARK: What stands above the list

@@ -24,7 +24,7 @@ struct BotChatView: View {
   var chatId: String = "main"
   var draftQuote: String? = nil
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @Environment(\.tabletWorkbench) private var tabletWorkbench
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -231,6 +231,10 @@ struct BotChatView: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let bot {
         let headerCtx = makeHeaderContext(bot: bot)
@@ -243,7 +247,7 @@ struct BotChatView: View {
             )
             .id("\(host.id)/\(sessionId)")
             .onAppear { applyQuoteIfNeeded(sessionId: sessionId) }
-            .onScrollGeometryChange(for: [Bool].self) { scroll in
+            .kettuScrollGeometry(for: [Bool].self) { scroll in
               // Up from the end by more than a glance; a thread that fits is always at its end.
               [
                 scroll.contentSize.height + scroll.contentInsets.bottom - scroll.visibleRect.maxY > 120,
@@ -257,10 +261,12 @@ struct BotChatView: View {
           }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-          VStack(spacing: 0) {
-            BotChatHeader(bot: bot, host: host, line: headline(bot), state: header, open: headerCtx.onOpenAbout)
-              .zIndex(1)
-            if bot.paused, host.state.isConnected { pausedBar(bot).underBotHeader() }
+          observingReads {
+            VStack(spacing: 0) {
+              BotChatHeader(bot: bot, host: host, line: headline(bot), state: header, open: headerCtx.onOpenAbout)
+                .zIndex(1)
+              if bot.paused, host.state.isConnected { pausedBar(bot).underBotHeader() }
+            }
           }
         }
         .environment(\.botHeader, header)
@@ -271,7 +277,7 @@ struct BotChatView: View {
           header.setTyping(false)
         }
       } else {
-        ContentUnavailableView(
+        KettuUnavailableView(
           "Bot not found",
           image: .bot,
           description: Text("This Bot was removed or its computer is not available.")
@@ -281,26 +287,28 @@ struct BotChatView: View {
       }
     }
     .drawer(isPresented: $showPausedCalls) {
-      if let bot { BotPausedCallsDrawer(bot: bot) }
+      observingReads {
+        if let bot { BotPausedCallsDrawer(bot: bot) }
+      }
     }
     .drawer(isPresented: $showArchived) {
       BotArchivedChatsDrawer(host: host, botId: botId) { switchToChat($0) }
     }
     .drawer(isPresented: $showQuickDispatch) {
-      if let bot { BotJobDrawer(host: host, bot: bot) }
+      observingReads {
+        if let bot { BotJobDrawer(host: host, bot: bot) }
+      }
     }
-    .alert(
+    .kettuNameAlert(
       "Rename chat",
-      isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } })
+      isPresented: Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }),
+      text: $renameDraft, placeholder: "Chat title", confirm: "Save",
+      verbatimInput: false, cancel: { renameTarget = nil }
     ) {
-      TextField("Chat title", text: $renameDraft)
-      Button("Cancel", role: .cancel) { renameTarget = nil }
-      Button("Save") {
-        if let target = renameTarget, let bot {
-          let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-          renameTarget = nil
-          if !title.isEmpty { renameCurrentChat(target, bot: bot, title: title) }
-        }
+      if let target = renameTarget, let bot {
+        let title = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        renameTarget = nil
+        if !title.isEmpty { renameCurrentChat(target, bot: bot, title: title) }
       }
     }
     .alert(
@@ -342,12 +350,12 @@ struct BotChatView: View {
         firstFocused = true
       }
     }
-    .onChange(of: host.id, initial: true) { oldId, newId in
+    .kettuOnChange(of: host.id, initial: true) { oldId, newId in
       if oldId != newId {
         switchToChat(chatId)
       }
     }
-    .onChange(of: resolvedSessionId, initial: true) { _, sid in
+    .kettuOnChange(of: resolvedSessionId, initial: true) { _, sid in
       if let sid, !sid.isEmpty {
         if bot?.chat(id: currentChatId)?.sessionId?.isEmpty == false {
           seenPopulatedChatId = currentChatId
@@ -355,26 +363,26 @@ struct BotChatView: View {
       }
     }
     .trackBotVisibility(host: host, botId: botId, chatSessionId: resolvedSessionId)
-    .onChange(of: dockWaitingWorkItems.map(\.id)) { old, new in
+    .kettuOnChange(of: dockWaitingWorkItems.map(\.id)) { old, new in
       if new.contains(where: { !old.contains($0) }) || new.isEmpty {
         messageInstead = false
       }
     }
-    .onChange(of: host.state.isConnected) { _, isConnected in
+    .kettuOnChange(of: host.state.isConnected) { _, isConnected in
       if !isConnected { choosingFirstModel = false }
     }
-    .onChange(of: shouldShowApprovalDock) { _, shown in
+    .kettuOnChange(of: shouldShowApprovalDock) { _, shown in
       if shown { choosingFirstModel = false }
     }
-    .onChange(of: botId) {
+    .kettuOnChange(of: botId) {
       switchToChat(chatId)
     }
-    .onChange(of: chatId) { _, next in
+    .kettuOnChange(of: chatId) { _, next in
       if currentChatId != next {
         switchToChat(next)
       }
     }
-    .onChange(of: currentFirstMessageTarget) { _, next in
+    .kettuOnChange(of: currentFirstMessageTarget) { _, next in
       firstSendState.syncTarget(to: next)
       moveFirstDraft(to: next)
     }
@@ -382,13 +390,13 @@ struct BotChatView: View {
     .attachmentPickers(
       activeFirstAttachments, photos: $firstChoosingPhotos, camera: $firstTakingPhoto, files: $firstChoosingFiles
     )
-    .onChange(of: firstChoosingPhotos) { wasOpen, open in
+    .kettuOnChange(of: firstChoosingPhotos) { wasOpen, open in
       if wasOpen && !open { firstKeyboard.scheduleReconcileAfterModalDismiss() }
     }
-    .onChange(of: firstTakingPhoto) { wasOpen, open in
+    .kettuOnChange(of: firstTakingPhoto) { wasOpen, open in
       if wasOpen && !open { firstKeyboard.scheduleReconcileAfterModalDismiss() }
     }
-    .onChange(of: firstChoosingFiles) { wasOpen, open in
+    .kettuOnChange(of: firstChoosingFiles) { wasOpen, open in
       if wasOpen && !open { firstKeyboard.scheduleReconcileAfterModalDismiss() }
     }
   }
@@ -708,7 +716,7 @@ struct BotChatView: View {
 
   private func emptyChatView(_ bot: BotView) -> some View {
     let headerCtx = makeHeaderContext(bot: bot)
-    return ScrollView {
+    return FittingScrollView {
       VStack(alignment: .leading, spacing: 0) {
         if isDefaultChat {
           Text(
@@ -736,15 +744,14 @@ struct BotChatView: View {
       .frame(minHeight: emptyHeight, alignment: .top)
       .frame(maxWidth: .infinity)
     }
-    .scrollBounceBehavior(.basedOnSize)
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.size.height
     } action: { next in
       if GeometrySafety.valueChangedMeaningfully(from: emptyHeight, to: next) { emptyHeight = next }
     }
     // 底部使用自管键盘垫高底栏，采用滚动即收起键盘并在拖拽开始时兜底释放焦点。
-    .scrollDismissesKeyboard(.immediately)
-    .onScrollPhaseChange { oldPhase, phase in
+    .kettuFittingKeyboardDismissal(immediately: true)
+    .kettuScrollPhase { oldPhase, phase in
       if oldPhase != .interacting && phase == .interacting {
         firstKeyboard.dismissKeyboard()
       }
@@ -752,28 +759,30 @@ struct BotChatView: View {
     }
     .background { Palette.app.ignoresSafeArea() }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      KeyboardSafeBottomBar(observer: firstKeyboard) {
-        Group {
-          if shouldShowApprovalDock {
-            approvalDock
-              .transition(.move(edge: .bottom).combined(with: .opacity))
-          } else {
-            firstComposerStack(bot, header: headerCtx)
+      observingReads {
+        KeyboardSafeBottomBar(observer: firstKeyboard) {
+          Group {
+            if shouldShowApprovalDock {
+              approvalDock
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+              firstComposerStack(bot, header: headerCtx)
+            }
           }
+          .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
       }
-      .frame(maxWidth: .infinity)
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
     .background { KeyboardInsetAnchor(observer: firstKeyboard).ignoresSafeArea() }
     .navigationBarTitleDisplayMode(.inline)
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
     .toolbar {
       ToolbarItem(placement: .principal) {
         BotNavTitleView(context: headerCtx)
       }
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         BotNavTrailingActions(context: headerCtx)
       }
     }
@@ -962,13 +971,15 @@ struct BotChatView: View {
           .padding(.horizontal, 18)
           .padding(.bottom, 6)
       }
-      firstMessageComposer(
-        bot,
-        header: header,
-        commands: commands,
-        activeSlash: activeSlash,
-        slashMatches: matches
-      )
+      observingProperties([activeFirstAttachments?.$items]) {
+        firstMessageComposer(
+          bot,
+          header: header,
+          commands: commands,
+          activeSlash: activeSlash,
+          slashMatches: matches
+        )
+      }
       .zIndex(1)
     }
     .keyboardAway(while: choosingFirstModel, focused: $firstFocused)
@@ -1017,7 +1028,7 @@ struct BotChatView: View {
     let hasAttachments = !(attachments?.isEmpty ?? true)
     let attachmentsReady = attachments?.isReady ?? true
     let canSend = (!trimmed.isEmpty || hasAttachments) && attachmentsReady && !sendingFirst && connected
-    let placeholderText: LocalizedStringResource =
+    let placeholderText: KettuTextResource =
       "Message \(bot.name)…"
     let agentId = firstAgentId(for: bot)
     let options = firstOptions(for: bot)
@@ -1054,15 +1065,15 @@ struct BotChatView: View {
               canSubmit: canSend,
               onSubmit: { sendFirstMessage(bot: bot, text: trimmed) }
             )
-            .onChange(of: firstDraft) { firstSlashHighlighted = 0 }
-            .onChange(of: SlashTriggerInput(text: firstDraft, caret: firstCaret)) { _, input in
+            .kettuOnChange(of: firstDraft) { firstSlashHighlighted = 0 }
+            .kettuOnChange(of: SlashTriggerInput(text: firstDraft, caret: firstCaret)) { _, input in
               syncFirstSlashPopover(text: input.text, caret: input.caret, commands: firstCommands(for: bot))
             }
           } else {
             Text("\(host.displayName) is offline")
+              .kettuReservedLines(2)
               .font(.callout)
               .foregroundStyle(Palette.faint)
-              .lineLimit(2, reservesSpace: true)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
@@ -1332,9 +1343,13 @@ private struct FirstDraftKeeper: ViewModifier {
   let keep: () -> Void
 
   func body(content: Content) -> some View {
+    observingProperties([attachments?.$items, attachments?.$surfaces]) { keepingDraft(content) }
+  }
+
+  @ViewBuilder private func keepingDraft(_ content: Content) -> some View {
     content
-      .onChange(of: text) { keep() }
-      .onChange(of: attachments?.saved.items) { keep() }
+      .kettuOnChange(of: text) { keep() }
+      .kettuOnChange(of: attachments?.saved.items) { keep() }
       .task(id: attachments.map(ObjectIdentifier.init)) { await attachments?.confirmRestored() }
   }
 }
@@ -1414,7 +1429,7 @@ struct WaitingBotWork: Identifiable {
 struct BotWorkApprovalDock: View {
   let items: [WaitingBotWork]
   @Binding var selectedId: String?
-  let asks: PendingAsks
+  @ObservedObject var asks: PendingAsks
   /// 打开承接该上报请求的 Bot 对话页进行完整审批。
   let onOpenApprovalChat: (WaitingBotWork) -> Void
   /// 只读打开底层工作会话查看进度。
@@ -1431,6 +1446,10 @@ struct BotWorkApprovalDock: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if let item = current {
       let ask = item.approvalSessionId.flatMap {
         asks.ask(item.homeHost, $0, entryId: item.approvalEntryId)
@@ -1501,7 +1520,7 @@ struct BotWorkApprovalDock: View {
 
         HStack(spacing: 8) {
           if let reject {
-            Button("Deny", image: .close, action: reject.action)
+            Button("Deny", image: .close) { reject.action() }
               .buttonStyle(BotAnswerStyle(role: .decline, large: true))
           }
           if let approve {

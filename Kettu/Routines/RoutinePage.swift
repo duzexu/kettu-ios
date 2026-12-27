@@ -12,7 +12,7 @@ private enum RoutineSetup: String, Identifiable {
 struct RoutinePage: View {
   let host: HostModel
   let routineId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   /// The run picked on the strip; the latest when nil.
   @State private var picked: String?
@@ -28,6 +28,10 @@ struct RoutinePage: View {
   private var live: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([host.$state]) { observingReads { pageContent } }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     let routine = routine
     let waiting = routine.map { RoutineNeeds.waiting([(host, $0)]) } ?? []
     ScrollView {
@@ -60,17 +64,15 @@ struct RoutinePage: View {
     .deskGround()
     .kettuNavigationTitle(Text(verbatim: routine?.name ?? "")) { subtitle(routine) }
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if let routine {
-        ToolbarItem(placement: .topBarTrailing) {
-          PopButton(items: { menu(routine) }) { Image(icon: .more) }.accessibilityLabel("More")
-        }
+        PopButton(items: { menu(routine) }) { Image(icon: .more) }.accessibilityLabel("More")
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if let routine { bar(routine) }
     }
-    .navigationDestination(item: $setup) { page in
+    .kettuNavigationDestination(item: $setup) { page in
       if let routine {
         switch page {
         case .when: SchedulePage(store: store, host: host, routine: routine)
@@ -91,8 +93,8 @@ struct RoutinePage: View {
     .task(id: asks.key(RoutineNeeds.sources(waiting))) {
       await asks.refresh(RoutineNeeds.sources(waiting))
     }
-    .onChange(of: routine?.unseen) { markSeen() }
-    .onChange(of: routine?.activeRun?.id) { picked = nil }
+    .kettuOnChange(of: routine?.unseen) { markSeen() }
+    .kettuOnChange(of: routine?.activeRun?.id) { picked = nil }
     .deleteRoutineAlert($deleting, store: store) { dismiss() }
     .routineFailure(store)
     .textAlert(
@@ -143,7 +145,7 @@ struct RoutinePage: View {
           Toggle(isOn: Binding(get: { routine.enabled }, set: { save(.enabled($0)) })) {
             Text(routine.enabled ? "Turn off \(routine.name)" : "Turn on \(routine.name)")
           }
-          .labelsHidden()
+          .kettuToggleLabelsHidden()
           .toggleStyle(.soft)
           .disabled(!live || spent(routine))
         }
@@ -285,8 +287,9 @@ struct RoutinePage: View {
     if let detail = run.error?.detail ?? run.output, !detail.isEmpty {
       Text(TaskText.inline(detail)).lineLimit(8).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
     }
-    ViewThatFits(in: .horizontal) {
+    KettuHorizontalFit {
       HStack(spacing: 8) { failedActions(routine, run) }
+    } narrow: {
       VStack(spacing: 8) { failedActions(routine, run) }
     }
     .padding(.top, 13)
@@ -472,11 +475,15 @@ struct RoutinePage: View {
 
 /// Where a routine runs and with which agent.
 private struct RoutineWherePage: View {
-  let store: RoutinesStore
+  @ObservedObject var store: RoutinesStore
   let host: HostModel
   let routineId: String
 
   var body: some View {
+    observingProperties([host.$agentOptions, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let routine = store.routine(host.id, routineId) {
         Section {
@@ -506,11 +513,15 @@ private struct RoutineWherePage: View {
 
 /// What a routine's runs may do without asking, and for how long.
 private struct RoutineScopePage: View {
-  let store: RoutinesStore
+  @ObservedObject var store: RoutinesStore
   let host: HostModel
   let routineId: String
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let routine = store.routine(host.id, routineId) {
         Section {
@@ -537,7 +548,7 @@ private struct RoutineScopePage: View {
 
 /// What a routine's agent is told, saved as the page is left.
 private struct RoutinePromptPage: View {
-  let store: RoutinesStore
+  @ObservedObject var store: RoutinesStore
   let host: HostModel
   let routine: Routine
   @State private var text: String
@@ -551,12 +562,15 @@ private struct RoutinePromptPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
-        TextField("What should the agent do each time?", text: $text, axis: .vertical)
+        KettuMultilineField(Text("What should the agent do each time?"), text: $text, lines: 6...)
           .font(Typography.scaled(16, relativeTo: .callout))
           .lineSpacing(4)
-          .lineLimit(6...)
           .focused($focused)
           .disabled(!host.state.isConnected)
           .formRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
@@ -564,14 +578,18 @@ private struct RoutinePromptPage: View {
         FormFootnoteMark { Text("Sent as written each time the routine runs.") }
       }
     }
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
     .formPage(Text("What it is told"))
-    .toolbar {
+    .kettuToolbarItem(placement: .topBarTrailing) {
       if focused {
-        ToolbarItem(placement: .topBarTrailing) { Button("Done") { focused = false }.fontWeight(.medium) }
+        Button {
+          focused = false
+        } label: {
+          Text("Done").fontWeight(.medium)
+        }
       }
     }
-    .onChange(of: focused) { if !focused { save() } }
+    .kettuOnChange(of: focused) { if !focused { save() } }
     .onDisappear(perform: save)
   }
 
@@ -588,13 +606,17 @@ private struct RoutinePromptPage: View {
 
 /// Every run of a routine, newest first; one with a session opens it.
 private struct RoutineRunsPage: View {
-  let store: RoutinesStore
+  @ObservedObject var store: RoutinesStore
   let host: HostModel
   let routineId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var loading = false
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     ScrollView {
       LazyVStack(spacing: 0) {
         if let routine = store.routine(host.id, routineId) {
@@ -686,7 +708,7 @@ private struct RoutineRunsPage: View {
 
 /// A routine's schedule on a page of its own, from the routine's page: each valid change saves.
 struct SchedulePage: View {
-  let store: RoutinesStore
+  @ObservedObject var store: RoutinesStore
   let host: HostModel
   let routine: Routine
   @State private var schedule: Schedule
@@ -699,6 +721,10 @@ struct SchedulePage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         ScheduleEditor(schedule: $schedule)
@@ -718,7 +744,7 @@ struct SchedulePage: View {
       }
     }
     .formPage(Text("Schedule"))
-    .onChange(of: schedule) {
+    .kettuOnChange(of: schedule) {
       guard schedule != routine.schedule, schedule.problem(now: Date.now.timeIntervalSince1970 * 1000) == nil else {
         return
       }

@@ -11,6 +11,10 @@ struct UsageSettingsPage: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([host.$agents, host.$info, host.$state, host.admin.$settings]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let settings = host.admin.settings {
         Section {

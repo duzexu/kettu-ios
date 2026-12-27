@@ -2,8 +2,39 @@ import KettuKit
 import SwiftUI
 import UIKit
 
+/// SwiftUI List uses a table on iOS 15 and a collection view from iOS 16.
+/// Both must go through the same live row checks before scrolling.
+private protocol ThreadListBacking: UIScrollView {
+  var hasUncommittedUpdates: Bool { get }
+  var hasListDataSource: Bool { get }
+  var numberOfSections: Int { get }
+  func numberOfItems(inSection section: Int) -> Int
+  func scrollToItem(at indexPath: IndexPath, at position: UICollectionView.ScrollPosition, animated: Bool)
+}
+
+extension UICollectionView: ThreadListBacking {
+  fileprivate var hasListDataSource: Bool { dataSource != nil }
+}
+
+extension UITableView: ThreadListBacking {
+  fileprivate var hasListDataSource: Bool { dataSource != nil }
+
+  fileprivate func numberOfItems(inSection section: Int) -> Int { numberOfRows(inSection: section) }
+
+  fileprivate func scrollToItem(at indexPath: IndexPath, at position: UICollectionView.ScrollPosition, animated: Bool) {
+    let alignment: UITableView.ScrollPosition =
+      position.contains(.top) ? .top : position.contains(.bottom) ? .bottom : .middle
+    scrollToRow(at: indexPath, at: alignment, animated: animated)
+  }
+}
+
+private func threadList(in view: UIView) -> (any ThreadListBacking)? {
+  if #available(iOS 16.0, *) { return view as? UICollectionView }
+  return view as? UITableView
+}
+
 /// Drives `SessionScreen`'s conversation `List` scroll position directly through the backing
-/// `UICollectionView` outside SwiftUI's `UpdateCycle`, guarding every scroll against detached
+/// list outside SwiftUI's `UpdateCycle`, guarding every scroll against detached
 /// windows, zero bounds, uncommitted batch updates, and stale out-of-bounds index paths.
 ///
 /// Replacing `ScrollViewReader` + `ScrollViewProxy.scrollTo(_:anchor:)` on `List` avoids
@@ -25,17 +56,17 @@ final class ThreadListScroller {
   private static let maxRetries = 8
   /// A thread that just opened may be drawn before its list is there.
   private static let maxLandingRetries = 40
-  private static let retryInterval = Duration.milliseconds(16)
+  private static let retryInterval = KettuDuration.milliseconds(16)
   /// 首段跳底动画等待分片（6 × 60ms = 360ms），既覆盖系统动画时长，也能在用户触屏时快速让位。
   private static let animationWaitSteps = 6
-  private static let animationWaitSlice = Duration.milliseconds(60)
+  private static let animationWaitSlice = KettuDuration.milliseconds(60)
   /// 落地贴底收敛参数：处理下方自调整高度 cell 撑高 contentSize 与流式输出新增行。
   private static let maxSettlePasses = 12
-  private static let settleInterval = Duration.milliseconds(40)
+  private static let settleInterval = KettuDuration.milliseconds(40)
   private static let settleTolerance: Double = 2
   private static let requiredSettledChecks = 2
 
-  private weak var collectionView: UICollectionView?
+  private weak var listView: (any ThreadListBacking)?
   private weak var containerProbeView: UIView?
   private var requestGeneration: UInt64 = 0
   private var pendingRequest: Request?
@@ -46,11 +77,11 @@ final class ThreadListScroller {
     pendingTask = nil
   }
 
-  /// 记录会话 `List` 底层 `UICollectionView`（来自行内探测视图的直接祖先链）。
-  /// 绝不在 UIKit 视图层级回调中同步触发滚动或修改 SwiftUI 状态。
-  func attach(_ collectionView: UICollectionView) {
-    let changed = self.collectionView !== collectionView
-    self.collectionView = collectionView
+  /// Attach the ancestor list found by a sentinel row.
+  /// Defer scrolling until UIKit has finished updating the hierarchy.
+  fileprivate func attach(_ listView: any ThreadListBacking) {
+    let changed = self.listView !== listView
+    self.listView = listView
     if changed, let request = pendingRequest {
       schedule(generation: request.generation)
     }
@@ -59,8 +90,8 @@ final class ThreadListScroller {
   /// 记录挂在 `List` 背景上的常驻容器探测视图，作为哨兵行未入屏或 `List` 重建时的兜底定位锚点。
   func attachContainerProbe(_ view: UIView) {
     containerProbeView = view
-    guard collectionView == nil || collectionView?.window == nil else { return }
-    if resolveLiveCollectionView() != nil, let request = pendingRequest {
+    guard listView == nil || listView?.window == nil else { return }
+    if resolveLiveList() != nil, let request = pendingRequest {
       schedule(generation: request.generation)
     }
   }
@@ -69,7 +100,7 @@ final class ThreadListScroller {
   /// stands: SwiftUI's own reading of it stops for a moment after rows are put above. False while the
   /// list is not in a window, as behind another page.
   func isNearTop(_ screens: CGFloat) -> Bool {
-    guard let list = resolveLiveCollectionView() else { return false }
+    guard let list = resolveLiveList() else { return false }
     return list.contentOffset.y + list.adjustedContentInset.top < list.bounds.height * screens
   }
 
@@ -162,7 +193,7 @@ final class ThreadListScroller {
   }
 
   private func execute(generation: UInt64) async {
-    // 始终先跳出当前 SwiftUI UpdateCycle / 布局回合，再读取 UICollectionView 状态或触发滚动。
+    // Read the list and scroll only after the current SwiftUI update.
     await Task.yield()
 
     let retries = pendingRequest?.settle == true ? Self.maxLandingRetries : Self.maxRetries
@@ -184,34 +215,34 @@ final class ThreadListScroller {
       }
 
       let remainingRetries = retries - attempt
-      guard let collectionView = resolveLiveCollectionView() else {
+      guard let listView = resolveLiveList() else {
         if remainingRetries > 0 {
-          try? await Task.sleep(for: Self.retryInterval)
+          try? await Task.kettuSleep(for: Self.retryInterval)
           continue
         }
         clearIfCurrent(generation)
         return
       }
 
-      if request.stopIfUserDragging, collectionView.isTracking || collectionView.isDragging {
+      if request.stopIfUserDragging, listView.isTracking || listView.isDragging {
         clearIfCurrent(generation)
         return
       }
 
-      let bounds = collectionView.bounds
+      let bounds = listView.bounds
       let hasNonZeroBounds =
         bounds.width.isFinite && bounds.height.isFinite && bounds.width > 0 && bounds.height > 0
-      let hasWindow = collectionView.window != nil
-      let hasUncommittedUpdates = collectionView.hasUncommittedUpdates
+      let hasWindow = listView.window != nil
+      let hasUncommittedUpdates = listView.hasUncommittedUpdates
 
       let sectionItemCounts: [Int]
-      if hasWindow, hasNonZeroBounds, !hasUncommittedUpdates, collectionView.dataSource != nil {
-        let sectionCount = collectionView.numberOfSections
+      if hasWindow, hasNonZeroBounds, !hasUncommittedUpdates, listView.hasListDataSource {
+        let sectionCount = listView.numberOfSections
         var counts: [Int] = []
         counts.reserveCapacity(max(0, sectionCount))
         if sectionCount > 0 {
           for section in 0..<sectionCount {
-            counts.append(collectionView.numberOfItems(inSection: section))
+            counts.append(listView.numberOfItems(inSection: section))
           }
         }
         sectionItemCounts = counts
@@ -231,12 +262,12 @@ final class ThreadListScroller {
         switch target {
         case .bottom:
           // 等待首帧布局产出有效的 contentSize，避免过早算出 0 高度导致未滚动。
-          let contentHeight = collectionView.contentSize.height
+          let contentHeight = listView.contentSize.height
           if (!contentHeight.isFinite || contentHeight <= 0), remainingRetries > 0 {
-            try? await Task.sleep(for: Self.retryInterval)
+            try? await Task.kettuSleep(for: Self.retryInterval)
             continue
           }
-          scrollCollectionToBottom(collectionView, animated: request.animated)
+          scrollListToBottom(listView, animated: request.animated)
           if request.settle {
             await settleToBottom(
               generation: generation,
@@ -250,17 +281,17 @@ final class ThreadListScroller {
         case .item:
           clearIfCurrent(generation)
           // Final defensive guard directly before UIKit's bounds assertion.
-          guard collectionView.window != nil,
-            !collectionView.hasUncommittedUpdates,
-            collectionView.dataSource != nil,
+          guard listView.window != nil,
+            !listView.hasUncommittedUpdates,
+            listView.hasListDataSource,
             section >= 0,
-            section < collectionView.numberOfSections,
+            section < listView.numberOfSections,
             item >= 0,
-            item < collectionView.numberOfItems(inSection: section)
+            item < listView.numberOfItems(inSection: section)
           else {
             return
           }
-          collectionView.scrollToItem(
+          listView.scrollToItem(
             at: IndexPath(item: item, section: section),
             at: request.position,
             animated: request.animated
@@ -269,7 +300,7 @@ final class ThreadListScroller {
         }
 
       case .retry:
-        try? await Task.sleep(for: Self.retryInterval)
+        try? await Task.kettuSleep(for: Self.retryInterval)
 
       case .drop:
         clearIfCurrent(generation)
@@ -282,23 +313,23 @@ final class ThreadListScroller {
 
   /// 直接使用与 `ThreadOutlineScroll.toEnd` 完全一致的底部偏移公式驱动 `setContentOffset`，
   /// 规避 `scrollToItem` 在 0pt/估算高度尾行与底部 `safeAreaInset` 下的欠滚或无响应问题。
-  private func scrollCollectionToBottom(_ collectionView: UICollectionView, animated: Bool) {
+  private func scrollListToBottom(_ listView: UIScrollView, animated: Bool) {
     let targetY = CGFloat(
       ThreadListScrollPlan.bottomContentOffsetY(
-        contentHeight: Double(collectionView.contentSize.height),
-        boundsHeight: Double(collectionView.bounds.height),
-        topInset: Double(collectionView.adjustedContentInset.top),
-        bottomInset: Double(collectionView.adjustedContentInset.bottom)
+        contentHeight: Double(listView.contentSize.height),
+        boundsHeight: Double(listView.bounds.height),
+        topInset: Double(listView.adjustedContentInset.top),
+        bottomInset: Double(listView.adjustedContentInset.bottom)
       )
     )
     guard targetY.isFinite else { return }
     // 若列表正处于惯性减速，先刹停惯性再启动滚底，防止 UIKit 减速动画吞掉本次跳转。
-    if collectionView.isDecelerating {
-      collectionView.setContentOffset(collectionView.contentOffset, animated: false)
+    if listView.isDecelerating {
+      listView.setContentOffset(listView.contentOffset, animated: false)
     }
-    guard abs(targetY - collectionView.contentOffset.y) > 0.5 else { return }
-    collectionView.setContentOffset(
-      CGPoint(x: collectionView.contentOffset.x, y: targetY),
+    guard abs(targetY - listView.contentOffset.y) > 0.5 else { return }
+    listView.setContentOffset(
+      CGPoint(x: listView.contentOffset.x, y: targetY),
       animated: animated
     )
   }
@@ -312,18 +343,18 @@ final class ThreadListScroller {
   ) async {
     if initialAnimated {
       for _ in 0..<Self.animationWaitSteps {
-        try? await Task.sleep(for: Self.animationWaitSlice)
+        try? await Task.kettuSleep(for: Self.animationWaitSlice)
         guard !Task.isCancelled,
           generation == requestGeneration,
           request.onlyIf(),
-          let collectionView = resolveLiveCollectionView(),
-          !(collectionView.isTracking || collectionView.isDragging)
+          let listView = resolveLiveList(),
+          !(listView.isTracking || listView.isDragging)
         else {
           return
         }
       }
     } else {
-      try? await Task.sleep(for: Self.settleInterval)
+      try? await Task.kettuSleep(for: Self.settleInterval)
     }
 
     var settledChecks = 0
@@ -331,24 +362,24 @@ final class ThreadListScroller {
       guard !Task.isCancelled,
         generation == requestGeneration,
         request.onlyIf(),
-        let collectionView = resolveLiveCollectionView(),
-        collectionView.window != nil,
-        !(collectionView.isTracking || collectionView.isDragging)
+        let listView = resolveLiveList(),
+        listView.window != nil,
+        !(listView.isTracking || listView.isDragging)
       else {
         return
       }
 
-      if !collectionView.hasUncommittedUpdates {
+      if !listView.hasUncommittedUpdates {
         let remaining = ThreadListScrollPlan.remainingToBottom(
-          currentOffsetY: Double(collectionView.contentOffset.y),
-          contentHeight: Double(collectionView.contentSize.height),
-          boundsHeight: Double(collectionView.bounds.height),
-          topInset: Double(collectionView.adjustedContentInset.top),
-          bottomInset: Double(collectionView.adjustedContentInset.bottom)
+          currentOffsetY: Double(listView.contentOffset.y),
+          contentHeight: Double(listView.contentSize.height),
+          boundsHeight: Double(listView.bounds.height),
+          topInset: Double(listView.adjustedContentInset.top),
+          bottomInset: Double(listView.adjustedContentInset.bottom)
         )
         if remaining > Self.settleTolerance {
           settledChecks = 0
-          scrollCollectionToBottom(collectionView, animated: false)
+          scrollListToBottom(listView, animated: false)
         } else {
           settledChecks += 1
           if settledChecks >= Self.requiredSettledChecks {
@@ -357,22 +388,22 @@ final class ThreadListScroller {
         }
       }
 
-      try? await Task.sleep(for: Self.settleInterval)
+      try? await Task.kettuSleep(for: Self.settleInterval)
     }
   }
 
-  /// 返回当前仍在窗口中的宿主 `UICollectionView`；若引用丢失或已离屏，则通过常驻容器探测视图自动重绑。
-  private func resolveLiveCollectionView() -> UICollectionView? {
-    if let collectionView, collectionView.window != nil {
-      return collectionView
+  /// Rebind through the container probe if the list was detached or replaced.
+  private func resolveLiveList() -> (any ThreadListBacking)? {
+    if let listView, listView.window != nil {
+      return listView
     }
     guard let probe = containerProbeView, let window = probe.window else {
       return nil
     }
     let probeFrame = probe.convert(probe.bounds, to: window)
     let localRoot = searchRoot(for: probe, in: window)
-    if let matched = findMatchingCollectionView(in: localRoot, window: window, probeFrame: probeFrame) {
-      self.collectionView = matched
+    if let matched = findMatchingList(in: localRoot, window: window, probeFrame: probeFrame) {
+      self.listView = matched
       return matched
     }
     // Never the whole window: during a push or a pop the page under this one has a list of the same
@@ -396,17 +427,17 @@ final class ThreadListScroller {
     return window
   }
 
-  private func findMatchingCollectionView(
+  private func findMatchingList(
     in root: UIView,
     window: UIWindow,
     probeFrame: CGRect
-  ) -> UICollectionView? {
-    var candidates: [UICollectionView] = []
+  ) -> (any ThreadListBacking)? {
+    var candidates: [any ThreadListBacking] = []
     var stack: [UIView] = [root]
     while let current = stack.popLast() {
       if current.isHidden || current.alpha <= 0.01 { continue }
-      if let collectionView = current as? UICollectionView, collectionView.window === window {
-        candidates.append(collectionView)
+      if let listView = threadList(in: current), listView.window === window {
+        candidates.append(listView)
       }
       stack.append(contentsOf: current.subviews)
     }
@@ -432,7 +463,7 @@ final class ThreadListScroller {
 }
 
 /// Non-interactive probe placed inside conversation `List` sentinel rows so `ThreadListScroller`
-/// captures the exact ancestor `UICollectionView` backing this `SessionScreen` (never a sibling
+/// captures the exact ancestor list backing this `SessionScreen` (never a sibling
 /// sidebar `List` in split view).
 struct ThreadListProbe: UIViewRepresentable {
   let scroller: ThreadListScroller
@@ -467,8 +498,8 @@ struct ThreadListProbe: UIViewRepresentable {
       guard let scroller else { return }
       var candidate = superview
       while let view = candidate {
-        if let collectionView = view as? UICollectionView {
-          scroller.attach(collectionView)
+        if let listView = threadList(in: view) {
+          scroller.attach(listView)
           return
         }
         candidate = view.superview
@@ -477,8 +508,7 @@ struct ThreadListProbe: UIViewRepresentable {
   }
 }
 
-/// 挂在会话 `List` 背景层的常驻非交互探测视图：即便顶部/底部哨兵行未入屏或 `List` 重建，
-/// 也能通过窗口几何匹配可靠找回当前会话对应的 `UICollectionView`。
+/// Locate the conversation list even when both sentinel rows are offscreen.
 struct ThreadListContainerProbe: UIViewRepresentable {
   let scroller: ThreadListScroller
 

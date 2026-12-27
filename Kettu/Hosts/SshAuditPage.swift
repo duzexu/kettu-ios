@@ -40,6 +40,10 @@ struct SshAuditPage: View {
   }
 
   var body: some View {
+    observingProperties([model.$snapshot, model.$records, host.$info, host.$state]) { auditContent }
+  }
+
+  @ViewBuilder private var auditContent: some View {
     let list = (records ?? []).filter { record in chosen.map(record.servers.contains) ?? true }
     Form {
       Section {
@@ -73,7 +77,7 @@ struct SshAuditPage: View {
     .formPage(Text("Audit log"), subtitle: Text("SSH · \(host.displayName)"))
     .searchable(text: $query, prompt: Text("Search commands"))
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      KettuTrailingIcon {
         Button {
           Task { await export() }
         } label: {
@@ -85,24 +89,23 @@ struct SshAuditPage: View {
     }
     .refreshable { await load() }
     .task(id: query) {
-      if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+      if !query.isEmpty { try? await Task.kettuSleep(for: .milliseconds(300)) }
       guard !Task.isCancelled else { return }
       await load()
     }
     .drawer(item: $shown) { SshAuditDrawer(record: $0, host: host) }
-    .sheet(item: $file) { ActivityShareSheet(url: $0.url).presentationDetents([.medium, .large]) }
+    .sheet(item: $file) { ActivityShareSheet(url: $0.url).kettuSheetSizes(includesMedium: true) }
     .failureAlert($failure)
   }
 
   private var chips: some View {
-    ScrollView(.horizontal) {
+    KettuHorizontalScroll {
       HStack(spacing: 8) {
         chip(Text("All servers"), nil)
         ForEach(model.servers) { chip(Text(verbatim: $0.title), $0.alias) }
       }
       .padding(.horizontal, 16)
     }
-    .scrollIndicators(.hidden)
     .padding(.horizontal, -16)
   }
 
@@ -225,11 +228,15 @@ private struct SshAuditDrawer: View {
   @Environment(\.putAway) private var putAway
 
   var body: some View {
+    observingProperties([host.$summaries]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text(verbatim: record.action.label)) {
         GlassButton(.copy, label: "Copy") { UIPasteboard.general.string = SshAuditRow.what(record) }
       }
-      ScrollView {
+      FittingScrollView {
         Text(verbatim: SshAuditRow.what(record))
           .font(
             SshAuditRow.isCode(record)
@@ -265,7 +272,6 @@ private struct SshAuditDrawer: View {
           SessionLinkButton(host: host, sessionId: record.sessionId).padding(16)
         }
       }
-      .scrollBounceBehavior(.basedOnSize)
     }
     .drawerHeight(.fit)
   }
@@ -275,7 +281,7 @@ private struct SshAuditDrawer: View {
 private struct SessionLinkButton: View {
   let host: HostModel
   let sessionId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
 
   var body: some View {

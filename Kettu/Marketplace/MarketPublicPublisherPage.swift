@@ -4,7 +4,7 @@ import SwiftUI
 /// Public publisher page for both `@handle` cloud publishers (fetched via `market.community(publisher:)`)
 /// and built-in catalog publishers such as GitHub, Anthropic or Linear.
 struct MarketPublicPublisherPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   /// Cloud publisher handle without `@`, or nil for a catalog-only publisher.
   let handle: String?
   let displayName: String
@@ -90,15 +90,13 @@ struct MarketPublicPublisherPage: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, -10, for: .scrollContent)
+    .kettuListMargin(.top, -10)
     .navigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingIcon {
       if let shareURL = publicURL {
-        ToolbarItem(placement: .topBarTrailing) {
-          ShareLink(item: shareURL) { Image(icon: .share) }
-            .accessibilityLabel(Text("Share publisher"))
-        }
+        KettuShareLink(item: shareURL) { Image(icon: .share) }
+          .accessibilityLabel(Text("Share publisher"))
       }
     }
     .modifier(MarketSheetPresenter(open: $open))
@@ -186,7 +184,7 @@ struct MarketPublicPublisherPage: View {
       .padding(.horizontal, 16)
     }
     .marketEdgeRow()
-    .sensoryFeedback(.selection, trigger: filter)
+    .kettuSensoryFeedback(.selection, trigger: filter)
   }
 
   private var publicURL: URL? {

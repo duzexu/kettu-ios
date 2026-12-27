@@ -3,19 +3,21 @@ import Observation
 import SwiftUI
 import os
 
+@available(iOS 17.0, *)
+extension HostLoadModel: Observable {}
+
 /// A host's load while something on screen follows it: the latest reading and the ones since the
 /// watch began, kept only in memory. The watch's lease is renewed while anything follows, and it
 /// ends, with what it read, soon after the last one leaves.
-@Observable
 final class HostLoadModel {
   /// The latest reading, while something follows the host.
-  private(set) var live: LiveLoad?
+  @KettuTracked private(set) var live: LiveLoad? = nil
 
-  @ObservationIgnored private unowned let host: HostModel
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var renewing: Task<Void, Never>?
-  @ObservationIgnored private var releasing: Task<Void, Never>?
-  @ObservationIgnored private var warned = false
+  private unowned let host: HostModel
+  private var followers = 0
+  private var renewing: Task<Void, Never>?
+  private var releasing: Task<Void, Never>?
+  private var warned = false
 
   init(host: HostModel) {
     self.host = host
@@ -37,18 +39,18 @@ final class HostLoadModel {
     if renewing == nil {
       renewing = Task { [weak self] in
         while !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(HostLoadProtocol.renew))
+          try? await Task.kettuSleep(for: .seconds(HostLoadProtocol.renew))
           guard !Task.isCancelled else { return }
           self?.ask()
         }
       }
     }
-    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    while !Task.isCancelled { try? await Task.kettuSleep(for: .seconds(3600)) }
     followers -= 1
     guard followers == 0 else { return }
     // A page that replaces another starts following before the one it covers stops.
     releasing = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(1))
+      try? await Task.kettuSleep(for: .seconds(1))
       guard !Task.isCancelled else { return }
       self?.release()
     }
@@ -127,6 +129,10 @@ private struct FollowsLoad: ViewModifier {
   @Environment(\.scenePhase) private var phase
 
   func body(content: Content) -> some View {
+    observingProperties([host.$state, host.$features]) { followContent(content) }
+  }
+
+  @ViewBuilder private func followContent(_ content: Content) -> some View {
     let on = phase == .active && host.state.isConnected && host.load.offered
     content.task(id: on) {
       guard on else { return }

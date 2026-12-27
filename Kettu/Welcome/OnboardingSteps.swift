@@ -22,6 +22,7 @@ func onboardingStageHeight(_ design: CGFloat, in proxy: GeometryProxy) -> CGFloa
 /// A step under the stage: its progress, title and lead, its own content, scrolling when it must,
 /// and its buttons at the bottom, within the thumb's reach.
 struct OnboardingContent<Content: View, Actions: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   var progress: (Int, Int)?
   let title: Text
   var lead: Text?
@@ -30,7 +31,7 @@ struct OnboardingContent<Content: View, Actions: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      ScrollView {
+      FittingScrollView {
         VStack(alignment: .leading, spacing: 0) {
           if let progress {
             OnboardingProgress(at: progress.0, count: progress.1).padding(.bottom, 14)
@@ -38,13 +39,13 @@ struct OnboardingContent<Content: View, Actions: View>: View {
           title
             .font(Typography.prose(31, relativeTo: .title))
             .tracking(-0.47)
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(surfaceColors.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
           if let lead {
             lead
               .font(Typography.scaled(16, relativeTo: .callout))
-              .foregroundStyle(Palette.ink2)
+              .foregroundStyle(surfaceColors.ink2)
               .lineSpacing(3.5)
               .fixedSize(horizontal: false, vertical: true)
               .padding(.top, 9)
@@ -57,7 +58,6 @@ struct OnboardingContent<Content: View, Actions: View>: View {
         .frame(maxWidth: 560, alignment: .leading)
         .frame(maxWidth: .infinity)
       }
-      .scrollBounceBehavior(.basedOnSize)
       VStack(spacing: 6) { actions }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -75,6 +75,7 @@ extension OnboardingContent where Content == EmptyView {
 
 /// The steps as dots, the current one long and dark, with "2 of 4" beside them.
 struct OnboardingProgress: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let at: Int
   let count: Int
 
@@ -83,12 +84,13 @@ struct OnboardingProgress: View {
       HStack(spacing: 4) {
         ForEach(1...count, id: \.self) { index in
           Capsule()
-            .fill(index == at ? Palette.ink : Palette.lineStrong)
+            .fill(index == at ? surfaceColors.ink : surfaceColors.lineStrong)
             .frame(width: index == at ? 16 : 6, height: 6)
         }
       }
       .accessibilityHidden(true)
-      Text("Onboarding step \(at) of \(count)").font(.system(size: 13).monospacedDigit()).foregroundStyle(Palette.ink3)
+      Text("Onboarding step \(at) of \(count)").font(.system(size: 13).monospacedDigit()).foregroundStyle(
+        surfaceColors.ink3)
     }
   }
 }
@@ -124,6 +126,7 @@ struct OnboardingFine: View {
 
 /// A line icon on a small tile tinted in the color of the way it belongs to.
 struct OnboardingPointIcon: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   enum Tone { case fox, snow, gray }
   let icon: ImageResource
   var tone: Tone = .gray
@@ -132,7 +135,9 @@ struct OnboardingPointIcon: View {
   var body: some View {
     Image(icon: icon)
       .font(.system(size: size * 0.66))
-      .foregroundStyle(tone == .fox ? OnboardingInk.foxIcon : tone == .snow ? OnboardingInk.snowIcon : Palette.ink2)
+      .foregroundStyle(
+        tone == .fox ? OnboardingInk.foxIcon : tone == .snow ? OnboardingInk.snowIcon : surfaceColors.ink2
+      )
       .frame(width: size, height: size)
       .background(
         tone == .fox ? OnboardingInk.foxTile : tone == .snow ? OnboardingInk.snowTile : OnboardingInk.grayTile,
@@ -380,7 +385,7 @@ private struct OnboardingRadio: View {
 struct OnboardingSignIn: View {
   let progress: (Int, Int)
   let signIn: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     OnboardingContent(
@@ -402,7 +407,7 @@ struct OnboardingDeviceLimit: View {
   let progress: (Int, Int)
   let signIn: () -> Void
   let useLocal: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.openURL) private var openURL
 
   var body: some View {
@@ -455,7 +460,7 @@ struct OnboardingComputers: View {
   let signedOut: () -> Void
   let next: () -> Void
   let skip: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   /// Every computer of the account with its state; nil until read.
   @State private var computers: [AccountComputer]?
   @State private var failed = false
@@ -463,6 +468,10 @@ struct OnboardingComputers: View {
   @State private var notAdded: AccountPairingAlert?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     OnboardingContent(progress: progress, title: Text("Add your computers"), lead: lead) {
       VStack(spacing: 0) {
         rows
@@ -497,7 +506,7 @@ struct OnboardingComputers: View {
       }
     }
     .task { await load() }
-    .onChange(of: app.hosts.count) { Task { await load() } }
+    .kettuOnChange(of: app.hosts.count) { Task { await load() } }
     .accountPairingAlert($notAdded) { alert in
       Task {
         await load()
@@ -510,7 +519,7 @@ struct OnboardingComputers: View {
     let device = UIDevice.current.model
     if let email = app.account.account?.profile.email {
       return Text(
-        "These are signed in to \(Text(verbatim: email).fontWeight(.semibold).foregroundStyle(.primary)). Pair the ones you want to reach from this \(device)."
+        "These are signed in to \(Text(verbatim: email).fontWeight(.semibold).kettuPrimaryText()). Pair the ones you want to reach from this \(device)."
       )
     }
     return Text("These are signed in to your account. Pair the ones you want to reach from this \(device).")
@@ -609,7 +618,7 @@ private struct OnboardingComputerRow: View {
     let online = computer.signal == .online
     let dot = Text(Image(systemName: online ? "circle.fill" : "circle"))
       .font(.system(size: 7))
-      .foregroundStyle(online ? Palette.online : Palette.faint)
+      .kettuTextColor(online ? Palette.online : Palette.faint)
       .baselineOffset(1)
     let kind = computer.client?.kind == .daemon ? Text("Kettu daemon") : Text("Kettu app")
     switch computer.state {
@@ -626,7 +635,7 @@ private struct OnboardingPairBox: View {
   let host: AccountHost
   /// The pairing ended without the computer: why, or nil when the user cancelled.
   let ended: (AccountPairingFailure?) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var pairing: AccountPairing?
   @State private var step = AccountPairing.Step.connecting
 
@@ -691,14 +700,13 @@ private struct OnboardingPairBox: View {
       default: "------"
       }
     return HStack(spacing: 12) {
-      Text(verbatim: String(digits.prefix(3)))
-      Text(verbatim: String(digits.suffix(3)))
+      Text(verbatim: String(digits.prefix(3))).kerning(1.5)
+      Text(verbatim: String(digits.suffix(3))).kerning(1.5)
     }
     .font(Typography.mono(30, relativeTo: .title, weight: .semibold))
-    .kerning(1.5)
     .monospacedDigit()
     .foregroundStyle(comparing ? Palette.ink : Palette.faint)
-    .contentTransition(.numericText())
+    .kettuNumericTransition()
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: digits.map(String.init).joined(separator: " ")))
   }
@@ -736,6 +744,7 @@ private struct OnboardingPairBox: View {
 /// A row of the onboarding's lists (`.olist .frow`): a tile, a name with a line under it, and what
 /// goes at its end.
 struct OnboardingListRow<Lead: View, Trail: View>: View {
+  @Environment(\.kettuPalette) private var surfaceColors
   let title: Text
   var note: Text?
   var noteLines = 1
@@ -747,9 +756,9 @@ struct OnboardingListRow<Lead: View, Trail: View>: View {
     HStack(spacing: 12) {
       lead.accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 1) {
-        title.font(.system(size: 16)).foregroundStyle(dimmed ? Palette.ink3 : Palette.ink).lineLimit(1)
+        title.font(.system(size: 16)).foregroundStyle(dimmed ? surfaceColors.ink3 : surfaceColors.ink).lineLimit(1)
         if let note {
-          note.font(.system(size: 13)).foregroundStyle(Palette.ink3).lineLimit(noteLines)
+          note.font(.system(size: 13)).foregroundStyle(surfaceColors.ink3).lineLimit(noteLines)
             .fixedSize(horizontal: false, vertical: noteLines > 1)
         }
       }
@@ -785,7 +794,7 @@ struct OnboardingInstall: View {
   let signedOut: () -> Void
   let skip: () -> Void
   let scan: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var copied = false
 
   var body: some View {
@@ -800,7 +809,7 @@ struct OnboardingInstall: View {
         OnboardingNumbered(
           number: 1,
           text: Text(
-            "On your computer, open \(Text(verbatim: "kettu.sh/download").foregroundStyle(.primary).fontWeight(.medium))"
+            "On your computer, open \(Text(verbatim: "kettu.sh/download").kettuPrimaryText().fontWeight(.medium))"
           )
         ) {
           Button {
@@ -825,17 +834,17 @@ struct OnboardingInstall: View {
           OnboardingNumbered(
             number: 2,
             text: Text(
-              "Install it, then open \(Text("Settings › Remote access").foregroundStyle(.primary).fontWeight(.medium))")
+              "Install it, then open \(Text("Settings › Remote access").kettuPrimaryText().fontWeight(.medium))")
           )
           OnboardingNumbered(
             number: 3,
             text: Text(
-              "Choose \(Text("Add device").foregroundStyle(.primary).fontWeight(.medium)) and scan the code it shows"))
+              "Choose \(Text("Add device").kettuPrimaryText().fontWeight(.medium)) and scan the code it shows"))
         }
       }
       .padding(.top, 20)
     } actions: {
-      ShareLink(item: app.account.downloadURL) {
+      KettuShareLink(item: app.account.downloadURL) {
         Label("Send the link to my computer", image: .share)
       }
       .buttonStyle(.primary(.large, fill: true))
@@ -853,7 +862,7 @@ struct OnboardingInstall: View {
 
   private var signInLine: Text {
     if let email = app.account.account?.profile.email {
-      return Text("Install it and sign in as \(Text(verbatim: email).fontWeight(.semibold).foregroundStyle(.primary))")
+      return Text("Install it and sign in as \(Text(verbatim: email).fontWeight(.semibold).kettuPrimaryText())")
     }
     return Text("Install it and sign in to the same account")
   }
@@ -875,7 +884,7 @@ struct OnboardingInstall: View {
           return
         }
       }
-      try? await Task.sleep(for: .seconds(4))
+      try? await Task.kettuSleep(for: .seconds(4))
     }
   }
 }
@@ -885,9 +894,10 @@ struct OnboardingInstall: View {
 /// What the computers just paired notify this device about, one switch for all of them, and the
 /// Live Activity, then iOS's permission. Not now still finishes the onboarding.
 struct OnboardingNotifications: View {
+  @ObservedObject private var notifications = NotificationsModel.shared
   let progress: (Int, Int)
   let done: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private static let kinds: [(NotificationKind, ImageResource, LocalizedStringKey, LocalizedStringKey)] = [
     (.permission, .hand, "Requests that wait for you", "Allow or deny from the notification"),
@@ -896,7 +906,10 @@ struct OnboardingNotifications: View {
   ]
 
   var body: some View {
-    @Bindable var notifications = NotificationsModel.shared
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let hosts = app.hosts.filter(HostNotificationChoices.offered(by:))
     OnboardingContent(
       progress: progress, title: Text("Know when you're needed"),
@@ -909,7 +922,7 @@ struct OnboardingNotifications: View {
             Tile(icon: row.1)
           } trail: {
             Toggle(isOn: binding(row.0, hosts)) { Text(row.2) }
-              .labelsHidden()
+              .kettuToggleLabelsHidden()
               .toggleStyle(.soft)
           }
           .disabled(hosts.allSatisfy { notifications.states[$0.id] == nil })
@@ -920,7 +933,7 @@ struct OnboardingNotifications: View {
           Tile(icon: .phone)
         } trail: {
           Toggle(isOn: $notifications.liveActivity) { Text("Live Activity") }
-            .labelsHidden()
+            .kettuToggleLabelsHidden()
             .toggleStyle(.soft)
         }
         .onboardingSeparator(true)
@@ -1020,12 +1033,12 @@ struct OnboardingScan: View {
         OnboardingNumbered(
           number: 1,
           text: Text(
-            "In Kettu on your computer, open \(Text("Settings › Remote access").foregroundStyle(.primary).fontWeight(.medium))"
+            "In Kettu on your computer, open \(Text("Settings › Remote access").kettuPrimaryText().fontWeight(.medium))"
           ))
         OnboardingNumbered(
           number: 2,
           text: Text(
-            "Choose \(Text("Add device").foregroundStyle(.primary).fontWeight(.medium)). On a server, run \(Text(verbatim: "kettu pair").font(Typography.code).foregroundStyle(.primary))"
+            "Choose \(Text("Add device").kettuPrimaryText().fontWeight(.medium)). On a server, run \(Text(verbatim: "kettu pair").font(Typography.code).kettuPrimaryText())"
           ))
         OnboardingNumbered(number: 3, text: Text("Scan the code it shows"))
       }

@@ -67,7 +67,6 @@ enum ShellBlock {
 }
 
 /// The session's runs of reply blocks: which terminal each block went to, by its command.
-@Observable
 final class ReplyRuns {
   struct Run: Equatable {
     let terminalId: String
@@ -78,13 +77,14 @@ final class ReplyRuns {
 
   unowned let model: SessionModel
   /// Opens the session's terminal page on a terminal.
-  @ObservationIgnored var openTerminal: (String) -> Void = { _ in }
-  private(set) var runs: [String: Run] = [:]
-  private(set) var starting: Set<String> = []
-  private(set) var problems: [String: String] = [:]
-  @ObservationIgnored private var sawBusy: Set<String> = []
-  @ObservationIgnored private var seen: Set<String> = []
-  @ObservationIgnored private var watching = false
+  var openTerminal: (String) -> Void = { _ in }
+  @KettuTracked private(set) var runs: [String: Run] = [:]
+  @KettuTracked private(set) var starting: Set<String> = []
+  @KettuTracked private(set) var problems: [String: String] = [:]
+  private var sawBusy: Set<String> = []
+  private var seen: Set<String> = []
+  private var watching = false
+  private let tracking = KettuReadTracking()
 
   init(model: SessionModel) {
     self.model = model
@@ -130,7 +130,7 @@ final class ReplyRuns {
   /// A run ends when its command leaves the terminal's foreground, it exits or it closes; watched
   /// here rather than by the block, which may be off screen.
   private func watch() {
-    withObservationTracking {
+    tracking.read {
       for run in runs.values where run.endedAt == nil {
         let info = terminals?.terminals(in: nil).first { $0.id == run.terminalId }
         _ = (info?.busy, info?.exitCode)
@@ -165,7 +165,7 @@ final class ReplyRuns {
   private func endIfQuick(_ command: String, terminalId: String) {
     guard !onWindows else { return }
     Task {
-      try? await Task.sleep(for: .milliseconds(1500))
+      try? await Task.kettuSleep(for: .milliseconds(1500))
       let info = terminals?.terminals(in: nil).first { $0.id == terminalId }
       guard runs[command]?.terminalId == terminalId, !sawBusy.contains(terminalId), info?.busy != true else { return }
       if runs[command]?.endedAt == nil { runs[command]?.endedAt = .now }
@@ -189,6 +189,10 @@ struct CodeFrame: View {
   @Environment(\.replyRuns) private var runs
 
   var body: some View {
+    observingReads { codeContent }
+  }
+
+  @ViewBuilder private var codeContent: some View {
     if let runs, let language = fence.language, fence.title == nil,
       ShellBlock.isCommand(language, onWindows: runs.onWindows)
     {
@@ -213,6 +217,10 @@ private struct CommandBlockView: View {
   private var command: String { ShellBlock.command(code, language: language) }
 
   var body: some View {
+    observingReads { commandView }
+  }
+
+  @ViewBuilder private var commandView: some View {
     let command = command
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     let run = runs.runs[command]
@@ -243,7 +251,7 @@ private struct CommandBlockView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(copied ? "Copied" : "Copy the command")
-        .sensoryFeedback(.selection, trigger: copied)
+        .kettuSensoryFeedback(.selection, trigger: copied)
         if run == nil, runs.canRun, !incomplete, ShellBlock.runnable(command) { runButton(command) }
       }
       .padding(.leading, 13)
@@ -311,7 +319,7 @@ private struct CommandBlockView: View {
           .frame(maxHeight: .infinity)
           .contentShape(Rectangle())
       }
-      .menuOrder(.fixed)
+      .kettuFixedMenuOrder()
       .accessibilityLabel("More ways to run")
     }
     .buttonStyle(.plain)
@@ -333,6 +341,10 @@ private struct RunState: View {
   let run: ReplyRuns.Run
 
   var body: some View {
+    observingReads { statusView }
+  }
+
+  @ViewBuilder private var statusView: some View {
     let info = runs.terminals?.terminals(in: nil).first { $0.id == run.terminalId }
     let name = info.map { runs.terminals?.name($0) ?? $0.title } ?? ""
     let phase: Phase =
@@ -345,14 +357,14 @@ private struct RunState: View {
         case .password:
           Image(icon: .lock).font(Typography.icon(13)).foregroundStyle(Palette.fox)
           Text(
-            "\(Text("Waiting for your password").fontWeight(.semibold)) \(Text(verbatim: "·").foregroundStyle(.tertiary)) \(Text(verbatim: name).foregroundStyle(.secondary))"
+            "\(Text("Waiting for your password").fontWeight(.semibold)) \(Text(verbatim: "·").kettuTertiaryText()) \(Text(verbatim: name).kettuSecondaryText())"
           )
           .lineLimit(1)
         case .running:
           ProgressView().controlSize(.mini)
           TimelineView(.periodic(from: run.startedAt, by: 1)) { context in
             Text(
-              "\(Text("Running").fontWeight(.semibold)) \(Text(verbatim: Elapsed.text(context.date.timeIntervalSince(run.startedAt))).foregroundStyle(.secondary).monospacedDigit()) \(Text(verbatim: "·").foregroundStyle(.tertiary)) \(Text(verbatim: name).foregroundStyle(.secondary))"
+              "\(Text("Running").fontWeight(.semibold)) \(Text(verbatim: Elapsed.text(context.date.timeIntervalSince(run.startedAt))).kettuSecondaryText().monospacedDigit()) \(Text(verbatim: "·").kettuTertiaryText()) \(Text(verbatim: name).kettuSecondaryText())"
             )
             .lineLimit(1)
           }
@@ -363,7 +375,7 @@ private struct RunState: View {
               Text("Shell exited with code \(code)").fontWeight(.semibold)
             } else {
               Text(
-                "\(Text("Shell exited with code \(code)").fontWeight(.semibold)) \(Text(verbatim: "·").foregroundStyle(.tertiary)) \(Text(verbatim: name).foregroundStyle(.secondary))"
+                "\(Text("Shell exited with code \(code)").fontWeight(.semibold)) \(Text(verbatim: "·").kettuTertiaryText()) \(Text(verbatim: name).kettuSecondaryText())"
               )
               .lineLimit(1)
             }
@@ -425,6 +437,10 @@ struct RunNoticeChip: View {
   @Environment(\.replyRuns) private var runs
 
   var body: some View {
+    observingReads { chip }
+  }
+
+  @ViewBuilder private var chip: some View {
     let lines = command.split(separator: "\n", omittingEmptySubsequences: false)
     let terminals = TerminalsModel.of(host)
     let alive = terminals?.terminals(in: nil).contains { $0.id == terminalId } == true

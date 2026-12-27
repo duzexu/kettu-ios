@@ -50,8 +50,8 @@ extension Relay {
   ///   - tierStagger: delay before dialing the next tier on silence in `.priority` mode.
   ///   - attempted: a relay's try ended, unless the dial ended first.
   public static func dial(
-    relays: [RelayEndpoint], id: String, token: String?, timeout: Duration, stagger: Duration = Relay.stagger,
-    mode: RelayRoutingMode = .auto, tierStagger: Duration? = nil,
+    relays: [RelayEndpoint], id: String, token: String?, timeout: KettuDuration, stagger: KettuDuration = Relay.stagger,
+    mode: RelayRoutingMode = .auto, tierStagger: KettuDuration? = nil,
     open: @escaping @Sendable (URL, _ pin: String?) throws -> any RelaySocket,
     attempted: @escaping @Sendable (String, RelayAttempt) -> Void = { _, _ in }
   ) async throws -> RelayDialResult {
@@ -106,7 +106,7 @@ extension Relay {
     // Build dial batches: one endpoint per batch in `.auto` mode, or grouped by (coolingDown, tier)
     // in `.priority` mode so healthy higher tiers are dialed concurrently before lower/cooling tiers.
     let batches: [[RelayEndpoint]]
-    let effectiveStagger: Duration
+    let effectiveStagger: KettuDuration
     if mode == .priority {
       var healthyByTier: [Int: [RelayEndpoint]] = [:]
       var coolingByTier: [Int: [RelayEndpoint]] = [:]
@@ -150,7 +150,7 @@ extension Relay {
         if nextBatch < batches.count {
           group.addTask {
             if effectiveStagger > .zero {
-              try? await Task.sleep(for: effectiveStagger)
+              try? await Task.kettuSleep(for: effectiveStagger)
             }
             return .stagger(started)
           }
@@ -179,7 +179,7 @@ extension Relay {
       }
 
       group.addTask {
-        try? await Task.sleep(for: timeout)
+        try? await Task.kettuSleep(for: timeout)
         return .timeout
       }
       startNextBatch()

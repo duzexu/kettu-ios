@@ -17,12 +17,16 @@ enum ComputerChoice {
 /// The Computers tab: a chip per computer with the chosen one's page right under them, and All,
 /// which lists every computer. A single computer needs no chips: the page carries its name.
 struct ComputersTab: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(ComputerChoice.key) private var choice = ""
   @State private var discovery = ComputerDiscovery()
   @State private var asking: ComputerAsk?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let hosts = app.hosts
     let chosen = ComputerChoice.host(choice, in: hosts)
     Form {
@@ -64,7 +68,7 @@ struct ComputersTab: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, 0, for: .scrollContent)
+    .kettuListMargin(.top, 0)
     .refreshable {
       if let chosen {
         chosen.admin.read()
@@ -94,7 +98,7 @@ struct ComputerChips<Menu: View>: View {
 
   var body: some View {
     ScrollViewReader { proxy in
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll(margin: 16, unclipped: true) {
         HStack(spacing: 8) {
           Button {
             choose(nil)
@@ -107,32 +111,31 @@ struct ComputerChips<Menu: View>: View {
           .id("all")
           .accessibilityAddTraits(chosen == nil ? .isSelected : [])
           ForEach(hosts) { host in
-            let on = host.id == chosen
-            let signal = host.signal
-            let away = signal == .offline || signal == .failed
-            Button {
-              choose(host.id)
-            } label: {
-              ComputerChip(on: on, away: away) {
-                HostIcon(host.info, size: 17, relativeTo: .subheadline)
-                Text(verbatim: host.displayName)
-                if on || !away { ConnectionMark(signal: signal, size: 7) }
+            observingReads {
+              let on = host.id == chosen
+              let signal = host.signal
+              let away = signal == .offline || signal == .failed
+              Button {
+                choose(host.id)
+              } label: {
+                ComputerChip(on: on, away: away) {
+                  HostIcon(host.info, size: 17, relativeTo: .subheadline)
+                  Text(verbatim: host.displayName)
+                  if on || !away { ConnectionMark(signal: signal, size: 7) }
+                }
               }
+              .id(host.id)
+              .contextMenu { menu(host) }
+              .accessibilityElement(children: .combine)
+              .accessibilityValue(away ? Text("Offline") : Text("Online"))
+              .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
             }
-            .id(host.id)
-            .contextMenu { menu(host) }
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(away ? Text("Offline") : Text("Online"))
-            .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
           }
         }
         .buttonStyle(.plain)
         .padding(.vertical, 2)
       }
-      .scrollIndicators(.hidden)
-      .scrollClipDisabled()
-      .contentMargins(.horizontal, 16, for: .scrollContent)
-      .onChange(of: chosen, initial: true) { old, new in
+      .kettuOnChange(of: chosen, initial: true) { old, new in
         guard let new else { return }
         if old == new { proxy.scrollTo(new) } else { withAnimation(.snappy) { proxy.scrollTo(new, anchor: .center) } }
       }

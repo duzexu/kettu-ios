@@ -12,6 +12,10 @@ struct MemoryProposalCard: View {
   @State private var open = false
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: 7) {
         RequestHeading(
@@ -51,7 +55,7 @@ struct MemoryProposalCard: View {
     }
     .requestCard()
     .waitingCard(answersInDock)
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Memory request")
   }
@@ -104,6 +108,10 @@ struct MemoryProposalLine: View {
   let model: SessionModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     AnsweredRequestLine(
       accepted ? .ok : .no,
       accepted ? entry.action.accepted(layer: entry.layer) : entry.action.declined,
@@ -122,6 +130,10 @@ struct MemoryStepLine: View {
   @State private var undoing = false
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: WorkMetrics.gap) {
       ToolTile(icon: .brain)
       Text(entry.action.verb)

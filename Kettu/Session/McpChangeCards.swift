@@ -11,6 +11,10 @@ struct McpChangeCard: View {
   @State private var busy: String?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top, spacing: 9) {
         Image(icon: .mcp).font(Typography.icon(19)).foregroundStyle(Palette.ink2).padding(.top, 2)
@@ -75,11 +79,15 @@ struct McpChangeCard: View {
 struct McpChangeLine: View {
   let entry: McpChangeEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var open = false
   @State private var undoing = false
 
   var body: some View {
+    observingProperties([model.host.$agents, model.host.$deviceName, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 7) {
         Image(icon: mark.icon).font(Typography.icon(14)).foregroundStyle(mark.color)
@@ -183,7 +191,7 @@ struct McpChangeLine: View {
   private var words: Text {
     let notes = Text(verbatim: notesText.map { " · \($0)" }.joined())
     if let server = entry.server {
-      let name = Text(verbatim: server.title).fontWeight(.medium).foregroundStyle(Palette.threadText)
+      let name = Text(verbatim: server.title).fontWeight(.medium).kettuTextColor(Palette.threadText)
       if outcomeKind == .done {
         return Text(
           "\(Text("Added the MCP server \(name)"))\(checkWords.map { Text(verbatim: " · \($0)") } ?? Text(verbatim: ""))\(notes)"
@@ -208,7 +216,7 @@ struct McpChangeLine: View {
 
   /// "Turned off Playwright for Codex", the server's name in medium ink.
   private func switched(_ item: McpChangeEntry.Switch) -> Text {
-    let name = Text(verbatim: item.title).fontWeight(.medium).foregroundStyle(Palette.threadText)
+    let name = Text(verbatim: item.title).fontWeight(.medium).kettuTextColor(Palette.threadText)
     let agent: (String) -> String = { model.host.agentName($0) }
     switch (item.target, item.to) {
     case (.server, true): return Text("Turned on \(name)")

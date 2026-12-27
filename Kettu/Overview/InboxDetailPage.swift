@@ -9,7 +9,7 @@ struct InboxDetailPage: View {
   /// True when displayed side-by-side in iPad Column 3 instead of pushed onto a navigation stack.
   var embedded = false
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
@@ -53,10 +53,14 @@ struct InboxDetailPage: View {
       case .blocking(let record): .doneBlocking(id: record.id)
       }
     }
-    return (routes, String(localized: LocalizedStringResource("Inbox tab: Done", defaultValue: "Done")))
+    return (routes, KettuTextResource("Inbox tab: Done", defaultValue: "Done").string)
   }
 
   var body: some View {
+    observingReads { pageContent }
+  }
+
+  @ViewBuilder private var pageContent: some View {
     let section = sectionRoutes()
     let index = section.routes.firstIndex(of: current)
     let canPrev = (index ?? 0) > 0
@@ -76,19 +80,19 @@ struct InboxDetailPage: View {
     }
     .background(Palette.app)
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar(.hidden, for: .tabBar)
-    .toolbar {
+    .kettuHiddenTabBar()
+    .kettuToolbarItem(placement: .principal) {
       if !embedded {
-        ToolbarItem(placement: .principal) {
-          Text(verbatim: positionText)
-            .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink3)
-            .monospacedDigit()
-            .lineLimit(1)
-        }
+        Text(verbatim: positionText)
+          .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
+          .foregroundStyle(Palette.ink3)
+          .monospacedDigit()
+          .lineLimit(1)
       }
-      if section.routes.count > 1 {
-        ToolbarItemGroup(placement: .topBarTrailing) {
+    }
+    .toolbar {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if section.routes.count > 1 {
           Button {
             step(-1, in: section.routes, from: index)
           } label: {
@@ -96,6 +100,7 @@ struct InboxDetailPage: View {
           }
           .disabled(!canPrev || busy)
           .accessibilityLabel("Previous")
+          .kettuBarIcon()
 
           Button {
             step(1, in: section.routes, from: index)
@@ -104,18 +109,19 @@ struct InboxDetailPage: View {
           }
           .disabled(!canNext || busy)
           .accessibilityLabel("Next")
+          .kettuBarIcon()
         }
       }
     }
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       $0.safeAreaInsets.bottom
     } action: {
       bottomInset = $0
     }
-    .onChange(of: initialRoute) { _, next in
+    .kettuOnChange(of: initialRoute) { _, next in
       selectRoute(next)
     }
-    .onChange(of: current, initial: true) { _, route in
+    .kettuOnChange(of: current, initial: true) { _, route in
       prepareDraft(for: route)
     }
     .task(id: current) {
@@ -270,7 +276,7 @@ struct InboxDetailPage: View {
             }
 
             if item.status == .open, let suggestions = item.suggestions, !suggestions.isEmpty {
-              InboxFlowChips(spacing: 8, lineSpacing: 8) {
+              KettuFlow(.inbox, spacing: 8, lineSpacing: 8) {
                 ForEach(suggestions.prefix(6), id: \.self) { chip in
                   let active = replyText == chip
                   Button {
@@ -294,6 +300,7 @@ struct InboxDetailPage: View {
                       .shadow(color: .black.opacity(active ? 0 : 0.04), radius: 2, y: 1)
                   }
                   .buttonStyle(.plain)
+                  .kettuFlowItem()
                 }
               }
               .padding(.horizontal, 20)
@@ -322,14 +329,14 @@ struct InboxDetailPage: View {
 
         if item.status == .open {
           messageOpenDock(item: item, host: host, agentName: agentName, routes: routes, index: index)
-            .onGeometryChange(for: CGFloat.self) {
+            .kettuGeometry(for: CGFloat.self) {
               $0.size.height
             } action: {
               dockHeight = max(84, $0)
             }
         } else {
           messageDoneDock(item: item, host: host, routes: routes, index: index)
-            .onGeometryChange(for: CGFloat.self) {
+            .kettuGeometry(for: CGFloat.self) {
               $0.size.height
             } action: {
               dockHeight = max(72, $0)
@@ -759,9 +766,11 @@ struct InboxDetailPage: View {
       }
     ) {
       HStack(spacing: 8) {
-        Button(LocalizedStringResource("Inbox action: Later", defaultValue: "Later")) {
+        Button {
           guard let host else { return }
           submitMessageLater(host: host, item: item, routes: routes, index: index)
+        } label: {
+          Text(KettuTextResource("Inbox action: Later", defaultValue: "Later"))
         }
         .buttonStyle(InboxDockButtonStyle(kind: .later))
         .frame(maxWidth: 88)
@@ -1208,7 +1217,7 @@ struct InboxDetailPage: View {
   }
 
   private var missingState: some View {
-    ContentUnavailableView("Not found", image: .eyeOff)
+    KettuUnavailableView("Not found", image: .eyeOff)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
@@ -1227,14 +1236,11 @@ private struct InboxGlassDock<Actions: View>: View {
   var body: some View {
     VStack(spacing: 8) {
       HStack(spacing: 8) {
-        TextField(placeholder, text: $text, axis: .vertical)
-          .lineLimit(1...4)
-          .font(Typography.scaled(15.5, relativeTo: .body))
-          .foregroundStyle(Palette.ink)
-          .submitLabel(.send)
-          .onSubmit {
-            if canSendText { onSendText() }
-          }
+        KettuSendField(
+          placeholder: placeholder, text: $text, lines: 1...4, font: Typography.system(15.5, like: .body)
+        ) {
+          if canSendText { onSendText() }
+        }
 
         Button(action: onSendText) {
           Image(icon: .send)

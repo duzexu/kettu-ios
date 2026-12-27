@@ -275,7 +275,7 @@ import Testing
     let (clientTransport, hostTransport) = try await (clientDcTask, hostDcTask)
 
     // 2. Run Noise_IK (`hello.role = "data"`) + StreamMux responder on the host side
-    let hostControlReceived = Mutex<[JSONValue]>([])
+    let hostControlReceived = KettuMutex<[JSONValue]>([])
     let hostServerTask = Task<Void, any Error> {
       var hs = try NoiseHandshake(pattern: .ik, role: .responder(accept: { _ in true }), staticKey: hostKey)
       let msg1 = try await hostTransport.receive()

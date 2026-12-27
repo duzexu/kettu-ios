@@ -68,7 +68,9 @@ public struct Follows: Codable, Hashable, Sendable {
 
 extension AppGroupFile {
   public static func follows(in folder: URL) -> Self where Value == Follows {
-    Self(url: folder.appending(path: "follows.json"), protection: .completeFileProtectionUntilFirstUserAuthentication)
+    Self(
+      url: folder.kettuAppendingLocal(path: "follows.json"),
+      protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 }
 

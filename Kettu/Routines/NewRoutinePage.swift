@@ -5,7 +5,7 @@ import SwiftUI
 /// permissions and time limit. Create in the bar stays off until there is a prompt; nothing runs,
 /// and nothing is saved, before it.
 struct NewRoutinePage: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var hostId: String?
   @State private var draft: RoutineDraft
   @State private var name: String
@@ -41,6 +41,10 @@ struct NewRoutinePage: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         TextField("Name (optional)", text: $name)
@@ -52,10 +56,9 @@ struct NewRoutinePage: View {
           .frame(minHeight: 44)
           .raised(.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           .formBareRow()
-        TextField("What should the agent do each time?", text: $prompt, axis: .vertical)
+        KettuMultilineField(Text("What should the agent do each time?"), text: $prompt, lines: 4...14)
           .font(Typography.scaled(16, relativeTo: .callout))
           .lineSpacing(3)
-          .lineLimit(4...14)
           .focused($focused, equals: .prompt)
           .padding(.horizontal, 12)
           .padding(.vertical, 11)
@@ -104,18 +107,20 @@ struct NewRoutinePage: View {
         }
       }
     }
-    .scrollDismissesKeyboard(.interactively)
+    .kettuScrollKeyboardDismissal()
     .formPage(Text("New routine"))
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        if creating {
-          ProgressView()
-        } else {
-          // The bar draws a disabled title in ink, so its gray is set here.
-          Button(action: create) {
-            Text("Create").fontWeight(.medium).foregroundStyle(canCreate ? Palette.ink : Palette.disabled)
+        observingReads {
+          if creating {
+            ProgressView()
+          } else {
+            // The bar draws a disabled title in ink, so its gray is set here.
+            Button(action: create) {
+              Text("Create").fontWeight(.medium).foregroundStyle(canCreate ? Palette.ink : Palette.disabled)
+            }
+            .disabled(!canCreate)
           }
-          .disabled(!canCreate)
         }
       }
     }

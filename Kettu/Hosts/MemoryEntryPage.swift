@@ -19,7 +19,7 @@ struct MemoryEntryPage: View {
   @State private var fetchError: String?
   @State private var failure: String?
   @State private var openSession: SessionRef?
-  @Environment(AppModel.self) private var app: AppModel?
+  @Environment(\.kettuOptionalApplication) private var app
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
 
@@ -65,6 +65,14 @@ struct MemoryEntryPage: View {
   }
 
   var body: some View {
+    observingProperties(
+      [
+        memory.$overview, memory.$error, memory.$layers, memory.$singleEntries,
+      ]
+    ) { observingReads { entryContent } }
+  }
+
+  @ViewBuilder private var entryContent: some View {
     Group {
       if editing, id == nil || (entry.map(canEdit) == true) {
         MemoryEditor(host: host, scope: scope, id: id, entry: entry) { saved in
@@ -83,7 +91,7 @@ struct MemoryEntryPage: View {
     .task(id: loadKey) {
       await loadEntry()
     }
-    .navigationDestination(item: $openSession) { ref in
+    .kettuNavigationDestination(item: $openSession) { ref in
       SessionScreen(model: host.session(ref.sessionId))
     }
     .failureAlert($failure)
@@ -161,16 +169,12 @@ struct MemoryEntryPage: View {
     }
     .background(Palette.desk.ignoresSafeArea())
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
+    .kettuTrailingItems(spaced: true) {
       if editable {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("Edit") { editing = true }.disabled(!connected)
-        }
-        KettuToolbarSpacer()
+        Button("Edit") { editing = true }.disabled(!connected)
       }
-      ToolbarItem(placement: .topBarTrailing) {
-        SetMore { menu(entry, movable: movable, deletable: deletable) }
-      }
+    } last: {
+      SetMore { menu(entry, movable: movable, deletable: deletable) }
     }
     .alert("Delete \u{201C}\(entry.title)\u{201D}?", isPresented: $removing) {
       Button("Delete", role: .destructive) { remove(entry) }
@@ -331,7 +335,7 @@ struct MemoryEntryPage: View {
         .background(Palette.desk.ignoresSafeArea())
     } else if let error = fetchError ?? memory.layerError(scope) ?? (memory.entries(scope) == nil ? memory.error : nil)
     {
-      ContentUnavailableView {
+      KettuUnavailableView {
         Label("Something went wrong", image: .alert)
       } description: {
         Text("Memory could not be read: \(error)")
@@ -343,10 +347,10 @@ struct MemoryEntryPage: View {
         DotMatrix(phase: .chase, size: 16, tint: Palette.ink3)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ContentUnavailableView("Opens once \(host.displayName) is online.", image: .unavailable)
+        KettuUnavailableView("Opens once \(host.displayName) is online.", image: .unavailable)
       }
     } else {
-      ContentUnavailableView("This memory entry is no longer here.", image: .brain)
+      KettuUnavailableView("This memory entry is no longer here.", image: .brain)
     }
   }
 
@@ -424,18 +428,22 @@ private struct MemoryEditor: View {
   }
 
   var body: some View {
+    observingProperties([host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         SetField(Text("Title"), prompt: Text("Prefers pnpm"), text: $title)
         SetField(Text("In one line"), prompt: Text("What agents see in the list"), text: $summary)
       }
       Section {
-        TextField(
-          "Content", text: $content, prompt: Text("One thing, and why").foregroundStyle(Palette.faint), axis: .vertical
+        KettuMultilineField(
+          Text("Content"), text: $content,
+          prompt: Text("One thing, and why").kettuTextColor(Palette.faint), lines: 8...
         )
         .font(Typography.body)
         .foregroundStyle(Palette.ink)
-        .lineLimit(8...)
         .lineSpacing(2)
       } header: {
         SetHead(title: Text("Content")) { Text(verbatim: "Markdown").fontWeight(.regular) }
@@ -460,16 +468,16 @@ private struct MemoryEditor: View {
         }
       }
     }
-    .onChange(of: title) { _, new in
+    .kettuOnChange(of: title) { _, new in
       if new.count > MemoryDraft.titleChars { title = String(new.prefix(MemoryDraft.titleChars)) }
     }
-    .onChange(of: summary) { _, new in
+    .kettuOnChange(of: summary) { _, new in
       // The summary is one line in the index agents read, so a pasted break becomes a space.
       var line = SafeTextParsers.collapseNewlines(new)
       if line.count > MemoryDraft.descriptionChars { line = String(line.prefix(MemoryDraft.descriptionChars)) }
       if line != new { summary = line }
     }
-    .onChange(of: content) { _, new in
+    .kettuOnChange(of: content) { _, new in
       if new.count > MemoryDraft.bodyChars { content = String(new.prefix(MemoryDraft.bodyChars)) }
     }
     .failureAlert($failure, title: "Couldn't save it")

@@ -304,12 +304,16 @@ struct HomeProjectContextMenu: View {
   let onEditProject: () -> Void
   let onRequestArchive: () -> Void
   let onRequestRemove: () -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var host: HostModel { item.host }
   private var live: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([host.$noProject]) { observingReads { menuItems } }
+  }
+
+  @ViewBuilder private var menuItems: some View {
     Section {
       if includeOpenProject {
         Button {
@@ -423,7 +427,7 @@ struct HomeProjectContextMenu: View {
           Label("Archive project…", image: .archive)
         }
         .disabled(!live)
-        Button("Remove project…", image: .trash, role: .destructive, action: onRequestRemove)
+        Button("Remove project…", image: .trash, role: .destructive) { onRequestRemove() }
           .destructiveMenuIcon()
           .disabled(!live)
       }

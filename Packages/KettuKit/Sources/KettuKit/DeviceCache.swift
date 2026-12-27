@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Synchronization
 import os
 
 /// A host's lists as this device saved them while the host was connected.
@@ -144,13 +143,13 @@ public final class DeviceCache: Sendable {
   private let delay: TimeInterval
   private let longestWait: TimeInterval
   private let queue = DispatchQueue(label: "sh.kettu.device-cache", qos: .utility)
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
   /// The threads whose entries' sizes are kept.
   private static let sizedThreads = 4
 
   /// `host-cache` in the app's Application Support folder.
   public static var defaultFolder: URL {
-    URL.applicationSupportDirectory.appending(path: "host-cache", directoryHint: .isDirectory)
+    URL.kettuApplicationSupportDirectory.kettuAppendingLocal(path: "host-cache", directoryHint: .isDirectory)
   }
 
   /// Saves are written once none came for `delay`, or `longestWait` after the first of them while
@@ -469,15 +468,15 @@ public final class DeviceCache: Sendable {
   // MARK: Files
 
   private func hostFolder(_ hostId: String) -> URL {
-    folder.appending(path: Self.fileName(hostId), directoryHint: .isDirectory)
+    folder.kettuAppendingLocal(path: Self.fileName(hostId), directoryHint: .isDirectory)
   }
 
   private func listsFile(_ hostId: String) -> URL {
-    hostFolder(hostId).appending(path: "lists.json")
+    hostFolder(hostId).kettuAppendingLocal(path: "lists.json")
   }
 
   private func threadFile(_ sessionId: String, on hostId: String) -> URL {
-    hostFolder(hostId).appending(path: "threads/\(Self.fileName(sessionId)).json")
+    hostFolder(hostId).kettuAppendingLocal(path: "threads/\(Self.fileName(sessionId)).json")
   }
 
   /// Ids come from the host, so they name no file directly.

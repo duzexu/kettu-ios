@@ -144,7 +144,7 @@ public struct BotFaces: Codable, Hashable, Sendable {
   }
 
   public static func folder(in container: URL) -> URL {
-    container.appending(path: "faces", directoryHint: .isDirectory)
+    container.kettuAppendingLocal(path: "faces", directoryHint: .isDirectory)
   }
 
   /// The folder one Bot's pictures are in.
@@ -169,7 +169,7 @@ public struct BotFaces: Codable, Hashable, Sendable {
 extension AppGroupFile {
   public static func faces(in folder: URL) -> Self where Value == BotFaces {
     Self(
-      url: BotFaces.folder(in: folder).appending(path: "index.json"),
+      url: BotFaces.folder(in: folder).kettuAppendingLocal(path: "index.json"),
       protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 }

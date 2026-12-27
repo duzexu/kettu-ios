@@ -3,6 +3,7 @@ import KettuKit
 import SwiftUI
 
 /// Sends a message to a Bot's main chat and, when it answers soon, reads the answer out.
+@available(iOS 16.0, *)
 struct MessageBotIntent: AppIntent {
   static let title: LocalizedStringResource = "Message a Bot"
   static let description = IntentDescription("Send a message to one of your Bots, and hear what it says.")
@@ -29,6 +30,7 @@ struct MessageBotIntent: AppIntent {
 }
 
 /// Starts a session in a project without opening Kettu.
+@available(iOS 16.0, *)
 struct StartSessionIntent: AppIntent {
   static let title: LocalizedStringResource = "Start a session"
   static let description = IntentDescription(
@@ -52,6 +54,7 @@ struct StartSessionIntent: AppIntent {
 }
 
 /// Says how a project is going: who waits, who works, what is done.
+@available(iOS 16.0, *)
 struct ProjectSessionsIntent: AppIntent {
   static let title: LocalizedStringResource = "Get a project's sessions"
   static let description = IntentDescription("See what needs you, what is working and what is done in a project.")
@@ -83,6 +86,7 @@ struct ProjectSessionsIntent: AppIntent {
 }
 
 /// What the actions do on a computer, through the connection a notification's answer uses.
+@available(iOS 16.0, *)
 @MainActor
 enum HostActions {
   enum Failure: LocalizedError {

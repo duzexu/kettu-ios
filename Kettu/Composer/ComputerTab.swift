@@ -13,6 +13,10 @@ struct ComputerTab: View {
   private static let foxTop = Color(hex: 0xFF7A3D)
 
   var body: some View {
+    observingProperties([model.host.$agents, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let held = computer.heldByYou
     let agent = model.host.harnessName(agentId)
     let app = Text(verbatim: computer.app ?? "").fontWeight(.semibold)

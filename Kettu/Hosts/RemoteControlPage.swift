@@ -6,7 +6,7 @@ import SwiftUI
 /// takes changes from its owner's devices, asking before any that would cut this one off.
 struct RemoteControlPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var failure: String?
   @State private var confirm: Confirmation?
 
@@ -18,6 +18,10 @@ struct RemoteControlPage: View {
   private var isUsingDirect: Bool { if case .direct? = host.reach { true } else { false } }
 
   var body: some View {
+    observingReads { remoteContent }
+  }
+
+  @ViewBuilder private var remoteContent: some View {
     Form {
       if let settings = admin.settings, let status = admin.remote {
         access(settings, status)
@@ -107,7 +111,7 @@ struct RemoteControlPage: View {
               }
             }
           } label: {
-            LabeledContent {
+            KettuLabeledContent {
               MenuValue(text: Text(verbatim: Self.sleepName(mode)))
             } label: {
               Text("Keep awake while idle").foregroundStyle(Palette.ink)
@@ -116,7 +120,7 @@ struct RemoteControlPage: View {
           }
           .buttonStyle(.plain)
         } else {
-          LabeledContent("Keep awake while idle", value: Self.sleepName(mode))
+          KettuLabeledContent("Keep awake while idle", value: Self.sleepName(mode))
         }
       }
     }
@@ -135,7 +139,9 @@ struct RemoteControlPage: View {
   private func devices(_ status: RemoteAccessStatus) -> some View {
     Section {
       ForEach(status.devices) { device in
-        NavigationLink(value: AppRoute.manage(host.id, .device(device.id))) { row(device, status) }
+        KettuRouteLink(value: AppRoute.manage(host.id, .device(device.id))) {
+          observingReads { row(device, status) }
+        }
       }
       if status.devices.isEmpty { Text("No devices yet.").foregroundStyle(Palette.ink3) }
     } header: {
@@ -187,9 +193,9 @@ struct RemoteControlPage: View {
     let direct = settings.remote.direct
     let relayOn = settings.remote.hasRelay
     return Section {
-      NavigationLink(value: AppRoute.manage(host.id, .relay)) {
-        LabeledContent {
-          relayValue(settings, status).lineLimit(1)
+      KettuRouteLink(value: AppRoute.manage(host.id, .relay)) {
+        KettuLabeledContent {
+          observingReads { relayValue(settings, status).lineLimit(1) }
         } label: {
           Label("Relay", image: .relay)
         }
@@ -207,19 +213,21 @@ struct RemoteControlPage: View {
       NavigationLink {
         DirectConnectionsPage(host: host, editable: editable)
       } label: {
-        LabeledContent {
+        KettuLabeledContent {
           if let port = direct.port { Text(verbatim: String(port)).monospacedDigit() }
         } label: {
           Label("Port and addresses", image: .location)
         }
       }
       if admin.supportsRemoteDataControl {
-        NavigationLink(value: AppRoute.manage(host.id, .portTunnels)) {
-          LabeledContent {
-            if let open = admin.forwards?.activeTunnels.count, open > 0 {
-              Text(LocalizedStringResource("Open port tunnels", defaultValue: "\(open) open"))
-            } else if settings.remote.allowUserForwards == false {
-              Text("Off")
+        KettuRouteLink(value: AppRoute.manage(host.id, .portTunnels)) {
+          KettuLabeledContent {
+            observingReads {
+              if let open = admin.forwards?.activeTunnels.count, open > 0 {
+                Text(KettuTextResource("Open port tunnels", defaultValue: "\(open) open"))
+              } else if settings.remote.allowUserForwards == false {
+                Text("Off")
+              }
             }
           } label: {
             Label("Port tunnels", image: .swap)
@@ -275,8 +283,10 @@ struct RemoteControlPage: View {
         NavigationLink {
           FileInboxPage(host: host)
         } label: {
-          LabeledContent("Sent files") {
-            if let recent = admin.inbox?.recent.count, recent > 0 { Text(recent, format: .number) }
+          KettuLabeledContent("Sent files") {
+            observingReads {
+              if let recent = admin.inbox?.recent.count, recent > 0 { Text(recent, format: .number) }
+            }
           }
         }
       }
@@ -356,7 +366,7 @@ struct SettingRow: View {
     if editable {
       Toggle(isOn: Binding(get: { on }, set: set)) { label }
     } else {
-      LabeledContent {
+      KettuLabeledContent {
         Text(on ? "On" : "Off").fixedSize()
       } label: {
         label

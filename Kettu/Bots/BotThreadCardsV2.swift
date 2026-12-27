@@ -18,21 +18,23 @@ struct BotReceiptCard: View {
   let entry: BotReceiptEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   var body: some View {
     BotJobsCard(title: Text("Handed out \(entry.jobs.count)")) {
       ForEach(Array(entry.jobs.enumerated()), id: \.element.requestId) { index, job in
-        if index > 0 { Rectangle().fill(Palette.lineSubtle).frame(height: 1) }
-        Button {
-          open(job)
-        } label: {
-          BotJobRow(
-            host: model.host, requestId: job.requestId, title: job.title.isEmpty ? job.projectName : job.title,
-            agentId: job.agentId, place: place(job), written: job.status)
+        observingReads {
+          if index > 0 { Rectangle().fill(Palette.lineSubtle).frame(height: 1) }
+          Button {
+            open(job)
+          } label: {
+            BotJobRow(
+              host: model.host, requestId: job.requestId, title: job.title.isEmpty ? job.projectName : job.title,
+              agentId: job.agentId, place: place(job), written: job.status)
+          }
+          .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
       }
     }
   }
@@ -64,7 +66,7 @@ struct BotDeliveryCard: View {
   let entry: BotDeliveryEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var busy = false
   @State private var failure: String?
@@ -74,6 +76,10 @@ struct BotDeliveryCard: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$botRequests, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let delivery = liveDelivery
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
@@ -138,10 +144,14 @@ struct BotNoticeCard: View {
   let entry: BotNoticeEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   var body: some View {
+    observingProperties([model.host.$botRequests]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let live = model.host.botRequests.first { $0.id == entry.requestId }
     let status = live?.status ?? entry.job.status
     let badge = BotV2Labels.requestStatusLabel(status)
@@ -331,6 +341,10 @@ struct BotTargetAccessCard: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     BotAskCard(
       icon: entry.registerProjectOnly ? .folderAdd : entry.requestedProjectPath == nil ? .computer : .folder,
       title: title, place: place, reason: entry.reason
@@ -455,6 +469,10 @@ struct BotSshAccessCard: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let server = entry.alias.isEmpty ? entry.endpoint : entry.alias
     BotAskCard(
       icon: .server, title: Text("Let it use SSH on \(server)?"),
@@ -524,6 +542,10 @@ struct BotChannelReplyCard: View {
   @State private var failure: String?
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 7) {
         Image(icon: .reply).font(Typography.icon(15)).foregroundStyle(Palette.att)
@@ -615,16 +637,17 @@ private struct BotReplyEditor: View {
   var body: some View {
     VStack(spacing: 0) {
       DrawerBar(title: Text("Edit reply")) {
-        Button("Send") {
+        Button {
           send(text)
           putAway()
+        } label: {
+          Text("Send").fontWeight(.semibold)
         }
-        .fontWeight(.semibold)
         .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       TextEditor(text: $text)
         .font(Typography.scaled(16, relativeTo: .body))
-        .scrollContentBackground(.hidden)
+        .kettuEditorBackground()
         .padding(10)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 16)
@@ -671,7 +694,7 @@ struct BotWorkRequestCard: View {
   let entry: BotWorkRequestEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @Environment(\.answersInDock) private var answersInDock
   @State private var answered = 0
@@ -703,6 +726,10 @@ struct BotWorkRequestCard: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$deviceName, model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if entry.waits, let perm = entry.permission, usesNativeCompoundCard(perm) {
       let tool = entry.syntheticToolEntry
       VStack(alignment: .leading, spacing: 6) {
@@ -854,7 +881,7 @@ struct BotWorkRequestCard: View {
       RoundedRectangle(cornerRadius: 16, style: .continuous)
         .strokeBorder(entry.waits ? Palette.attRing : Palette.line, lineWidth: 0.7)
     }
-    .sensoryFeedback(.success, trigger: answered)
+    .kettuSensoryFeedback(.success, trigger: answered)
   }
 
   private func workOptionLabel(_ option: PendingPermission.Option) -> String {
@@ -926,9 +953,13 @@ struct BotWorkPermissionEntryView: View {
   let tool: ToolEntry
   let model: SessionModel
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let context = BotWorkApprovalContext.resolve(model: model, app: app)
     switch context.route {
     case .direct:
@@ -965,7 +996,7 @@ struct BotWorkReadOnlyPermissionCard: View {
   let model: SessionModel
   var forceFallbackBanner: Bool = false
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var botRef: BotSessionRef? {
     model.host.summary(model.id)?.bot
@@ -993,6 +1024,10 @@ struct BotWorkReadOnlyPermissionCard: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 8) {
         if escalated {
@@ -1058,7 +1093,7 @@ struct BotWorkReadOnlyBar: View {
   let model: SessionModel
   let session: SessionView
 
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var confirmCopy = false
   @State private var copying = false
@@ -1095,6 +1130,10 @@ struct BotWorkReadOnlyBar: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .top, spacing: 8) {

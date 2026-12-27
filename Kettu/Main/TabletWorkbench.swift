@@ -1,27 +1,25 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 /// Shared state for iPad's 3rd column (Workbench / Bot panel / Inbox detail).
 /// Exposed via `@Environment(\.tabletWorkbench)` so Session screens and Workstream 3's Workbench
 /// grid plug straight into Column 3 without modifying `MainView.swift`.
-@Observable
 @MainActor
 final class TabletWorkbenchState {
-  var isOpen = false
+  @KettuTracked var isOpen = false
   /// True when `SplitMain` is wide enough to dock Column 3 beside Column 2.
-  private(set) var canDock = false
+  @KettuTracked private(set) var canDock = false
   /// Opening and closing Column 3 leaves the page's width as it is, so it moves in and out instead
   /// of appearing in one step.
-  @ObservationIgnored var slides = true
+  var slides = true
   /// Whether Column 3 is currently docked beside Column 2 rather than presented as a floating card.
   /// Computed synchronously from `canDock && isOpen` so detail-pane toolbars never suffer a
   /// second-frame invalidation from a deferred `.onChange` mutation.
   var isDocked: Bool { canDock && isOpen }
   /// The tool page open inside Column 3 (`nil` shows the Workbench grid).
-  var selectedPanel: WorkbenchPanel? = nil
+  @KettuTracked var selectedPanel: WorkbenchPanel? = nil
   /// Active Inbox item displayed in Column 3 when Inbox is open in Column 2.
-  var overviewDetail: InboxDetailRoute? = nil
+  @KettuTracked var overviewDetail: InboxDetailRoute? = nil
 
   func setCanDock(_ next: Bool) {
     if canDock != next { canDock = next }
@@ -207,9 +205,9 @@ struct TabletWorkbenchToggleButton: View {
 /// - For Inbox: `InboxDetailPage` side-by-side with the inbox list.
 struct TabletWorkbenchColumn: View {
   let context: TabletColumn3Context
-  @Bindable var state: TabletWorkbenchState
+  let state: TabletWorkbenchState
   var floating = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.tabletWorkbenchGridBuilder) private var customGridBuilder
   @State private var botPath: [AppRoute] = []
 
@@ -226,6 +224,10 @@ struct TabletWorkbenchColumn: View {
   }
 
   var body: some View {
+    observingReads { column }
+  }
+
+  @ViewBuilder private var column: some View {
     let content = VStack(spacing: 0) {
       if !usesPanelNavigationBar {
         header
@@ -326,7 +328,7 @@ struct TabletWorkbenchColumn: View {
       if let host = app.host(ref.hostId) {
         let session = host.session(ref.sessionId)
         if let panel = state.selectedPanel {
-          NavigationStack {
+          KettuNavigationStack {
             SessionPanelPage(
               workbench: panel,
               session: session,
@@ -346,7 +348,7 @@ struct TabletWorkbenchColumn: View {
                   }
                 }
               }
-              ToolbarItem(placement: .topBarTrailing) {
+              KettuTrailingIcon {
                 Button {
                   state.close()
                 } label: {
@@ -375,19 +377,20 @@ struct TabletWorkbenchColumn: View {
 
     case .bot(let hostId, let botId):
       if let host = app.host(hostId) {
-        NavigationStack(path: $botPath) {
+        KettuPathStack(path: $botPath) {
           BotAboutView(host: host, botId: botId) { state.close() }
-            .navigationDestination(for: AppRoute.self) { RouteView(route: $0) }
+        } destination: {
+          RouteView(route: $0)
         }
         .environment(\.openBotPage) { botPath.append($0) }
-        .onChange(of: "\(hostId)/\(botId)") { botPath = [] }
+        .kettuOnChange(of: "\(hostId)/\(botId)") { botPath = [] }
       } else {
         placeholder(icon: .bot, text: "Bot unavailable")
       }
 
     case .overview:
       if let detail = state.overviewDetail {
-        NavigationStack {
+        KettuNavigationStack {
           InboxDetailPage(initialRoute: detail, embedded: true)
         }
         .id(detail)
@@ -452,6 +455,10 @@ private struct DefaultWorkbenchGrid: View {
   }
 
   var body: some View {
+    observingReads { grid }
+  }
+
+  @ViewBuilder private var grid: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         LazyVGrid(

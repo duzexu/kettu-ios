@@ -34,9 +34,9 @@ struct UsageTrendCard: View {
       legend(plot, bar)
       foot(plot)
     }
-    .sensoryFeedback(.selection, trigger: picked)
-    .onChange(of: trend.bars) { picked = nil }
-    .onChange(of: trend.series.map(\.id)) { hidden = [] }
+    .kettuSensoryFeedback(.selection, trigger: picked)
+    .kettuOnChange(of: trend.bars) { picked = nil }
+    .kettuOnChange(of: trend.series.map(\.id)) { hidden = [] }
   }
 
   // MARK: Legend
@@ -54,9 +54,9 @@ struct UsageTrendCard: View {
           HStack(spacing: 0) {
             RoundedRectangle(cornerRadius: 3).fill(Palette.usageAgent(series.color)).frame(width: 9, height: 9)
               .padding(.trailing, 7)
-            Text(verbatim: series.name).lineLimit(1)
+            Text(verbatim: series.name).tracking(-0.14).lineLimit(1)
             Spacer(minLength: 6)
-            Text(verbatim: UsageWords.value(value, trend.kind)).fontWeight(.medium).strikethrough(off)
+            Text(verbatim: UsageWords.value(value, trend.kind)).tracking(-0.14).fontWeight(.medium).strikethrough(off)
               .foregroundStyle(Palette.ink).lineLimit(1).layoutPriority(1)
           }
           .frame(minHeight: 32)
@@ -72,17 +72,18 @@ struct UsageTrendCard: View {
         HStack(spacing: 7) {
           DashMark().stroke(Palette.ink.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2]))
             .frame(width: 11, height: 2).padding(.trailing, -2)
-          Text(verbatim: averageName).lineLimit(1).minimumScaleFactor(0.8)
+          Text(verbatim: averageName).tracking(-0.14).lineLimit(1).minimumScaleFactor(0.8)
           Spacer(minLength: 4)
           if case .line(let value) = average {
-            Text(verbatim: UsageWords.value(value, trend.kind)).fontWeight(.medium).foregroundStyle(Palette.ink)
+            Text(verbatim: UsageWords.value(value, trend.kind)).tracking(-0.14).fontWeight(.medium).foregroundStyle(
+              Palette.ink)
           }
         }
         .frame(minHeight: 32)
         .accessibilityElement(children: .combine)
       }
     }
-    .font(Typography.scaled(13.5, relativeTo: .footnote)).tracking(-0.14).monospacedDigit()
+    .font(Typography.scaled(13.5, relativeTo: .footnote)).monospacedDigit()
     .foregroundStyle(Palette.ink2)
     .padding(.top, 6)
   }
@@ -145,15 +146,18 @@ struct UsageTrendCard: View {
           default: UsageFormat.day(bar.from)
           }
         Text("Busiest \(Text.figure(when)) · \(UsageWords.value(plot.totals[best], trend.kind))")
+          .usageFootItem()
       }
       let begun = trend.bars.count { !$0.later }
       let days = Text.figure(String(localized: "\("\(plot.used)") of \("\(begun)")"))
-      switch trend.unit {
-      case .hour: Text("Used in \(days) hours")
-      case .day: Text("Used on \(days) days")
-      case .week: Text("Used in \(days) weeks")
-      case .month: Text("Used in \(days) months")
-      }
+      let used: Text =
+        switch trend.unit {
+        case .hour: Text("Used in \(days) hours")
+        case .day: Text("Used on \(days) days")
+        case .week: Text("Used in \(days) weeks")
+        case .month: Text("Used in \(days) months")
+        }
+      used.usageFootItem()
     }
   }
 
@@ -302,7 +306,7 @@ struct UsagePlotView: View {
   var body: some View {
     Canvas { context, size in draw(context, size) }
       .frame(height: tall + text + 13)
-      .onGeometryChange(for: CGFloat.self) {
+      .kettuGeometry(for: CGFloat.self) {
         $0.size.width
       } action: {
         width = $0
@@ -323,7 +327,7 @@ struct UsagePlotView: View {
     let wide = max(1.6, step * (bars.count > 60 ? 0.78 : 0.7))
     func y(_ value: Double) -> CGFloat { tall - CGFloat(value / plot.top) * (tall - head) }
     func label(_ text: String, _ color: Color = Palette.ink3) -> GraphicsContext.ResolvedText {
-      context.resolve(Text(verbatim: text).font(.system(size: self.text)).foregroundStyle(color))
+      context.resolve(Text(verbatim: text).font(.system(size: self.text)).kettuTextColor(color))
     }
 
     if trend.unit == .day, bars.count <= 31 {
@@ -357,10 +361,8 @@ struct UsagePlotView: View {
         let height = max(0.6, low - y(sum) - (last ? 0 : 0.8))
         let rect = CGRect(x: x, y: last ? y(sum) : low - height, width: wide, height: height)
         let round = last ? min(2.2, height, wide / 2) : 0
-        its.fill(
-          Path(
-            roundedRect: rect,
-            cornerRadii: RectangleCornerRadii(topLeading: round, topTrailing: round)),
+        its.fillUsageBar(
+          rect, top: round,
           with: .color(
             picked == nil || on ? Palette.usageAgent(trend.series[place].color) : Palette.ink.opacity(0.17)))
       }

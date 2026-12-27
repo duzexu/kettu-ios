@@ -8,7 +8,7 @@ import SwiftUI
 struct NewSubSessionPage: View {
   let host: HostModel
   let parentId: String
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
   @State private var prompt = ""
   @State private var agentId: String?
@@ -40,6 +40,10 @@ struct NewSubSessionPage: View {
   private var connected: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([drafts?.$items, drafts?.$surfaces, details.$details]) { observingReads { sessionPage } }
+  }
+
+  @ViewBuilder private var sessionPage: some View {
     let all = host.subSessionList(of: parentId)
     let under = all.filter { $0.origin != .subagent }
     let subagents = all.count - under.count
@@ -63,15 +67,18 @@ struct NewSubSessionPage: View {
             if subagents > 0 { Text("and ^[\(subagents) sub-agent](inflect: true)") }
           }
           ForEach(under) { summary in
-            SubSessionRow(host: host, summary: summary, detail: details[summary.id], kind: kind(summary), result: false)
+            observingReads {
+              SubSessionRow(
+                host: host, summary: summary, detail: details[summary.id], kind: kind(summary), result: false)
+            }
           }
         }
       }
       .padding(.bottom, 24)
     }
     // 底部使用自管键盘垫高底栏，采用滚动即收起键盘并在拖拽开始时兜底释放焦点。
-    .scrollDismissesKeyboard(.immediately)
-    .onScrollPhaseChange { oldPhase, phase in
+    .kettuScrollKeyboardDismissal(immediately: true)
+    .kettuScrollPhase { oldPhase, phase in
       if oldPhase != .interacting && phase == .interacting {
         keyboard.dismissKeyboard()
       }
@@ -79,15 +86,17 @@ struct NewSubSessionPage: View {
     }
     .listGround()
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      KeyboardSafeBottomBar(observer: keyboard) {
-        composer
+      observingReads {
+        KeyboardSafeBottomBar(observer: keyboard) {
+          composer
+        }
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
     .background { KeyboardInsetAnchor(observer: keyboard).ignoresSafeArea() }
     .kettuNavigationTitle(Text("New sub-session"), subtitle: parent.map { Text("of \($0.shownTitle) (parent)") })
     .navigationBarTitleDisplayMode(.inline)
-    .toolbarVisibility(.hidden, for: .tabBar)
+    .kettuHiddenTabBar()
     .alert(
       "Couldn't start the session", isPresented: Binding(get: { failure != nil }, set: { _ in failure = nil })
     ) {
@@ -97,13 +106,13 @@ struct NewSubSessionPage: View {
     }
     .attachmentPickers(drafts, photos: $choosingPhotos, camera: $takingPhoto, files: $choosingFiles)
     // 系统附件选择器关闭后立即对账键盘高度，避免输入框藏在输入法下方
-    .onChange(of: choosingPhotos) { wasOpen, open in
+    .kettuOnChange(of: choosingPhotos) { wasOpen, open in
       if wasOpen && !open { keyboard.scheduleReconcileAfterModalDismiss() }
     }
-    .onChange(of: takingPhoto) { wasOpen, open in
+    .kettuOnChange(of: takingPhoto) { wasOpen, open in
       if wasOpen && !open { keyboard.scheduleReconcileAfterModalDismiss() }
     }
-    .onChange(of: choosingFiles) { wasOpen, open in
+    .kettuOnChange(of: choosingFiles) { wasOpen, open in
       if wasOpen && !open { keyboard.scheduleReconcileAfterModalDismiss() }
     }
     .onAppear {
@@ -151,7 +160,9 @@ struct NewSubSessionPage: View {
       }
     } row: {
       HostIcon(host.info, size: 14, relativeTo: .footnote)
-        .overlay(alignment: .topTrailing) { ConnectionMark(signal: host.signal, size: 5).offset(x: 5, y: -3) }
+        .overlay(alignment: .topTrailing) {
+          observingReads { ConnectionMark(signal: host.signal, size: 5).offset(x: 5, y: -3) }
+        }
         .padding(.trailing, 3)
       Text(host.displayName).lineLimit(1).truncationMode(.tail)
       Text(verbatim: "/").foregroundStyle(.quaternary).padding(.horizontal, 2)
@@ -213,15 +224,17 @@ struct NewSubSessionPage: View {
         }
         .buttonStyle(ComposerChipStyle(open: choosingModel))
         .drawer(isPresented: $choosingModel) {
-          AgentPanel(
-            host: host, agentId: agent, options: options, activeProvider: activeProv,
-            set: { values[$0] = $1 }, pickProvider: { pickProvider($0, for: agent) },
-            choose: { picked, chosen, selection in
-              agentId = picked
-              values = chosen
-              draftProvider = nil
-              if let selection { pickProvider(selection, for: picked) }
-            })
+          observingReads {
+            AgentPanel(
+              host: host, agentId: agent, options: options, activeProvider: activeProv,
+              set: { values[$0] = $1 }, pickProvider: { pickProvider($0, for: agent) },
+              choose: { picked, chosen, selection in
+                agentId = picked
+                values = chosen
+                draftProvider = nil
+                if let selection { pickProvider(selection, for: picked) }
+              })
+          }
         }
         .layoutPriority(2)
         .accessibilityLabel(

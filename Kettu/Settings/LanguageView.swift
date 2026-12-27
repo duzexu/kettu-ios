@@ -4,7 +4,7 @@ import SwiftUI
 /// Follow iPhone and the two languages, each in its own name with the language's name under it, the
 /// chosen one checked. A choice applies at once.
 struct LanguageView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     Form {

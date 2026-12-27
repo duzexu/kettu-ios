@@ -239,6 +239,10 @@ struct MarketSheets: ViewModifier {
   @State private var next: MarketSheet?
 
   func body(content: Content) -> some View {
+    observingProperties(models.map { $0.$toast }) { presentation(content) }
+  }
+
+  @ViewBuilder private func presentation(_ content: Content) -> some View {
     let speaking = open == nil ? models.first { $0.toast != nil } : nil
     content
       .modifier(MarketSheetPresenter(open: $open))
@@ -264,12 +268,12 @@ struct MarketSheetPresenter: ViewModifier {
     content
       .sheet(item: part(tall: true)) { sheet($0).popHost() }
       .drawer(item: part(tall: false)) { sheet($0) }
-      .onChange(of: open?.id) { _, now in
+      .kettuOnChange(of: open?.id) { _, now in
         guard now == nil, let next else { return }
         self.next = nil
         Task {
           // Once the one before it is gone from the screen.
-          try? await Task.sleep(for: .milliseconds(380))
+          try? await Task.kettuSleep(for: .milliseconds(380))
           open = next
         }
       }

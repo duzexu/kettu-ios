@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import os
 
 // Independent client Data Lane (`Noise_IK` + `hello.role = "data"` + `StreamMux`) with strict
@@ -16,11 +15,11 @@ public final class NoiseStreamMuxTransport: StreamMuxTransport {
   }
 
   private let transport: any Transport
-  private let sendState: Mutex<SendState>
+  private let sendState: KettuMutex<SendState>
 
   public init(transport: any Transport, channel: NoiseChannel) {
     self.transport = transport
-    self.sendState = Mutex(SendState(channel: channel))
+    self.sendState = KettuMutex(SendState(channel: channel))
   }
 
   public func sendJson(_ message: DataLaneControlMessage) throws {
@@ -73,8 +72,8 @@ public final class ClientDataLane: Sendable {
   private struct State {
     var closed = false
     var closingReason: ClosingReason?
-    var heardAt: ContinuousClock.Instant = .now
-    var pingedAt: ContinuousClock.Instant?
+    var heardAt: KettuClock.Instant = .now
+    var pingedAt: KettuClock.Instant?
     var idleTimer: Task<Void, Never>?
     var keepaliveTask: Task<Void, Never>?
     var readTask: Task<Void, Never>?
@@ -87,11 +86,11 @@ public final class ClientDataLane: Sendable {
 
   private let transport: any Transport
   private let muxTransport: NoiseStreamMuxTransport
-  private let idleTimeout: Duration
-  private let quietInterval: Duration
-  private let answerTimeout: Duration
+  private let idleTimeout: KettuDuration
+  private let quietInterval: KettuDuration
+  private let answerTimeout: KettuDuration
   private let onEnded: (@Sendable () -> Void)?
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   /// Creates an active `ClientDataLane` from an already-welcomed `NoiseChannel` and `Transport`.
   public init(
@@ -100,9 +99,9 @@ public final class ClientDataLane: Sendable {
     routeKind: DataLaneRouteKind,
     welcomeVersion: Int,
     welcomeFeatures: Set<String>,
-    idleTimeout: Duration = DataLaneConstants.idleTimeout,
-    quietInterval: Duration = .seconds(10),
-    answerTimeout: Duration = .seconds(5),
+    idleTimeout: KettuDuration = DataLaneConstants.idleTimeout,
+    quietInterval: KettuDuration = .seconds(10),
+    answerTimeout: KettuDuration = .seconds(5),
     onEnded: (@Sendable () -> Void)? = nil
   ) {
     self.transport = transport
@@ -118,7 +117,7 @@ public final class ClientDataLane: Sendable {
     self.muxTransport = muxTransport
 
     // Break init-order cycle for `onActiveCountChange` callback using a weak box.
-    let selfBox = Mutex<ClientDataLane?>(nil)
+    let selfBox = KettuMutex<ClientDataLane?>(nil)
     self.mux = StreamMux(
       role: .initiator,
       transport: muxTransport,
@@ -159,7 +158,7 @@ public final class ClientDataLane: Sendable {
     target: LaneTarget,
     initWindow: Int? = nil,
     meta: JSONObject? = nil,
-    timeout: Duration = DataLaneConstants.defaultOpenTimeout
+    timeout: KettuDuration = DataLaneConstants.defaultOpenTimeout
   ) async throws -> MuxStream {
     guard !isClosed else {
       throw HostRequestError(code: "unavailable", message: "Data lane is closed")
@@ -182,12 +181,12 @@ public final class ClientDataLane: Sendable {
     client: ClientInfo,
     routeKind: DataLaneRouteKind,
     p2pFeature: Bool = true,
-    welcomeTimeout: Duration = DataLaneConstants.welcomeTimeout,
-    idleTimeout: Duration = DataLaneConstants.idleTimeout,
+    welcomeTimeout: KettuDuration = DataLaneConstants.welcomeTimeout,
+    idleTimeout: KettuDuration = DataLaneConstants.idleTimeout,
     onEnded: (@Sendable () -> Void)? = nil
   ) async throws -> ClientDataLane {
     let deadline = Task {
-      guard (try? await Task.sleep(for: welcomeTimeout)) != nil else { return }
+      guard (try? await Task.kettuSleep(for: welcomeTimeout)) != nil else { return }
       transport.close()
     }
     defer { deadline.cancel() }
@@ -266,7 +265,7 @@ public final class ClientDataLane: Sendable {
     via remote: RemoteChannel,
     policy: DataLaneRelayPolicy = .noCommunity,
     bypassP2pBackoff: Bool = false,
-    timeout: Duration = .seconds(10),
+    timeout: KettuDuration = .seconds(10),
     onStage: (@Sendable (DialStage) -> Void)? = nil,
     onEnded: (@Sendable () -> Void)? = nil
   ) async throws -> ClientDataLane {
@@ -308,7 +307,7 @@ public final class ClientDataLane: Sendable {
       // Stage 1: Direct LAN / VPN addresses first.
       if !ctx.addresses.isEmpty {
         onStage?(.dialingDirect)
-        let directProbeTimeout: Duration =
+        let directProbeTimeout: KettuDuration =
           ((ctx.isOnOfficialRelay || ctx.isOnBlockedRdRelay) && (ctx.supportsP2p || !permittedRelays.isEmpty))
           ? min(timeout, DataLaneConstants.officialRelayDirectTimeout)
           : timeout
@@ -420,7 +419,7 @@ public final class ClientDataLane: Sendable {
 
     if !ctx.addresses.isEmpty || canTryOwnRelay {
       onStage?(.dialingDirect)
-      let directProbeTimeout: Duration =
+      let directProbeTimeout: KettuDuration =
         (policy == .noOfficial && !canTryOwnRelay && ctx.isOnOfficialRelay && ctx.supportsP2p)
         ? min(timeout, DataLaneConstants.officialRelayDirectTimeout)
         : timeout
@@ -505,7 +504,7 @@ public final class ClientDataLane: Sendable {
     mode: RelayRoutingMode,
     access: RemoteChannel.RelayAccess,
     policy: DataLaneRelayPolicy,
-    timeout: Duration
+    timeout: KettuDuration
   ) async throws -> (any Transport, DataLaneRouteKind) {
     let normalizedMain = Relay.origin(of: access.main) ?? access.main
     let needsToken = relays.contains(where: \.sendsToken)
@@ -635,7 +634,7 @@ public final class ClientDataLane: Sendable {
     ownRelays: [RelayEndpoint] = [],
     hostRelayId: String?,
     relayOpen: (@Sendable (URL, _ pin: String?) throws -> any RelaySocket)?,
-    timeout: Duration
+    timeout: KettuDuration
   ) async throws -> (any Transport, DataLaneRouteKind) {
     struct DialOutcome: Sendable {
       let transport: any Transport
@@ -651,13 +650,13 @@ public final class ClientDataLane: Sendable {
     let safeOwns = (ownRelays.isEmpty ? ownRelay.map { [$0] } ?? [] : ownRelays).filter { !$0.sendsToken }
     let directCount = addresses.count
     let hasOwnRelay = !safeOwns.isEmpty && hostRelayId != nil && relayOpen != nil
-    let headStart: Duration = (directCount > 0 && hasOwnRelay) ? DataLaneConstants.directHeadStart : .zero
+    let headStart: KettuDuration = (directCount > 0 && hasOwnRelay) ? DataLaneConstants.directHeadStart : .zero
     let (directFailedStream, directFailedContinuation) = AsyncStream.makeStream(of: Void.self)
-    let remainingDirect = Mutex(directCount)
+    let remainingDirect = KettuMutex(directCount)
 
     return try await withThrowingTaskGroup(of: Event.self) { group in
       group.addTask {
-        try? await Task.sleep(for: timeout)
+        try? await Task.kettuSleep(for: timeout)
         return .timedOut
       }
 
@@ -728,10 +727,10 @@ public final class ClientDataLane: Sendable {
     }
   }
 
-  private static func waitHeadStart(_ duration: Duration, until earlySignal: AsyncStream<Void>) async {
+  private static func waitHeadStart(_ duration: KettuDuration, until earlySignal: AsyncStream<Void>) async {
     await withTaskGroup(of: Void.self) { group in
       group.addTask {
-        try? await Task.sleep(for: duration)
+        try? await Task.kettuSleep(for: duration)
       }
       group.addTask {
         for await _ in earlySignal { break }
@@ -793,9 +792,9 @@ public final class ClientDataLane: Sendable {
   private func startKeepalive() {
     let task = Task { [weak self, quietInterval, answerTimeout] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.kettuSleep(for: .seconds(1))
         guard let self, !self.isClosed else { return }
-        let now = ContinuousClock.now
+        let now = KettuClock.now
         enum Action {
           case none
           case sendPing
@@ -839,7 +838,7 @@ public final class ClientDataLane: Sendable {
 
   private func armIdleTimerIfNeeded() {
     let timer = Task { [weak self, idleTimeout] in
-      guard (try? await Task.sleep(for: idleTimeout)) != nil, let self else { return }
+      guard (try? await Task.kettuSleep(for: idleTimeout)) != nil, let self else { return }
       if !self.isClosed, self.mux.activeCount == 0 {
         self.end()
       }

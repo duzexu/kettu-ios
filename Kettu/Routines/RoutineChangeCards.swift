@@ -8,10 +8,14 @@ struct RoutineChangeCard: View {
   let entry: RoutineChangeEntry
   let model: SessionModel
   @Environment(\.answersInDock) private var answersInDock
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var busy: String?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top, spacing: 9) {
         Image(icon: .routines)
@@ -134,6 +138,10 @@ struct RoutineChangeDock: View {
   }
 
   var body: some View {
+    observingProperties([host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 7) {
       DockFacts {
         ForEach(rows) { row in
@@ -160,11 +168,11 @@ struct RoutineChangeDock: View {
 
   @ViewBuilder private func rowValue(_ row: Row) -> some View {
     if let from = row.from {
-      let oldText = Text(verbatim: from).strikethrough(color: Palette.ink3).foregroundStyle(Palette.ink3)
-      let arrow = Text(verbatim: " → ").foregroundStyle(Palette.ink3)
+      let oldText = Text(verbatim: from).strikethrough(color: Palette.ink3).kettuTextColor(Palette.ink3)
+      let arrow = Text(verbatim: " → ").kettuTextColor(Palette.ink3)
       let newText = Text(verbatim: row.to)
         .fontWeight(.medium)
-        .foregroundStyle(row.danger ? Palette.dangerStrong : Palette.ink)
+        .kettuTextColor(row.danger ? Palette.dangerStrong : Palette.ink)
       Text("\(oldText)\(arrow)\(newText)")
         .fixedSize(horizontal: false, vertical: true)
     } else if row.field == .agent {
@@ -323,9 +331,13 @@ struct RoutineChangeDock: View {
 struct RoutineChangeLine: View {
   let entry: RoutineChangeEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingProperties([model.host.$deviceName]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 7) {
       Image(icon: mark.icon)
         .font(Typography.icon(14))
@@ -370,7 +382,7 @@ struct RoutineChangeLine: View {
   }
 
   private var words: Text {
-    let name = Text(verbatim: entry.routine.name).fontWeight(.medium).foregroundStyle(Palette.threadText)
+    let name = Text(verbatim: entry.routine.name).fontWeight(.medium).kettuTextColor(Palette.threadText)
     let notes = Text(verbatim: notesText.map { " · \($0)" }.joined())
     let phrase: Text =
       if case .done? = entry.outcome {

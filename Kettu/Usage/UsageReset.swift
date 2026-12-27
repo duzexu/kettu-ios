@@ -7,7 +7,7 @@ struct UsageResetDrawer: View {
   let card: QuotaCard
   /// Says what the spend did once it worked.
   let done: (String) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @State private var chosen: String?
   /// One per credit chosen, kept across tries.
@@ -24,6 +24,10 @@ struct UsageResetDrawer: View {
   private var host: HostModel? { resets.flatMap { app.host($0.hostId) } }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(spacing: 0) {
       UsageDrawerHead(title: Text("Use a reset?")) { EmptyView() }
       VStack(alignment: .leading, spacing: 0) {
@@ -65,16 +69,14 @@ struct UsageResetDrawer: View {
     .drawerHeight(.fit)
     .onAppear { chosen = chosen ?? credits.first?.id }
     .task(id: scheme) {
-      let drawing = ImageRenderer(
-        content: AgentMark(card.card.agentId, size: 17).environment(\.colorScheme, scheme))
-      drawing.scale = displayScale
-      mark = drawing.uiImage.map(Image.init(uiImage:))
+      let agent = AgentMark(card.card.agentId, size: 17).environment(\.colorScheme, scheme)
+      mark = kettuMarkImage(agent, side: 17, scale: displayScale).map(Image.init(uiImage:))
     }
-    .sensoryFeedback(.selection, trigger: chosen)
+    .kettuSensoryFeedback(.selection, trigger: chosen)
   }
 
   private var who: Text {
-    let name = Text(verbatim: card.name).fontWeight(.semibold).foregroundStyle(Palette.ink)
+    let name = Text(verbatim: card.name).fontWeight(.semibold).kettuTextColor(Palette.ink)
     return mark.map { Text("\(Text($0).baselineOffset(-2.5)) \(name)") } ?? name
   }
 
@@ -87,8 +89,7 @@ struct UsageResetDrawer: View {
       failure = nil
     } label: {
       HStack(spacing: 12) {
-        Circle().fill(on ? Palette.control : .clear)
-          .strokeBorder(on ? .clear : Palette.lineStrong, lineWidth: 1.5)
+        Circle().kettuFill(on ? Palette.control : .clear, border: on ? .clear : Palette.lineStrong, lineWidth: 1.5)
           .overlay { if on { Circle().fill(.white).frame(width: 8, height: 8) } }
           .frame(width: 20, height: 20)
         VStack(alignment: .leading, spacing: 0) {

@@ -1,10 +1,8 @@
 import KettuKit
-import Observation
 import UIKit
 
 /// One device's live screen while it is shown: the host's frames, decoded and acknowledged, and
 /// the user's touches and typing sent back in order.
-@Observable
 final class DeviceStream {
   enum Phase: Equatable {
     case starting
@@ -24,33 +22,33 @@ final class DeviceStream {
   let deviceId: String
   /// The session holding the device, which the host serves it to alone.
   let sessionId: String
-  private(set) var phase: Phase = .starting
+  @KettuTracked private(set) var phase: Phase = .starting
   /// The picture's size in pixels: the decoded frames', else the seed's, else the screen's.
-  private(set) var pictureSize: CGSize?
+  @KettuTracked private(set) var pictureSize: CGSize? = nil
   /// The picture shown before the first frame is decoded.
-  private(set) var seed: UIImage?
+  @KettuTracked private(set) var seed: UIImage? = nil
   /// A frame was decoded since the stream started.
-  private(set) var decoded = false
+  @KettuTracked private(set) var decoded = false
   /// How the device is turned, as its screen last said: `portrait`, `landscape_left` and so on.
-  private(set) var orientation = "portrait"
+  @KettuTracked private(set) var orientation = "portrait"
   /// The device's own frame; nil for a plain one, or until the host has answered.
-  private(set) var chrome: MobileDeviceChrome?
+  @KettuTracked private(set) var chrome: MobileDeviceChrome? = nil
   /// The host has answered for the frame.
-  private(set) var chromeRead = false
-  @ObservationIgnored let decoder = DeviceDecoder()
+  @KettuTracked private(set) var chromeRead = false
+  let decoder = DeviceDecoder()
 
-  @ObservationIgnored private let client: MobileDeviceClient
-  @ObservationIgnored private var screen: MobileDeviceScreen?
-  @ObservationIgnored private var record: Data?
-  @ObservationIgnored private var configuredCodec: MobileDeviceCodec?
-  @ObservationIgnored private var gate = MobileDeviceFrameGate()
-  @ObservationIgnored private var acks = MobileDeviceAcks()
-  @ObservationIgnored private var inputs = MobileDeviceInputQueue()
-  @ObservationIgnored private var sending = false
-  @ObservationIgnored private(set) var watching = false
+  private let client: MobileDeviceClient
+  private var screen: MobileDeviceScreen?
+  private var record: Data?
+  private var configuredCodec: MobileDeviceCodec?
+  private var gate = MobileDeviceFrameGate()
+  private var acks = MobileDeviceAcks()
+  private var inputs = MobileDeviceInputQueue()
+  private var sending = false
+  private(set) var watching = false
   /// Counts watches, so what an earlier one answers late is dropped.
-  @ObservationIgnored private var watches = 0
-  @ObservationIgnored private var lastRecovery: ContinuousClock.Instant?
+  private var watches = 0
+  private var lastRecovery: KettuClock.Instant?
 
   init(deviceId: String, sessionId: String, client: MobileDeviceClient) {
     self.deviceId = deviceId
@@ -188,7 +186,7 @@ final class DeviceStream {
   /// keyframe, so a frame that failed to decode costs one group of pictures.
   private func recover() {
     guard watching else { return }
-    let now = ContinuousClock.now
+    let now = KettuClock.now
     if let lastRecovery, now - lastRecovery < .seconds(1) { return }
     lastRecovery = now
     start()
@@ -200,7 +198,7 @@ final class DeviceStream {
     let watch = watches
     Task { [weak self] in
       // A few milliseconds gather a burst's frames into one acknowledgement.
-      try? await Task.sleep(for: .milliseconds(4))
+      try? await Task.kettuSleep(for: .milliseconds(4))
       guard let self, let seq = acks.take(), watch == watches else { return }
       do {
         try await client.ack(deviceId, sessionId: sessionId, seq: seq)

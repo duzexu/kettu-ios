@@ -20,7 +20,7 @@ struct PhoneReportPage: View {
 
   /// Opened from the notice after a crash, so its report is ticked.
   var crash = false
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var text = ""
   /// The draft a computer wrote, and who wrote it on which computer, while it stands unedited.
   @State private var draft: (text: String, agent: String?, host: String)?
@@ -32,7 +32,7 @@ struct PhoneReportPage: View {
   @State private var withMetrics = true
   @State private var computers: Set<String> = []
   @State private var computerRange: ReportRange = .today
-  @State private var pickedItems: [PhotosPickerItem] = []
+  @State private var pickedItems: [KettuPhotoItem] = []
   @State private var screenshots: [ScreenshotItem] = []
   @State private var packing = false
   /// What goes once packed, for the user to look over.
@@ -56,6 +56,10 @@ struct PhoneReportPage: View {
   private var hasSelectedComputers: Bool { online.contains { computers.contains($0.id) } }
 
   var body: some View {
+    observingProperties([CrashReports.shared.$files]) { observingReads { reportPage } }
+  }
+
+  @ViewBuilder private var reportPage: some View {
     Form {
       if let sent {
         done(sent)
@@ -67,8 +71,8 @@ struct PhoneReportPage: View {
     }
     .formPage(Text("Report a problem"))
     .toolbar {
-      if sent == nil && bundle == nil {
-        ToolbarItem(placement: .confirmationAction) {
+      ToolbarItem(placement: .confirmationAction) {
+        if sent == nil && bundle == nil {
           if packing {
             ProgressView()
           } else {
@@ -85,7 +89,7 @@ struct PhoneReportPage: View {
       guard withCrash, !app.account.isSignedIn, !crashes.isEmpty else { return }
       shared = try? PhoneBundle.make(device: deviceFacts, log: false, crashes: crashes, screenshots: []).zip
     }
-    .onChange(of: pickedItems) { _, items in
+    .kettuOnChange(of: pickedItems) { _, items in
       guard !items.isEmpty else { return }
       Task { await loadScreenshots(items) }
     }
@@ -95,14 +99,30 @@ struct PhoneReportPage: View {
     }
   }
 
+  private struct AddScreenshotLabel: View {
+    var body: some View {
+      VStack(spacing: 4) {
+        Image(icon: .plus).font(Typography.icon(20, .medium)).foregroundStyle(Palette.primaryInk)
+        Text("Add")
+          .font(Typography.scaled(12, .medium, relativeTo: .caption))
+          .foregroundStyle(Palette.ink2)
+      }
+      .frame(width: 82, height: 82)
+      .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .strokeBorder(Palette.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+      )
+    }
+  }
+
   // MARK: What happened
 
   @ViewBuilder private var form: some View {
     Section {
-      TextField("What happened, and what you expected", text: $text, axis: .vertical)
+      KettuMultilineField(Text("What happened, and what you expected"), text: $text, lines: 4...12)
         .font(Typography.scaled(16, relativeTo: .callout))
         .lineSpacing(5)
-        .lineLimit(4...12)
         .formRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 14, trailing: 14))
     } header: {
       HStack {
@@ -179,23 +199,12 @@ struct PhoneReportPage: View {
           }
 
           if screenshots.count < Self.maxScreenshots {
-            PhotosPicker(
+            KettuPhotosPicker(
               selection: $pickedItems,
               maxSelectionCount: Self.maxScreenshots - screenshots.count,
               matching: .images
             ) {
-              VStack(spacing: 4) {
-                Image(icon: .plus).font(Typography.icon(20, .medium)).foregroundStyle(Palette.primaryInk)
-                Text("Add")
-                  .font(Typography.scaled(12, .medium, relativeTo: .caption))
-                  .foregroundStyle(Palette.ink2)
-              }
-              .frame(width: 82, height: 82)
-              .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                  .strokeBorder(Palette.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-              )
+              AddScreenshotLabel()
             }
             .buttonStyle(.plain)
           }
@@ -207,7 +216,7 @@ struct PhoneReportPage: View {
         Text("Screenshots")
         Spacer()
         Text(
-          LocalizedStringResource(
+          KettuTextResource(
             "Report screenshots count",
             defaultValue: "\(screenshots.count) of \(Self.maxScreenshots)"
           )
@@ -237,18 +246,20 @@ struct PhoneReportPage: View {
         }
       }
       ForEach(online) { host in
-        Toggle(
-          isOn: Binding(
-            get: { computers.contains(host.id) },
-            set: { on in if on { computers.insert(host.id) } else { computers.remove(host.id) } })
-        ) {
-          Label {
-            VStack(alignment: .leading, spacing: 1) {
-              Text("\(host.displayName)'s log")
-              Text("\(host.displayName) packs it itself").font(Typography.facts).foregroundStyle(Palette.ink3)
+        observingReads {
+          Toggle(
+            isOn: Binding(
+              get: { computers.contains(host.id) },
+              set: { on in if on { computers.insert(host.id) } else { computers.remove(host.id) } })
+          ) {
+            Label {
+              VStack(alignment: .leading, spacing: 1) {
+                Text("\(host.displayName)'s log")
+                Text("\(host.displayName) packs it itself").font(Typography.facts).foregroundStyle(Palette.ink3)
+              }
+            } icon: {
+              HostIcon(host.info, size: 19, relativeTo: .callout)
             }
-          } icon: {
-            HostIcon(host.info, size: 19, relativeTo: .callout)
           }
         }
       }
@@ -278,7 +289,7 @@ struct PhoneReportPage: View {
 
     if !app.account.isSignedIn && withCrash && !crashes.isEmpty, let shared {
       Section {
-        ShareLink(item: shared) {
+        KettuShareLink(item: shared) {
           Label("Share the crash report", image: .share)
         }
       }
@@ -298,15 +309,17 @@ struct PhoneReportPage: View {
       }
     }
     ForEach(packed, id: \.host.id) { item in
-      Section {
-        ForEach(item.report.files, id: \.path) { file($0.path, size: Int64($0.size)) }
-      } header: {
-        Text("From \(item.host.displayName)")
-      } footer: {
-        FormFootnoteMark {
-          Text(
-            "\(StoredPart.bytes(Int64(item.report.size))) in all, sent with \(item.host.displayName)'s Kettu account."
-          )
+      observingReads {
+        Section {
+          ForEach(item.report.files, id: \.path) { file($0.path, size: Int64($0.size)) }
+        } header: {
+          Text("From \(item.host.displayName)")
+        } footer: {
+          FormFootnoteMark {
+            Text(
+              "\(StoredPart.bytes(Int64(item.report.size))) in all, sent with \(item.host.displayName)'s Kettu account."
+            )
+          }
         }
       }
     }
@@ -326,7 +339,7 @@ struct PhoneReportPage: View {
           .disabled(sending)
         }
 
-        ShareLink(item: bundle.zip) {
+        KettuShareLink(item: bundle.zip) {
           HStack(spacing: 8) {
             Image(icon: .share).font(Typography.icon(15))
             Text("Export & share")
@@ -356,7 +369,7 @@ struct PhoneReportPage: View {
   }
 
   private func file(_ name: String, size: Int64) -> some View {
-    LabeledContent {
+    KettuLabeledContent {
       Text(verbatim: StoredPart.bytes(size)).font(Typography.facts)
     } label: {
       Label {
@@ -427,7 +440,7 @@ struct PhoneReportPage: View {
     draft = (written, answer.agent, host.displayName)
   }
 
-  private func loadScreenshots(_ items: [PhotosPickerItem]) async {
+  private func loadScreenshots(_ items: [KettuPhotoItem]) async {
     defer { pickedItems = [] }
     let remaining = max(0, Self.maxScreenshots - screenshots.count)
     guard remaining > 0 else { return }
@@ -556,26 +569,30 @@ struct PhoneBundle {
     screenshots: [(data: Data, kind: String)] = []
   ) throws -> PhoneBundle {
     let manager = FileManager.default
-    let folder = manager.temporaryDirectory.appending(
+    let folder = manager.temporaryDirectory.kettuAppendingLocal(
       path: "kettu-report-\(UUID().uuidString)", directoryHint: .isDirectory)
     try manager.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? manager.removeItem(at: folder) }
     try JSONSerialization.data(withJSONObject: device, options: [.prettyPrinted, .sortedKeys])
-      .write(to: folder.appending(path: "device.json"))
+      .write(to: folder.kettuAppendingLocal(path: "device.json"))
     if log {
-      try Data(PhoneLog.text().utf8).write(to: folder.appending(path: "log.txt"))
+      try Data(PhoneLog.text().utf8).write(to: folder.kettuAppendingLocal(path: "log.txt"))
       if let container = AppGroup.container,
         let diag = AppGroupFile.pushDiagnostics(in: container).read(),
         !diag.entries.isEmpty
       {
-        try Data(diag.formattedText().utf8).write(to: folder.appending(path: "push-diagnostics.txt"))
+        try Data(diag.formattedText().utf8).write(to: folder.kettuAppendingLocal(path: "push-diagnostics.txt"))
       }
     }
-    for crash in crashes { try manager.copyItem(at: crash, to: folder.appending(path: crash.lastPathComponent)) }
-    for report in metrics { try manager.copyItem(at: report, to: folder.appending(path: report.lastPathComponent)) }
+    for crash in crashes {
+      try manager.copyItem(at: crash, to: folder.kettuAppendingLocal(path: crash.lastPathComponent))
+    }
+    for report in metrics {
+      try manager.copyItem(at: report, to: folder.kettuAppendingLocal(path: report.lastPathComponent))
+    }
     for (index, shot) in screenshots.enumerated() {
       let fileName = screenshots.count == 1 ? "screenshot.\(shot.kind)" : "screenshot-\(index + 1).\(shot.kind)"
-      try shot.data.write(to: folder.appending(path: fileName))
+      try shot.data.write(to: folder.kettuAppendingLocal(path: fileName))
     }
     let names = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -586,7 +603,7 @@ struct PhoneBundle {
     var failure: NSError?
     var copyError: (any Error)?
     NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &failure) { url in
-      let out = manager.temporaryDirectory.appending(
+      let out = manager.temporaryDirectory.kettuAppendingLocal(
         path: "kettu-report-\(Date.now.formatted(.iso8601.year().month().day()))-\(UUID().uuidString.prefix(6)).zip")
       do {
         try manager.copyItem(at: url, to: out)

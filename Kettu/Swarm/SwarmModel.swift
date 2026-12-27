@@ -1,10 +1,8 @@
 import KettuKit
-import Observation
 import SwiftUI
 
 /// Non-persisted Swarm UI coordination state shared across session header, thread approval rows,
 /// session list member rows, and the Swarm panel.
-@Observable
 @MainActor
 final class SwarmUiState {
   struct ApprovalOpenRequest: Equatable {
@@ -17,11 +15,11 @@ final class SwarmUiState {
   static let shared = SwarmUiState()
 
   /// Shared focused member id per Swarm (`"\(hostId)\n\(swarmId)"`), nil for Everyone.
-  private(set) var focusBySwarm: [String: String] = [:]
+  @KettuTracked private(set) var focusBySwarm: [String: String] = [:]
   /// One-shot request from the thread-end approval row to pop open a specific waiting approval block.
-  private(set) var approvalOpenRequest: ApprovalOpenRequest?
+  @KettuTracked private(set) var approvalOpenRequest: ApprovalOpenRequest? = nil
 
-  private var nextNonce = 0
+  @KettuTracked private var nextNonce = 0
 
   private init() {}
 
@@ -55,7 +53,6 @@ final class SwarmUiState {
 /// Live Swarm state for a session (either as Coordinator or as a Worker member following its
 /// Coordinator's snapshot), shared across the session header, thread-end approval rows,
 /// Workbench tile, and Swarm panel.
-@Observable
 @MainActor
 final class SwarmSessionModel {
   private struct RequestBucket {
@@ -72,20 +69,20 @@ final class SwarmSessionModel {
 
   let host: HostModel
   let sessionId: String
-  private(set) var snapshot: SwarmSnapshot?
-  private(set) var memberInfo: SwarmMemberInfo?
-  private(set) var coordinatorSessionId: String?
-  private(set) var loaded = false
-  private(set) var error: String?
-  var actionToast: MarketToast?
+  @KettuTracked private(set) var snapshot: SwarmSnapshot? = nil
+  @KettuTracked private(set) var memberInfo: SwarmMemberInfo? = nil
+  @KettuTracked private(set) var coordinatorSessionId: String? = nil
+  @KettuTracked private(set) var loaded = false
+  @KettuTracked private(set) var error: String? = nil
+  @KettuTracked var actionToast: MarketToast? = nil
 
-  private var requestBuckets: [String: RequestBucket] = [:]
-  private var optimisticallyAnswered: Set<String> = []
-  private var requestsGeneration = 0
+  @KettuTracked private var requestBuckets: [String: RequestBucket] = [:]
+  @KettuTracked private var optimisticallyAnswered: Set<String> = []
+  @KettuTracked private var requestsGeneration = 0
 
-  @ObservationIgnored private var followers = 0
-  @ObservationIgnored private var followTask: Task<Void, Never>?
-  @ObservationIgnored private var inFlightRequests: [String: String] = [:]
+  private var followers = 0
+  private var followTask: Task<Void, Never>?
+  private var inFlightRequests: [String: String] = [:]
   private static var cache: [String: SwarmSessionModel] = [:]
 
   static func of(_ session: SessionModel) -> SwarmSessionModel {
@@ -312,7 +309,7 @@ final class SwarmSessionModel {
       followTask = Task { [weak self] in await self?.runFollow() }
     }
     while !Task.isCancelled {
-      try? await Task.sleep(for: .seconds(3600))
+      try? await Task.kettuSleep(for: .seconds(3600))
     }
     followers -= 1
     if followers == 0 {

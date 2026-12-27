@@ -8,7 +8,7 @@ import SwiftUI
 /// One server of the sheet (`.item`): its checkbox when importing, tile, name and line, which
 /// agents get it, the files it was found in, whose values it takes, and the name it goes under.
 private struct McpPickRow: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let row: McpDiscoveryRow
   @Binding var pick: McpImportPick
   let picks: [McpImportPick]
@@ -18,6 +18,10 @@ private struct McpPickRow: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties([model.host.$agents]) { observingReads { observedContent } }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(alignment: .top, spacing: 12) {
       if !add {
         Button {
@@ -178,12 +182,16 @@ struct McpSourceMark: View {
 
 /// Which agents get a server (`.agents-btn`): Every agent, one agent's name or how many.
 struct McpAgentsMenu: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @Binding var agents: MarketAgents
   /// Only a chevron, where the row already says who gets it.
   var bare = false
 
   var body: some View {
+    observingProperties([model.host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     PopButton {
       model.agents.map { agent in
         let on = agents.includes(agent.id)
@@ -234,7 +242,7 @@ enum McpImportWords {
 /// Import (`import`): the servers not in Kettu yet, each checked unless it needs a choice; the ones
 /// it keeps already; the files it could not read.
 struct McpImportSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   /// The row the sheet opened for, or nil for every row.
   let given: String?
   @Environment(\.dismiss) private var dismiss
@@ -250,6 +258,10 @@ struct McpImportSheet: View {
   }
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     let keptNames = model.kept?.mcp.map(\.name) ?? []
     let choices = McpImportPlan.choices(picks, add: false, keptNames: keptNames)
     let selected = picks.filter(\.checked).count
@@ -260,10 +272,12 @@ struct McpImportSheet: View {
         if !picks.isEmpty {
           Section {
             ForEach($picks) { $pick in
-              if let row = rows.first(where: { $0.id == pick.rowId }) {
-                McpPickRow(
-                  model: model, row: row, pick: $pick, picks: picks, add: false,
-                  addCopy: copyAction(row, pick))
+              observingReads {
+                if let row = rows.first(where: { $0.id == pick.rowId }) {
+                  McpPickRow(
+                    model: model, row: row, pick: $pick, picks: picks, add: false,
+                    addCopy: copyAction(row, pick))
+                }
               }
             }
           } header: {
@@ -294,7 +308,7 @@ struct McpImportSheet: View {
         }
       }
       .deskForm()
-      .contentMargins(.top, 0, for: .scrollContent)
+      .kettuListMargin(.top, 0)
       .safeAreaInset(edge: .bottom, spacing: 0) {
         McpSheetFoot(
           note: Text("The agents’ own entries stay in place and keep working in the terminal."),
@@ -325,18 +339,20 @@ struct McpImportSheet: View {
     if !rows.isEmpty {
       Section {
         ForEach(rows) { row in
-          HStack(spacing: 11) {
-            McpTiles.found(name: row.name, spec: row.spec, size: .small)
-            VStack(alignment: .leading, spacing: 1) {
-              Text(verbatim: MarketText.title(row.name)).font(Typography.scaled(15, relativeTo: .callout))
-                .foregroundStyle(Palette.ink)
-              if let source = row.sources.first {
-                Text(
-                  verbatim:
-                    "\(McpWords.owner(agentId: source.agentId, app: source.app, host: model.host)) · \(McpWords.short(source.path))"
-                )
-                .font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3).lineLimit(1)
-                .truncationMode(.middle)
+          observingReads {
+            HStack(spacing: 11) {
+              McpTiles.found(name: row.name, spec: row.spec, size: .small)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: MarketText.title(row.name)).font(Typography.scaled(15, relativeTo: .callout))
+                  .foregroundStyle(Palette.ink)
+                if let source = row.sources.first {
+                  Text(
+                    verbatim:
+                      "\(McpWords.owner(agentId: source.agentId, app: source.app, host: model.host)) · \(McpWords.short(source.path))"
+                  )
+                  .font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3).lineLimit(1)
+                  .truncationMode(.middle)
+                }
               }
             }
           }
@@ -352,13 +368,15 @@ struct McpImportSheet: View {
     if !errors.isEmpty {
       Section {
         ForEach(Array(errors.enumerated()), id: \.offset) { _, error in
-          let owner = McpWords.owner(agentId: error.source.agentId, app: error.source.app, host: model.host)
-          McpLine(
-            icon: .alertCircle,
-            text: Text(verbatim: "\(owner) · \(McpWords.fileReason(error.reason, line: error.line))"),
-            path: error.source.path
-          ) {
-            McpCopyPath(path: error.source.path) { model.show($0) }
+          observingReads {
+            let owner = McpWords.owner(agentId: error.source.agentId, app: error.source.app, host: model.host)
+            McpLine(
+              icon: .alertCircle,
+              text: Text(verbatim: "\(owner) · \(McpWords.fileReason(error.reason, line: error.line))"),
+              path: error.source.path
+            ) {
+              McpCopyPath(path: error.source.path) { model.show($0) }
+            }
           }
         }
       } header: {
@@ -395,7 +413,7 @@ extension McpImportWords {
 /// Add (`add`): one field that takes a URL, a command, an mcpServers block or an MCP add line, and
 /// under it what the computer will add from it.
 struct McpAddSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @Environment(\.dismiss) private var dismiss
   @State private var text: String = {
     #if DEBUG
@@ -414,18 +432,19 @@ struct McpAddSheet: View {
   private var host: HostModel { model.host }
 
   var body: some View {
+    observingProperties([host.$agents, host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let keptNames = model.kept?.mcp.map(\.name) ?? []
     let choices = text == read && !bad ? McpImportPlan.choices(picks, add: true, keptNames: keptNames) : nil
-    NavigationStack {
+    KettuNavigationStack {
       Form {
         Section {
-          TextField(text: $text, axis: .vertical) {
-            Text(verbatim: "https://mcp.example.com/mcp")
-          }
-          .font(Typography.mono(14, relativeTo: .subheadline))
-          .lineLimit(3...8)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
+          KettuMultilineField(Text(verbatim: "https://mcp.example.com/mcp"), text: $text, lines: 3...8)
+            .font(Typography.mono(14, relativeTo: .subheadline))
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
         } header: {
           Text("Paste a URL, command, or MCP configuration")
         } footer: {
@@ -452,7 +471,7 @@ struct McpAddSheet: View {
           }
         }
       }
-      .scrollDismissesKeyboard(.interactively)
+      .kettuScrollKeyboardDismissal()
       .formPage(Text("Add MCP server"), computer: host)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -484,7 +503,7 @@ struct McpAddSheet: View {
         read = line
         return
       }
-      try? await Task.sleep(for: .milliseconds(200))
+      try? await Task.kettuSleep(for: .milliseconds(200))
       guard !Task.isCancelled else { return }
       do {
         let found = try await host.client.previewMcp(line)
@@ -516,7 +535,7 @@ struct McpAddSheet: View {
       field(Text("Name")) {
         HStack(spacing: 12) {
           TextField(text: pick.name) { Text("Name") }
-            .font(Typography.mono(14, relativeTo: .subheadline, weight: .medium)).kerning(-0.28)
+            .font(Typography.mono(14, relativeTo: .subheadline, weight: .medium)).kettuFieldKerning(-0.28)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
           Image(icon: .edit).font(Typography.icon(16)).foregroundStyle(Palette.faint)

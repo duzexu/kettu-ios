@@ -25,6 +25,10 @@ struct ProxyPage: View {
   }
 
   var body: some View {
+    observingProperties([host.$info]) { proxyForm }
+  }
+
+  @ViewBuilder private var proxyForm: some View {
     Form {
       Section {
         ChoiceRow(

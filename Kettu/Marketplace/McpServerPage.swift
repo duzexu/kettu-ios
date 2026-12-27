@@ -21,6 +21,10 @@ struct McpServerRoute: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if model.kept != nil {
         McpServerPage(model: model, serverId: serverId)
@@ -37,7 +41,7 @@ struct McpServerRoute: View {
 }
 
 struct McpServerPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let serverId: String
   @State private var insight: McpServerInsight?
   @State private var lastCall: McpCallRecord?
@@ -46,7 +50,7 @@ struct McpServerPage: View {
   @State private var openSession: SessionRef?
   @State private var openTerminalPage = false
   @Environment(\.dismiss) private var dismiss
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var host: HostModel { model.host }
   private var library: McpLibrary { McpLibrary.of(host) }
@@ -61,21 +65,27 @@ struct McpServerPage: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Group {
       if let server {
         page(server)
       } else {
-        ContentUnavailableView("This server is no longer in Kettu.", image: .mcp)
+        KettuUnavailableView("This server is no longer in Kettu.", image: .mcp)
       }
     }
     .deskForm()
     .navigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
     .marketSheets(model, $sheet)
-    .navigationDestination(item: $openSession) { ref in
-      if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
+    .kettuNavigationDestination(item: $openSession) { ref in
+      observingReads {
+        if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
+      }
     }
-    .navigationDestination(isPresented: $openTerminalPage) {
+    .kettuNavigationDestination(isPresented: $openTerminalPage) {
       McpTerminalPage(model: model)
     }
     .marketToasts(quiet: sheet != nil, bottom: 16)
@@ -85,7 +95,7 @@ struct McpServerPage: View {
         if let read = try? await host.client.mcpInsight(serverId: serverId) {
           insight = read.first { $0.serverId == serverId }
         }
-        try? await Task.sleep(for: .seconds(5))
+        try? await Task.kettuSleep(for: .seconds(5))
       }
     }
     .task(id: host.id) { await library.follow() }
@@ -146,9 +156,9 @@ struct McpServerPage: View {
         }
       }
     }
-    .contentMargins(.top, -10, for: .scrollContent)
+    .kettuListMargin(.top, -10)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) { more(server) }
+      KettuTrailingIcon { observingReads { more(server) } }
     }
     .confirmationDialog(
       String(localized: "Uninstall \(server.title)?"), isPresented: $removing, titleVisibility: .visible
@@ -193,23 +203,25 @@ struct McpServerPage: View {
 
       if !isAll {
         ForEach(costs, id: \.agentId) { cost in
-          Toggle(
-            isOn: Binding(
-              get: { server.agents.includes(cost.agentId) },
-              set: { on in
-                let next = server.agents.setting(cost.agentId, on, in: model)
-                Task { await model.changeServer(server.id) { $0.agents = next } }
-              })
-          ) {
-            HStack(spacing: 8) {
-              AgentMark(cost.agentId, size: 19)
-              Text(verbatim: host.agentName(cost.agentId))
-              Spacer(minLength: 6)
-              if known, cost.carry != "gateway" {
-                Text(verbatim: "~\(McpWords.toolSize(cost.tokens))")
-                  .font(Typography.scaled(13, relativeTo: .footnote))
-                  .monospacedDigit()
-                  .foregroundStyle(Palette.ink3)
+          observingReads {
+            Toggle(
+              isOn: Binding(
+                get: { server.agents.includes(cost.agentId) },
+                set: { on in
+                  let next = server.agents.setting(cost.agentId, on, in: model)
+                  Task { await model.changeServer(server.id) { $0.agents = next } }
+                })
+            ) {
+              HStack(spacing: 8) {
+                AgentMark(cost.agentId, size: 19)
+                Text(verbatim: host.agentName(cost.agentId))
+                Spacer(minLength: 6)
+                if known, cost.carry != "gateway" {
+                  Text(verbatim: "~\(McpWords.toolSize(cost.tokens))")
+                    .font(Typography.scaled(13, relativeTo: .footnote))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.ink3)
+                }
               }
             }
           }
@@ -217,7 +229,7 @@ struct McpServerPage: View {
         NavigationLink {
           McpProjectsPage(model: model, serverId: server.id)
         } label: {
-          LabeledContent("Projects", value: projectsWords(server))
+          KettuLabeledContent("Projects", value: projectsWords(server))
         }
       }
 
@@ -427,7 +439,7 @@ struct McpServerPage: View {
         Button {
           sheet = .keys(server)
         } label: {
-          LabeledContent {
+          KettuLabeledContent {
             let stored = (model.keys[server.id] ?? []).count
             Text(stored > 0 ? "\(stored) saved" : "Set up")
               .foregroundStyle(Palette.ink3)
@@ -489,7 +501,7 @@ struct McpServerPage: View {
       }
 
       if let version = server.version, !version.isEmpty {
-        LabeledContent("Version") {
+        KettuLabeledContent("Version") {
           Text(verbatim: version).monospacedDigit()
         }
       }
@@ -563,7 +575,7 @@ struct McpServerPage: View {
 /// Top hero of an installed MCP server page: 72pt tile, title, publisher, status pill + real last-used line,
 /// and a prominent primary fix CTA when sign-in expired, tools changed or connection failed.
 private struct McpInstalledHero: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   let catalog: CatalogServer?
   let check: McpCheck?
@@ -635,6 +647,10 @@ private struct McpInstalledHero: View {
   }
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .center, spacing: 14) {
         McpTiles.kept(server, model: model, size: .hero)
@@ -689,7 +705,7 @@ private struct McpInstalledHero: View {
 
 /// Full searchable tools management page pushed from `Show N more` on `McpServerPage`.
 private struct McpServerToolsPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let serverId: String
   let insight: McpServerInsight?
   let changes: McpToolChanges?
@@ -710,7 +726,7 @@ private struct McpServerToolsPage: View {
 
 /// Secondary diagnostics page retaining full Calls history, Running processes, command Logs, and Settings.
 private struct McpServerActivityPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let serverId: String
   let check: McpCheck?
   let insight: McpServerInsight?
@@ -721,6 +737,10 @@ private struct McpServerActivityPage: View {
   @State private var sheet: MarketSheet?
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     if let server = model.keptServer(serverId) {
       let tabs: [McpServerTab] =
         server.spec.isRemote ? [.calls, .overview, .settings] : [.calls, .logs, .overview, .settings]
@@ -798,7 +818,7 @@ extension MarketplaceModel {
 
 /// Overview: the last check with its steps, what runs for a command server, and who gets it.
 struct McpOverviewTab: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   let check: McpCheck?
   let insight: McpServerInsight?
@@ -810,6 +830,10 @@ struct McpOverviewTab: View {
   private var library: McpLibrary { McpLibrary.of(host) }
 
   var body: some View {
+    observingProperties([host.$agents]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     status
     if !server.spec.isRemote {
       McpRunningGroup(model: model, server: server, open: open)
@@ -880,7 +904,7 @@ struct McpOverviewTab: View {
       NavigationLink {
         McpProjectsPage(model: model, serverId: server.id)
       } label: {
-        LabeledContent {
+        KettuLabeledContent {
           Text(projectsWords)
         } label: {
           Label("Projects", image: .folder)
@@ -947,7 +971,7 @@ struct McpOverviewTab: View {
     let from = server.importedFrom
     Section {
       if from.isEmpty {
-        LabeledContent("Source") { Text(sourceWords) }
+        KettuLabeledContent("Source") { Text(sourceWords) }
       } else {
         ForEach(Array(from.enumerated()), id: \.offset) { _, source in
           VStack(alignment: .leading, spacing: 2) {
@@ -958,7 +982,7 @@ struct McpOverviewTab: View {
         }
       }
       if let version = server.version {
-        LabeledContent("Version") { Text(verbatim: version) }
+        KettuLabeledContent("Version") { Text(verbatim: version) }
       }
     } header: {
       Text("About")
@@ -976,7 +1000,7 @@ struct McpOverviewTab: View {
 
 /// Running (`.srv` rows): a command server's processes, each with Stop, read every 5 seconds.
 private struct McpRunningGroup: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let server: MarketServer
   let open: (String) -> Void
   @State private var instances: [McpInstanceInfo]?
@@ -994,7 +1018,7 @@ private struct McpRunningGroup: View {
           FormLoadingRow()
         }
       }
-      ForEach(running) { instance in row(instance) }
+      ForEach(running) { instance in observingReads { row(instance) } }
     } header: {
       HStack {
         CountedHeader(title: Text("Running"), count: running.count)
@@ -1005,7 +1029,7 @@ private struct McpRunningGroup: View {
     .task(id: server.id) {
       while !Task.isCancelled {
         await read()
-        try? await Task.sleep(for: .seconds(5))
+        try? await Task.kettuSleep(for: .seconds(5))
       }
     }
   }
@@ -1054,13 +1078,17 @@ private struct McpRunningGroup: View {
 
 /// Which projects get a server: every one, only some or all but some.
 private struct McpProjectsPage: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let serverId: String
 
   private var host: HostModel { model.host }
   private var server: MarketServer? { model.keptServer(serverId) }
 
   var body: some View {
+    observingProperties([host.$projects]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let mode = server?.projects?.mode ?? "all"
     let paths = server?.projects?.paths ?? []
     Form {

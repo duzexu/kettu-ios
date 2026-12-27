@@ -1,12 +1,18 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension RequestStore: Observable {}
+
 /// The requests waiting for the user on every paired computer, whatever the computer scope: what
 /// the bar over the tab bar and its drawer show, and what Home counts. Kept once for the whole app,
 /// so every tab root reads the same ones.
-@Observable
 final class RequestStore {
+  var digestChanges: ObservableObjectPublisher? { digests.changes }
+  var standingChanges: ObservableObjectPublisher? { shown.changes }
+
   /// What each waiting session asks, read from its host.
   let asks = PendingAsks()
   /// What the tasks that wait for the user wait for.
@@ -14,9 +20,9 @@ final class RequestStore {
   /// Every computer's routines, for their runs that wait: a run's session is listed nowhere else.
   let routines = RoutinesStore()
   /// The drawer that answers them is open.
-  var sheet = false
-  @ObservationIgnored private let shown = Derived<[NeedItem]>()
-  @ObservationIgnored private let digests = Derived<Digest>()
+  @KettuTracked var sheet = false
+  private let shown = Derived<[NeedItem]>()
+  private let digests = Derived<Digest>()
 
   /// What the app's frame says of the requests, which most changes to the sessions leave as it is.
   struct Digest: Equatable {
@@ -144,10 +150,14 @@ extension AppModel {
 /// them be while a session or another page is in front, so they do not hold up what was opened.
 /// Routines are followed while Kettu is in front, since their runs start waiting on their own.
 struct RequestReads: ViewModifier {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.scenePhase) private var phase
 
   func body(content: Content) -> some View {
+    observingReads { readingContent(content) }
+  }
+
+  @ViewBuilder private func readingContent(_ content: Content) -> some View {
     let store = app.requests
     let active = phase == .active
     let reading = active && (app.tabRootInFront || app.isOverviewInFront || store.sheet)

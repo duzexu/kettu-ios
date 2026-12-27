@@ -24,7 +24,7 @@ struct NewSessionTarget: Identifiable, Hashable {
 /// written the page greets and offers the latest sessions; choosing a workflow shows its steps there.
 struct NewSessionView: View {
   let target: NewSessionTarget
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.kettuProtectedSurface) private var protectedSurface
@@ -219,6 +219,18 @@ struct NewSessionView: View {
   // MARK: The page
 
   var body: some View {
+    observingProperties(
+      WorktreeChoice.shared.choiceChanges + [drafts?.$items, drafts?.$surfaces, keyboard.$isVisible]
+        + app.allHosts.flatMap { [$0.$info, $0.$state, $0.$account, $0.$refusedAccount] }
+        + [
+          host?.$projects, host?.$agents, host?.$prepared, host?.$agentOptions, host?.$summaries,
+          host?.$providers, host?.$agentProviders, host?.$loaded, host?.$features,
+        ]
+        + [host?.$star, host?.$closing]
+    ) { observingReads { sessionPage } }
+  }
+
+  private var sessionPage: some View {
     follow(page)
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
@@ -232,17 +244,19 @@ struct NewSessionView: View {
       }
       .attachmentPickers(attachments, photos: $choosingPhotos, camera: $takingPhoto, files: $choosingFiles)
       .drawer(item: $picking) { choice in
-        if let host { stepSheet(choice, host: host) }
+        observingReads {
+          if let host { stepSheet(choice, host: host) }
+        }
       }
       .sheet(item: $openingFolder) { folderBrowser($0) }
       .sheet(item: $importingProject) { item in
         if let host { ImportSessionsSheet(host: host, project: item) }
       }
       .sheet(item: $editingWorktree) { item in
-        if let host { NavigationStack { WorktreeSettingsPage(host: host, project: item) }.kettuSheet() }
+        if let host { KettuNavigationStack { WorktreeSettingsPage(host: host, project: item) }.kettuSheet() }
       }
       .onAppear(perform: opened)
-      .onChange(of: hosts.map(\.id)) { settle() }
+      .kettuOnChange(of: hosts.map(\.id)) { settle() }
   }
 
   private var title: Text {
@@ -251,9 +265,9 @@ struct NewSessionView: View {
   }
 
   private var page: some View {
-    ScrollView {
+    FittingScrollView {
       opening
-        .onGeometryChange(for: CGFloat.self) {
+        .kettuGeometry(for: CGFloat.self) {
           GeometrySafety.nonNegativeFinite($0.size.height)
         } action: {
           openingHeight = $0
@@ -261,35 +275,36 @@ struct NewSessionView: View {
         .frame(maxWidth: wide && workflow == nil ? 370 : 720, alignment: .leading)
         .frame(maxWidth: .infinity)
     }
-    .defaultScrollAnchor(wide ? .bottom : .top, for: .alignment)
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollDismissesKeyboard(.immediately)
-    .onScrollPhaseChange { oldPhase, phase in
+    .kettuScrollAnchors(alignment: wide ? .bottom : .top)
+    .kettuFittingKeyboardDismissal(immediately: true)
+    .kettuScrollPhase { oldPhase, phase in
       if oldPhase != .interacting && phase == .interacting { keyboard.dismissKeyboard() }
       if phase == .idle { keyboard.reconcileIfNeeded() }
     }
     .listGround()
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      KeyboardSafeBottomBar(observer: keyboard) {
-        VStack(spacing: 0) {
-          suggestions
-          if app.star.shown(app), isEmpty, host != nil, !noAgent {
-            StarLine().padding(.horizontal, 20).padding(.bottom, 10).transition(.opacity)
+      observingReads {
+        KeyboardSafeBottomBar(observer: keyboard) {
+          VStack(spacing: 0) {
+            observingProperties([files.$paths, files.$folders, pluginMentions.$groups]) { suggestions }
+            if app.star.shown(app), isEmpty, host != nil, !noAgent {
+              StarLine().padding(.horizontal, 20).padding(.bottom, 10).transition(.opacity)
+            }
+            composer
           }
-          composer
+          .frame(maxWidth: wide ? 806 : .infinity)
+          .frame(maxWidth: .infinity)
+          .kettuGeometry(for: CGFloat.self) {
+            GeometrySafety.nonNegativeFinite($0.size.height)
+          } action: {
+            composerHeight = $0
+          }
+          .padding(.bottom, lift)
         }
-        .frame(maxWidth: wide ? 806 : .infinity)
-        .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) {
-          GeometrySafety.nonNegativeFinite($0.size.height)
-        } action: {
-          composerHeight = $0
-        }
-        .padding(.bottom, lift)
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
-    .onGeometryChange(for: CGFloat.self) {
+    .kettuGeometry(for: CGFloat.self) {
       GeometrySafety.nonNegativeFinite($0.size.height)
     } action: { height in
       if GeometrySafety.valueChangedMeaningfully(from: pageHeight, to: height) { pageHeight = height }
@@ -344,7 +359,7 @@ struct NewSessionView: View {
   /// What the page keeps up to date while it is open.
   private func follow(_ page: some View) -> some View {
     follow2(page)
-      .onChange(of: host?.id, initial: true) { followHost() }
+      .kettuOnChange(of: host?.id, initial: true) { followHost() }
       .task(id: "\(host?.id ?? "")/\(project ?? "")") { await readBranch() }
       .task(id: startKey) { await followPrepared() }
       .task(id: host?.id) { await library?.follow() }
@@ -359,7 +374,7 @@ struct NewSessionView: View {
         }
         await files.follow(host.client, folder: folder, updates: host.updates())
       }
-      .onChange(of: mention?.query) { previous, query in
+      .kettuOnChange(of: mention?.query) { previous, query in
         if let query, let host {
           pluginMentions.search(query, host: host)
           if previous != nil, let folder = mentionFolder { files.queryChanged(host.client, folder: folder) }
@@ -376,25 +391,25 @@ struct NewSessionView: View {
 
   private func follow2(_ page: some View) -> some View {
     page
-      .onChange(of: options) { applyRoleSuggests() }
-      .onChange(of: workflowChoiceSyncKey) { reconcileWorkflowChoice() }
-      .onChange(of: workflow?.entry.id, initial: true) { firstToStepAgent() }
-      .onChange(of: agents.map(\.id)) { firstToStepAgent() }
+      .kettuOnChange(of: options) { applyRoleSuggests() }
+      .kettuOnChange(of: workflowChoiceSyncKey) { reconcileWorkflowChoice() }
+      .kettuOnChange(of: workflow?.entry.id, initial: true) { firstToStepAgent() }
+      .kettuOnChange(of: agents.map(\.id)) { firstToStepAgent() }
       .task { if app.star.shown(app) { await app.star.refresh(app) } }
-      .onChange(of: prompt) {
+      .kettuOnChange(of: prompt) {
         highlighted = 0
         attachments?.keepMentions(in: prompt)
         keepDraft()
       }
-      .onChange(of: drafts?.saved.items) { keepDraft() }
+      .kettuOnChange(of: drafts?.saved.items) { keepDraft() }
       .task(id: attachments.map(ObjectIdentifier.init)) { await attachments?.confirmRestored() }
-      .onChange(of: covered) { _, covered in
+      .kettuOnChange(of: covered) { _, covered in
         guard !covered else { return }
         keyboard.scheduleReconcileAfterModalDismiss()
         if let next {
           self.next = nil
           Task {
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.kettuSleep(for: .milliseconds(60))
             next()
           }
         }
@@ -581,7 +596,7 @@ struct NewSessionView: View {
       canSubmit: canStart,
       onSubmit: start
     )
-    .onChange(of: SlashTriggerInput(text: prompt, caret: caret)) { _, input in
+    .kettuOnChange(of: SlashTriggerInput(text: prompt, caret: caret)) { _, input in
       syncSlashPopover(text: input.text, caret: input.caret)
     }
     .padding(.horizontal, 14)
@@ -665,14 +680,16 @@ struct NewSessionView: View {
         hideOfficialModel: hideOfficial)
     )
     .drawer(isPresented: $choosingAgent) {
-      AgentPanel(
-        host: place, agentId: agent, options: options, activeProvider: provider, baseProvider: provider, set: pick,
-        pickProvider: { pickProvider($0, agent: agent, host: place) },
-        choose: { picked, chosen, selection in
-          choose(agent: picked, values: chosen)
-          if let selection { pickProvider(selection, agent: picked, host: place) }
-        },
-        roles: HostPlugins.of(place).roles, activeRole: role?.ref, pickRole: chooseRole)
+      observingReads {
+        AgentPanel(
+          host: place, agentId: agent, options: options, activeProvider: provider, baseProvider: provider, set: pick,
+          pickProvider: { pickProvider($0, agent: agent, host: place) },
+          choose: { picked, chosen, selection in
+            choose(agent: picked, values: chosen)
+            if let selection { pickProvider(selection, agent: picked, host: place) }
+          },
+          roles: HostPlugins.of(place).roles, activeRole: role?.ref, pickRole: chooseRole)
+      }
     }
   }
 
@@ -1321,21 +1338,25 @@ private struct AwayComputers: View {
         PlainHead(Text("Add a computer to start a session"))
       }
       ForEach(hosts) { host in
-        HStack(spacing: 10) {
-          HostIcon(host.info, size: 18, relativeTo: .callout).foregroundStyle(Palette.ink).frame(width: 20)
-          TimelineView(.periodic(from: .now, by: 30)) { _ in
-            VStack(alignment: .leading, spacing: 1) {
-              name(host).font(Typography.scaled(16, .medium, relativeTo: .callout)).foregroundStyle(Palette.ink)
-              note(host).font(Typography.scaled(13, relativeTo: .footnote))
-                .foregroundStyle(host.needsKettuUpdate ? Palette.warning : Palette.ink3)
+        observingReads {
+          HStack(spacing: 10) {
+            HostIcon(host.info, size: 18, relativeTo: .callout).foregroundStyle(Palette.ink).frame(width: 20)
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+              observingReads {
+                VStack(alignment: .leading, spacing: 1) {
+                  name(host).font(Typography.scaled(16, .medium, relativeTo: .callout)).foregroundStyle(Palette.ink)
+                  note(host).font(Typography.scaled(13, relativeTo: .footnote))
+                    .foregroundStyle(host.needsKettuUpdate ? Palette.warning : Palette.ink3)
+                }
+              }
             }
+            Spacer(minLength: 6)
+            Button("Retry") { host.retry() }.buttonStyle(.secondary(.small, pill: true))
           }
-          Spacer(minLength: 6)
-          Button("Retry") { host.retry() }.buttonStyle(.secondary(.small, pill: true))
+          .frame(minHeight: 56)
+          .padding(.horizontal, 16)
+          .accessibilityElement(children: .contain)
         }
-        .frame(minHeight: 56)
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .contain)
       }
     }
   }
@@ -1366,7 +1387,7 @@ private struct SlashRows: View {
   let pick: (SlashCommand) -> Void
 
   var body: some View {
-    ScrollView {
+    FittingScrollView(showsIndicators: false) {
       VStack(spacing: 0) {
         ForEach(Array(commands.enumerated().reversed()), id: \.element.name) { index, command in
           Button {
@@ -1392,9 +1413,7 @@ private struct SlashRows: View {
         }
       }
     }
-    .defaultScrollAnchor(.bottom)
-    .scrollBounceBehavior(.basedOnSize)
-    .scrollIndicators(.hidden)
+    .kettuDefaultScrollAnchor(.bottom)
     .frame(maxHeight: 264)
     .fixedSize(horizontal: false, vertical: true)
     .padding(.bottom, 6)
@@ -1412,7 +1431,7 @@ private struct SlashRows: View {
   /// The name after its slash, the typed part in the accent color where it is a prefix.
   private func name(_ name: String) -> Text {
     let matched = name.lowercased().hasPrefix(query.lowercased()) ? query.count : 0
-    let typed = Text(verbatim: "/" + name.prefix(matched)).foregroundStyle(Palette.control)
-    return Text("\(typed)\(Text(verbatim: String(name.dropFirst(matched))).foregroundStyle(Palette.ink))")
+    let typed = Text(verbatim: "/" + name.prefix(matched)).kettuTextColor(Palette.control)
+    return Text("\(typed)\(Text(verbatim: String(name.dropFirst(matched))).kettuTextColor(Palette.ink))")
   }
 }

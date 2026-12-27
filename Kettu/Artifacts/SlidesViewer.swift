@@ -55,7 +55,7 @@ struct SlidesViewer: View {
       .padding(.top, topPad)
     }
     .background(Palette.desk)
-    .onChange(of: deck.slides.count) { index = at }
+    .kettuOnChange(of: deck.slides.count) { index = at }
   }
 
   /// Where the slide is in the deck; a long deck shows the dots around it.
@@ -77,7 +77,7 @@ struct SlidesViewer: View {
   /// 底部缩略图条，当前页以墨色描边突出显示，点击可直达对应页。
   private func strip(thumbWidth: CGFloat) -> some View {
     ScrollViewReader { proxy in
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll {
         LazyHStack(spacing: 8) {
           ForEach(deck.slides.indices, id: \.self) { i in
             let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -108,9 +108,8 @@ struct SlidesViewer: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 2)
       }
-      .scrollIndicators(.hidden)
       .frame(height: thumbWidth * deck.size.height / max(deck.size.width, 1) + 4)
-      .onChange(of: at) { withAnimation { proxy.scrollTo(at, anchor: .center) } }
+      .kettuOnChange(of: at) { withAnimation { proxy.scrollTo(at, anchor: .center) } }
     }
   }
 }
@@ -441,23 +440,23 @@ private struct SlideTable: View {
   var body: some View {
     let size: CGFloat = rows.count > 10 ? 20 : 25
     VStack(spacing: 0) {
-      row(columns, size: size).fontWeight(.bold).background(palette.surface)
+      row(columns, size: size, weight: .bold).background(palette.surface)
       ForEach(Array(rows.enumerated()), id: \.offset) { _, cells in row(cells, size: size) }
     }
     .border(palette.line, width: 1)
   }
 
   /// A row as tall as its tallest cell, every cell filling it for its rules.
-  private func row(_ cells: [String], size: CGFloat) -> some View {
+  private func row(_ cells: [String], size: CGFloat, weight: Font.Weight = .regular) -> some View {
     HStack(spacing: 0) {
-      ForEach(Array(cells.enumerated()), id: \.offset) { _, value in cell(value, size: size) }
+      ForEach(Array(cells.enumerated()), id: \.offset) { _, value in cell(value, size: size, weight: weight) }
     }
     .fixedSize(horizontal: false, vertical: true)
   }
 
-  private func cell(_ text: String, size: CGFloat) -> some View {
+  private func cell(_ text: String, size: CGFloat, weight: Font.Weight) -> some View {
     Text(text)
-      .font(.system(size: size))
+      .font(.system(size: size, weight: weight))
       .padding(.horizontal, size * 0.6)
       .padding(.vertical, size * 0.35)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -547,6 +546,7 @@ private struct SlideElementView: View {
       case .left, nil: .leading
       }
 
+    let font = Font.system(size: fontSize, weight: style.bold == true ? .bold : .regular)
     if style.bullets == true {
       let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
       VStack(
@@ -564,14 +564,12 @@ private struct SlideElementView: View {
           }
         }
       }
-      .font(.system(size: fontSize, weight: style.bold == true ? .bold : .regular))
-      .italic(style.italic == true)
+      .font(style.italic == true ? font.italic() : font)
       .foregroundStyle(color)
       .multilineTextAlignment(alignment)
     } else {
       Text(verbatim: text)
-        .font(.system(size: fontSize, weight: style.bold == true ? .bold : .regular))
-        .italic(style.italic == true)
+        .font(style.italic == true ? font.italic() : font)
         .foregroundStyle(color)
         .multilineTextAlignment(alignment)
         .lineSpacing(fontSize * 0.15)

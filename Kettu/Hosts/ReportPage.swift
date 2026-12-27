@@ -11,7 +11,7 @@ struct ReportPage: View {
   let host: HostModel
   var draft: ReportDraft?
   var recordedSpan: RecordedSpan?
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var text: String
   @State private var range: ReportRange
   @State private var extras: Set<ReportExtra>
@@ -42,6 +42,10 @@ struct ReportPage: View {
   private var saveOnly: Bool { app.localMode || !host.cloudEnabled }
 
   var body: some View {
+    observingProperties([host.$cloudEnabled, host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       if let sent {
         submitted(sent)
@@ -80,8 +84,7 @@ struct ReportPage: View {
 
   @ViewBuilder private var form: some View {
     Section {
-      TextField("What happened, and what you expected", text: $text, axis: .vertical)
-        .lineLimit(4...10)
+      KettuMultilineField(Text("What happened, and what you expected"), text: $text, lines: 4...10)
     } header: {
       Text("What happened")
     }
@@ -161,7 +164,7 @@ struct ReportPage: View {
   @ViewBuilder private func bundle(_ report: DeviceReport) -> some View {
     Section {
       ForEach(report.files, id: \.path) { file in
-        LabeledContent {
+        KettuLabeledContent {
           Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
             .font(.footnote)
         } label: {
@@ -204,7 +207,7 @@ struct ReportPage: View {
         .disabled(sending)
       }
       if let file {
-        ShareLink(item: file) {
+        KettuShareLink(item: file) {
           Label("Share the file", image: .share)
         }
       }
@@ -219,7 +222,7 @@ struct ReportPage: View {
         Text("Attach the saved file to an issue if you want to share it.")
           .font(Typography.facts).foregroundStyle(Palette.ink3).multilineTextAlignment(.center)
         if let file {
-          ShareLink(item: file) {
+          KettuShareLink(item: file) {
             Label("Share the file", image: .share)
           }
           .buttonStyle(.secondary(.small))

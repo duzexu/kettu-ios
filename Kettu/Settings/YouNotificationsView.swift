@@ -5,14 +5,18 @@ import UserNotifications
 /// Notifications on this device: what they are about, set on every computer at once; which computers
 /// send them; and how they show here. One computer's own choices are on its page, a tap away.
 struct YouNotificationsView: View {
-  @Environment(AppModel.self) private var app
-  @Environment(ThemeStore.self) private var themes
+  @ObservedObject private var notifications = NotificationsModel.shared
+  @EnvironmentObject private var app: AppModel
+  @EnvironmentObject private var themes: ThemeStore
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var themeSounds = ThemeSoundManager.shared
+  @ObservedObject private var themeSounds = ThemeSoundManager.shared
   @State private var failure: String?
 
   var body: some View {
-    let notifications = NotificationsModel.shared
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let denied = notifications.authorization == .denied
     Form {
       if denied {
@@ -41,7 +45,7 @@ struct YouNotificationsView: View {
       from
       how(denied: denied)
       if !denied, notifications.authorization != .notDetermined,
-        let url = URL(string: UIApplication.openNotificationSettingsURLString)
+        let url = notificationSettingsURL
       {
         Section {
           Link(destination: url) {
@@ -60,6 +64,12 @@ struct YouNotificationsView: View {
     .failureAlert($failure)
   }
 
+  private var notificationSettingsURL: URL? {
+    if #available(iOS 16.0, *) { return URL(string: UIApplication.openNotificationSettingsURLString) }
+    if #available(iOS 15.4, *) { return URL(string: UIApplicationOpenNotificationSettingsURLString) }
+    return URL(string: UIApplication.openSettingsURLString)
+  }
+
   private var off: some View {
     Section {
       Banner(tone: .fox, icon: .bellOff) {
@@ -68,7 +78,7 @@ struct YouNotificationsView: View {
           Text(
             "Your computers can't tell this \(UIDevice.current.model) when an agent needs you. Turn them on in iOS Settings."
           )
-          if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+          if let url = notificationSettingsURL {
             Link(destination: url) {
               HStack(spacing: 5) {
                 Text("Open iOS Settings")
@@ -93,12 +103,12 @@ struct YouNotificationsView: View {
 
   /// The computers whose choices are known, those that send nothing left out unless all of them do.
   private var senders: [HostModel] {
-    let known = app.hosts.filter { NotificationsModel.shared.states[$0.id] != nil }
+    let known = app.hosts.filter { notifications.states[$0.id] != nil }
     let on = known.filter { sends($0) }
     return on.isEmpty ? known : on
   }
 
-  private func choices(_ host: HostModel) -> NotificationChoices? { NotificationsModel.shared.states[host.id]?.choices }
+  private func choices(_ host: HostModel) -> NotificationChoices? { notifications.states[host.id]?.choices }
 
   private func sends(_ host: HostModel) -> Bool {
     guard let choices = choices(host) else { return false }
@@ -117,18 +127,20 @@ struct YouNotificationsView: View {
       let editable = senders.contains { $0.state == .connected }
       Section {
         ForEach(offered) { kind in
-          SetSwitch(
-            Text(kind.title), note: note(kind, senders), lead: .icon(kind.icon),
-            on: Binding {
-              senders.contains { choices($0).map { kind.isOn(in: $0) } ?? false }
-            } set: { on in
-              change(senders) { choices in
-                guard NotificationKind.offered(choices).contains(kind) else { return nil }
-                return kind.update(on)
+          observingReads {
+            SetSwitch(
+              Text(kind.title), note: note(kind, senders), lead: .icon(kind.icon),
+              on: Binding {
+                senders.contains { choices($0).map { kind.isOn(in: $0) } ?? false }
+              } set: { on in
+                change(senders) { choices in
+                  guard NotificationKind.offered(choices).contains(kind) else { return nil }
+                  return kind.update(on)
+                }
               }
-            }
-          )
-          .disabled(!editable)
+            )
+            .disabled(!editable)
+          }
         }
       } header: {
         Text("Notify me")
@@ -192,7 +204,6 @@ struct YouNotificationsView: View {
   // MARK: How they show
 
   private func how(denied: Bool) -> some View {
-    @Bindable var notifications = NotificationsModel.shared
     let _ = themeSounds.revision
     let _ = themes.generation
     let watchers = senders.filter { !notifications.screenless.contains($0.id) }
@@ -249,14 +260,13 @@ struct YouNotificationsView: View {
 
   /// How the closed island moves. iOS's own Reduce Motion goes first.
   private var islandMotion: some View {
-    let notifications = NotificationsModel.shared
     return SetMenu(
       Text("Dynamic Island motion"),
       note: reduceMotion ? Text("Still while Reduce Motion is on") : Text("Smoother uses more battery"),
       value: Text(notifications.islandMotion.name)
     ) {
       IslandMotion.allCases.map { motion in
-        .row(String(localized: motion.name), on: motion == notifications.islandMotion) {
+        .row(motion.name.string, on: motion == notifications.islandMotion) {
           notifications.islandMotion = motion
         }
       }
@@ -279,7 +289,7 @@ struct YouNotificationsView: View {
 }
 
 extension IslandMotion {
-  fileprivate var name: LocalizedStringResource {
+  fileprivate var name: KettuTextResource {
     switch self {
     case .still: "Still"
     case .gentle: "Gentle"
@@ -292,6 +302,7 @@ extension IslandMotion {
 
 /// A computer that notifies this device: its words open what it sends, its switch turns all of it off.
 private struct FromRow: View {
+  @ObservedObject private var notificationModel = NotificationsModel.shared
   let host: HostModel
   let on: Bool
   let known: Bool
@@ -299,6 +310,10 @@ private struct FromRow: View {
   let turn: (Bool) -> Void
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     HStack(spacing: 12) {
       Button(action: open) {
         SetLabel(
@@ -312,14 +327,14 @@ private struct FromRow: View {
       .accessibilityHint("Shows what it sends")
       if known {
         Toggle(isOn: Binding(get: { on }, set: { turn($0) })) { Text(verbatim: host.displayName) }
-          .labelsHidden()
+          .kettuToggleLabelsHidden()
           .disabled(host.state != .connected)
       }
     }
   }
 
   private var signedOut: Bool {
-    host.state == .connected && NotificationsModel.shared.states[host.id]?.signedIn == false
+    host.state == .connected && notificationModel.states[host.id]?.signedIn == false
   }
 
   private var note: Text? {
@@ -329,7 +344,7 @@ private struct FromRow: View {
       return host.state == .connected && !host.features.contains(Push.feature)
         ? Text("Needs a newer Kettu") : Text("Not read yet")
     }
-    let muted = NotificationsModel.shared.states[host.id]?.choices.muted.count ?? 0
+    let muted = notificationModel.states[host.id]?.choices.muted.count ?? 0
     return muted > 0 ? Text("\(muted) sessions muted") : nil
   }
 }

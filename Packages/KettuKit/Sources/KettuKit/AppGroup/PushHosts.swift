@@ -63,7 +63,8 @@ extension AppGroupFile {
   /// Readable once the device is first unlocked, since notifications arrive on a locked phone.
   public static func pushHosts(in folder: URL) -> Self where Value == PushHosts {
     Self(
-      url: folder.appending(path: "push-hosts.json"), protection: .completeFileProtectionUntilFirstUserAuthentication)
+      url: folder.kettuAppendingLocal(path: "push-hosts.json"),
+      protection: .completeFileProtectionUntilFirstUserAuthentication)
   }
 }
 

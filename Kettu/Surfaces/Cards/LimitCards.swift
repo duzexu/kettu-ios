@@ -353,8 +353,8 @@ struct SpendBars: View {
         .frame(height: max(3, height * total / most), alignment: .bottom)
         .background(total == 0 ? inks.track : .clear)
         .clipShape(
-          UnevenRoundedRectangle(
-            cornerRadii: .init(topLeading: 3, bottomLeading: 1.5, bottomTrailing: 1.5, topTrailing: 3)))
+          KettuUnevenRoundedRectangle(
+            topLeadingRadius: 3, bottomLeadingRadius: 1.5, bottomTrailingRadius: 1.5, topTrailingRadius: 3))
       }
     }
     .frame(height: height, alignment: .bottom)
@@ -469,9 +469,9 @@ struct OverviewMediumCard: View {
           .frame(width: 148, alignment: .leading)
           .frame(maxHeight: .infinity)
         }
-        Grid(horizontalSpacing: 0, verticalSpacing: 9) {
+        KettuGrid(horizontalSpacing: 0, verticalSpacing: 9) {
           ForEach(0..<2, id: \.self) { line in
-            GridRow {
+            KettuGridRow {
               ForEach(0..<2, id: \.self) { column in
                 let index = line * 2 + column
                 if index < figures.count {
@@ -500,9 +500,8 @@ struct LimitMini: View {
 
   var body: some View {
     let used = figure.tightest.map { $0.reached ? 100 : $0.percent } ?? 0
-    let layout = below ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 5))
     Link(destination: CardLink.usage(hostId: figure.account.hostId)) {
-      layout {
+      KettuAdaptiveStack(vertical: below, alignment: .center, rowSpacing: 5, columnSpacing: 3) {
         LimitRings(figure: figure, size: size, width: size * 0.092)
         Text(verbatim: "\(used)%").font(.system(size: below ? 13 : 14, weight: .semibold)).monospacedDigit()
           .foregroundStyle(figure.signedOut ? inks.third : inks.level(used))

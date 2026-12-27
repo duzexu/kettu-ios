@@ -157,7 +157,7 @@ enum AppRoute: Hashable {
 /// The whole window: the tabs with pages pushed over them, or, where there is room, the tabs as a
 /// list beside the page.
 struct MainView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var hasSyncedSizeClass = false
   @State private var bars = BottomBars()
@@ -167,8 +167,15 @@ struct MainView: View {
   }
 
   var body: some View {
-    @Bindable var app = app
-    @Bindable var requests = app.requests
+    // The alert reads each host through a deferred binding, outside the window's body.
+    observingProperties(
+      [app.requests.$sheet, CrashReports.shared.$notice]
+        + app.allHosts.flatMap { [$0.$info, $0.$account, $0.$refusedAccount, $0.$actionError] }
+    ) { windowContent }
+  }
+
+  @ViewBuilder private var windowContent: some View {
+    let requests = app.requests
     Group {
       if sizeClass == .regular {
         TabletWorkbenchHost(gridBuilder: Self.workbenchGridBuilder) {
@@ -200,23 +207,25 @@ struct MainView: View {
       }
     }
     .animation(.snappy, value: app.toast?.id)
-    .environment(bars)
+    .kettuBottomBars(bars)
     .popHost()
-    .drawer(isPresented: $requests.sheet) { NeedDrawer() }
+    .drawer(isPresented: Binding(get: { requests.sheet }, set: { requests.sheet = $0 })) { NeedDrawer() }
     .modifier(RequestReads())
     .pairingRequestSheet(app.pairingRequests)
     .fullScreenCover(item: $app.pairing) { request in
       PairingView(app: app, link: request.link) { app.pairing = nil }
     }
     .fullScreenCover(item: $app.remoteDesktop) { target in
-      if let host = app.host(target.hostId) {
-        RemoteDesktopView(host: host) { app.remoteDesktop = nil }
+      observingReads {
+        if let host = app.host(target.hostId) {
+          RemoteDesktopView(host: host) { app.remoteDesktop = nil }
+        }
       }
     }
     .onOpenURL { app.handle($0, regular: app.usesSplitSelection) }
-    .onChange(of: app.openedPairing?.id, initial: true) { showOpenedPairing() }
-    .onChange(of: app.lock.locked) { showOpenedPairing() }
-    .onChange(of: sizeClass, initial: true) {
+    .kettuOnChange(of: app.openedPairing?.id, initial: true) { showOpenedPairing() }
+    .kettuOnChange(of: app.lock.locked) { showOpenedPairing() }
+    .kettuOnChange(of: sizeClass, initial: true) {
       let isRegular = sizeClass == .regular
       if hasSyncedSizeClass {
         app.adaptNavigation(toRegular: isRegular)
@@ -227,7 +236,7 @@ struct MainView: View {
         if !isRegular { app.adaptSplitSelection(enabled: false) }
       }
     }
-    .onChange(of: sharedKey, initial: true) { openShared() }
+    .kettuOnChange(of: sharedKey, initial: true) { openShared() }
     .alert(
       "Something went wrong",
       isPresented: Binding(
@@ -278,7 +287,7 @@ extension MainView {
 
 /// The note after Kettu quit unexpectedly, once: Report a problem, or close it.
 private struct CrashNotice: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
     HStack(alignment: .top, spacing: 11) {
@@ -320,9 +329,13 @@ private struct CrashNotice: View {
 /// The page a route names.
 struct RouteView: View {
   let route: AppRoute
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    observingReads { destination }
+  }
+
+  @ViewBuilder private var destination: some View {
     switch route {
     case .session(let ref):
       if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }

@@ -5,7 +5,7 @@ import SwiftUI
 /// switched by the two tiles on top. It opens on the quota from Home's ring; a limit's notice
 /// opens it on its computer and account.
 struct UsageView: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.inSplitLayout) private var inSplitLayout
   @AppStorage(PlanLimitDisplayMode.storageKey) private var displayMode = PlanLimitDisplayMode.used
   @AppStorage("quotaSort") private var sort = QuotaSort.risk
@@ -20,7 +20,7 @@ struct UsageView: View {
   @State private var spending: QuotaCard?
   @State private var datesShown = false
   @State private var toast: String?
-  @State private var position = ScrollPosition(edge: .top)
+  @State private var position = KettuScrollPosition()
   /// The agent the page was opened for, until its account was found.
   @State private var wanted: String?
 
@@ -36,6 +36,15 @@ struct UsageView: View {
   private var order: [String] { savedOrder.isEmpty ? [] : savedOrder.components(separatedBy: "\t") }
 
   var body: some View {
+    observingProperties(
+      [
+        model.$board, model.$tile, model.$isImporting, model.$used, model.$limitReads, model.$focus,
+        model.$refusal, QuotaSources.shared.$byHost, QuotaSources.shared.$ring,
+      ]
+    ) { observingReads { usageContent } }
+  }
+
+  @ViewBuilder private var usageContent: some View {
     let hosts = hosts
     let quota = QuotaBoard(
       hosts: hosts, readings: app.planReadings, used: model.used, reads: model.limitReads, sort: sort, saved: order,
@@ -49,7 +58,7 @@ struct UsageView: View {
           .padding(.top, 40)
         } else {
           UsageTiles(
-            part: Binding(get: { part }, set: show), tile: model.tile,
+            part: Binding(get: { part }, set: { show($0) }), tile: model.tile,
             reading: model.isImporting || model.board == nil && hosts.contains(where: \.mayAnswer),
             quota: quota, displayMode: displayMode)
           switch part {
@@ -66,8 +75,8 @@ struct UsageView: View {
       .frame(maxWidth: 900)
       .frame(maxWidth: .infinity)
     }
-    .contentMargins(.bottom, 32, for: .scrollContent)
-    .scrollPosition($position)
+    .kettuListMargin(.bottom, 32)
+    .kettuScrollPosition($position)
     .listGround()
     .modifier(UsageBar(model: model, hosts: hosts, hostId: $hostId, now: now))
     .overlay(alignment: .bottom) { toastView }
@@ -78,14 +87,14 @@ struct UsageView: View {
       .frame(maxWidth: UsageGallery.width ?? .infinity)
       .task { await stage() }
     #endif
-    .onChange(of: quota.cards.map(\.id), initial: true) { find(quota) }
-    .onChange(of: hostId) { opened = nil }
-    .onChange(of: sort) { old, new in
+    .kettuOnChange(of: quota.cards.map(\.id), initial: true) { find(quota) }
+    .kettuOnChange(of: hostId) { opened = nil }
+    .kettuOnChange(of: sort) { old, new in
       // The own order starts as the one that showed.
       guard new == .custom, order.isEmpty else { return }
       savedOrder = quota.cards.map(\.id).joined(separator: "\t")
     }
-    .onChange(of: model.refusal) { _, text in
+    .kettuOnChange(of: model.refusal) { _, text in
       guard let text else { return }
       say(text)
       model.refusal = nil
@@ -173,7 +182,7 @@ struct UsageView: View {
     guard next != part else { return }
     opened = nil
     part = next
-    position.scrollTo(edge: .top)
+    position.scrollToTop()
   }
 
   /// An account's card opens its statistics.
@@ -201,7 +210,7 @@ struct UsageView: View {
   /// The times left move on while the page shows.
   private func tick() async {
     while !Task.isCancelled {
-      try? await Task.sleep(for: .seconds(30))
+      try? await Task.kettuSleep(for: .seconds(30))
       now = .now
     }
   }
@@ -218,8 +227,8 @@ struct UsageView: View {
         .padding(.bottom, 26)
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .task(id: toast) {
-          AccessibilityNotification.Announcement(toast).post()
-          try? await Task.sleep(for: .seconds(4))
+          kettuAnnounce(toast)
+          try? await Task.kettuSleep(for: .seconds(4))
           guard !Task.isCancelled else { return }
           withAnimation(.snappy) { self.toast = nil }
         }
@@ -231,7 +240,7 @@ struct UsageView: View {
     private func stage() async {
       guard let stage = UsageGallery.stage else { return }
       if stage.hasPrefix("stats") { part = .stats }
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.kettuSleep(for: .seconds(2))
       switch stage {
       case "stats-dates": datesShown = true
       case "limit":
@@ -250,23 +259,29 @@ private struct UsageBar: ViewModifier {
   let hosts: [HostModel]
   @Binding var hostId: String?
   let now: Date
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.accessibilityReduceMotion) private var still
 
   func body(content: Content) -> some View {
+    observingProperties([model.$limitReads, model.$syncing, model.$readAt]) { observingReads { usageBar(content) } }
+  }
+
+  @ViewBuilder private func usageBar(_ content: Content) -> some View {
     content
       .navigationBarTitleDisplayMode(.inline)
       .kettuNavigationTitle(Text("Usage")) { subtitle }
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            Task { await model.refresh() }
-          } label: {
-            Image(icon: .refresh).font(Typography.icon(20))
-              .modifier(UsageSpin(on: model.busy && !still))
+        KettuTrailingIcon {
+          observingReads {
+            Button {
+              Task { await model.refresh() }
+            } label: {
+              Image(icon: .refresh).font(Typography.icon(20))
+                .modifier(UsageSpin(on: model.busy && !still))
+            }
+            .disabled(model.busy || !hosts.contains { $0.state.isConnected })
+            .accessibilityLabel(Text("Read again"))
           }
-          .disabled(model.busy || !hosts.contains { $0.state.isConnected })
-          .accessibilityLabel(Text("Read again"))
         }
       }
   }
@@ -316,14 +331,26 @@ private struct UsageSpin: ViewModifier {
   let on: Bool
 
   func body(content: Content) -> some View {
-    if on {
+    if !on {
+      content
+    } else if #available(iOS 17.0, *) {
       content.phaseAnimator([0.0, 360.0]) {
         $0.rotationEffect(.degrees($1))
       } animation: { angle in
         angle == 0 ? nil : .linear(duration: 0.9)
       }
     } else {
-      content
+      content.modifier(UsageRotation())
     }
+  }
+}
+
+private struct UsageRotation: ViewModifier {
+  @State private var turning = false
+
+  func body(content: Content) -> some View {
+    content.rotationEffect(.degrees(turning ? 360 : 0))
+      .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turning = true } }
+      .onDisappear { turning = false }
   }
 }

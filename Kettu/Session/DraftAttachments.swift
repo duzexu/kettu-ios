@@ -1,23 +1,21 @@
 import AVFoundation
 import KettuKit
-import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// The pictures and files that go with a draft, each added on the host as it is picked: a
 /// session's composer holds one, and New session one for the host it starts on.
-@Observable
 final class DraftAttachments {
   /// In the order they were added.
-  private(set) var items: [DraftAttachment] = [] {
+  @KettuTracked private(set) var items: [DraftAttachment] = [] {
     didSet { changed?() }
   }
   /// Weak, since a session's model holds these and the host holds the model.
-  @ObservationIgnored private(set) weak var host: HostModel?
+  private(set) weak var host: HostModel?
   /// Told whenever what the draft holds changes, so a session can keep it on disk.
-  @ObservationIgnored var changed: (() -> Void)?
+  var changed: (() -> Void)?
   /// The tiles put back from a saved draft that the host has not said it still holds.
-  @ObservationIgnored private var unconfirmed: Set<UUID> = []
+  private var unconfirmed: Set<UUID> = []
   /// A draft this device keeps on disk, whose attachments the host keeps for it when this goes.
   private let kept: Bool
 
@@ -48,7 +46,7 @@ final class DraftAttachments {
 
   /// The session's terminals, tabs and devices the draft mentions, by the word the text holds for
   /// each, such as `@terminal:1a2b3c4d`; mentioning one lets the agent use it.
-  private(set) var surfaces: [(token: String, ref: ContentRef)] = [] {
+  @KettuTracked private(set) var surfaces: [(token: String, ref: ContentRef)] = [] {
     didSet { changed?() }
   }
 
@@ -541,7 +539,13 @@ final class DraftAttachments {
       width: AttachmentLimits.thumbSide,
       height: AttachmentLimits.thumbSide
     )
-    guard let frame = try? await generator.image(at: .zero).image else { return nil }
+    let frame: CGImage?
+    if #available(iOS 16.0, *) {
+      frame = try? await generator.image(at: .zero).image
+    } else {
+      frame = await generator.kettuFirstFrame()
+    }
+    guard let frame else { return nil }
     return UIImage(cgImage: frame)
   }
 

@@ -1,22 +1,24 @@
 import KettuKit
 import SwiftUI
 
+@available(iOS 17.0, *)
+extension McpLibrary: Observable {}
+
 /// A computer's MCP library as its MCP servers tab and server pages show it: what discovery found
 /// in the agents' and apps' files, each server's last check, and the terminal and apps rows. The
 /// computer carries out every change; this keeps what it last said.
-@Observable
 @MainActor
 final class McpLibrary {
   let host: HostModel
 
-  private(set) var discovery: McpDiscovery?
-  private(set) var discoveryFailed = false
-  private(set) var discovering = false
-  private(set) var checks: [String: McpCheck] = [:]
-  private(set) var terminal: [McpTerminalRow]?
-  private(set) var terminalFailed = false
+  @KettuTracked private(set) var discovery: McpDiscovery? = nil
+  @KettuTracked private(set) var discoveryFailed = false
+  @KettuTracked private(set) var discovering = false
+  @KettuTracked private(set) var checks: [String: McpCheck] = [:]
+  @KettuTracked private(set) var terminal: [McpTerminalRow]? = nil
+  @KettuTracked private(set) var terminalFailed = false
   /// Each library server's tools that changed since the user accepted them, by server.
-  private(set) var toolChanges: [String: McpToolChanges] = [:]
+  @KettuTracked private(set) var toolChanges: [String: McpToolChanges] = [:]
 
   private static var all: [String: McpLibrary] = [:]
 
@@ -174,7 +176,7 @@ enum McpWords {
     case .needsSignIn?: return String(localized: "Needs sign-in")
     case .projectOnly?: return String(localized: "Only works in a project folder")
     case .error(let reason, let step, let seconds, let status, let detail)?:
-      let host = spec.url.flatMap { URL(string: $0)?.host() } ?? ""
+      let host = spec.url.flatMap { URL(string: $0)?.kettuHost() } ?? ""
       switch reason {
       case "command-not-found":
         return String(localized: "Command not found: \(spec.json["command"]?.stringValue ?? "")")

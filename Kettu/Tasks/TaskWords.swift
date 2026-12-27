@@ -109,18 +109,16 @@ enum TaskWords {
     guard let started = round.startedAt else { return nil }
     let end = round.endedAt ?? now.timeIntervalSince1970 * 1000
     let seconds = max(0, (end - started) / 1000)
-    if seconds < 60 { return Duration.seconds(seconds.rounded(.down)).formatted(.units(width: .abbreviated)) }
-    return Duration.seconds(seconds).formatted(
-      .units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))
+    if seconds < 60 { return KettuTimeText.units(seconds.rounded(.down), width: .abbreviated) }
+    return KettuTimeText.units(seconds, allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
   }
 
   /// How long, as short as a node of the chart needs: "6m", "2h".
   static func short(_ round: RoundView, now: Date = .now) -> String? {
     guard let started = round.startedAt else { return nil }
     let seconds = max(0, ((round.endedAt ?? now.timeIntervalSince1970 * 1000) - started) / 1000)
-    if seconds < 60 { return Duration.seconds(seconds.rounded(.down)).formatted(.units(width: .narrow)) }
-    return Duration.seconds(seconds).formatted(
-      .units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
+    if seconds < 60 { return KettuTimeText.units(seconds.rounded(.down), width: .narrow) }
+    return KettuTimeText.units(seconds, allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1)
   }
 
   /// Where an outcome of `stepId` leads: "Goes to Fix", "Back to Reproduce · 0 of 3", "Ends the

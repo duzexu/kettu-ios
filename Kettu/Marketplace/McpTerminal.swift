@@ -7,12 +7,16 @@ import SwiftUI
 
 /// The group in the MCP servers tab: one row per agent and app on the computer.
 struct McpTerminalGroup: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   @Binding var sheet: MarketSheet?
 
   private var library: McpLibrary { McpLibrary.of(model.host) }
 
   var body: some View {
+    observingReads { marketContent }
+  }
+
+  @ViewBuilder private var marketContent: some View {
     let rows = library.terminal ?? []
     Section {
       if library.terminalFailed {
@@ -47,7 +51,7 @@ struct McpTerminalGroup: View {
 /// One agent's or app's row (`.srv`, three lines): what it uses, its file and its last backup,
 /// with its switch and •••.
 struct McpTerminalRowView: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let row: McpTerminalRow
   @Binding var sheet: MarketSheet?
 
@@ -55,6 +59,10 @@ struct McpTerminalRowView: View {
   private var name: String { McpWords.target(row.target, host: host) }
 
   var body: some View {
+    observingProperties([host.$agents]) { terminalContent }
+  }
+
+  @ViewBuilder private var terminalContent: some View {
     McpRow(tile: McpTiles.target(row.target), name: Text(verbatim: name)) {
       state
       McpPath(path: row.file)
@@ -79,7 +87,7 @@ struct McpTerminalRowView: View {
           McpTerminalApps.app(of: row.target) == nil
             ? "Use Kettu’s servers in \(name)’s terminal" : "Use Kettu’s servers in \(name)")
       }
-      .labelsHidden()
+      .kettuToggleLabelsHidden()
       .disabled(row.switchDisabled)
       PopButton {
         var items: [PopItem] = [
@@ -186,8 +194,8 @@ private struct SheetGroupTitle: View {
 
   var body: some View {
     // The frame's -0.01em keeps a long title on one line.
-    CountedHeader(title: title, count: count)
-      .font(Typography.scaled(13.5, .medium, relativeTo: .footnote)).kerning(-0.135)
+    CountedHeader(title: title, count: count, kerning: -0.135)
+      .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
       .foregroundStyle(Palette.ink3)
       .padding(.horizontal, 32)
       .padding(.top, 18)
@@ -230,12 +238,18 @@ struct McpSheetGroup<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    VStack(spacing: 0) {
-      Group(subviews: content) { rows in
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 14) }
-          row
+    Group {
+      if #available(iOS 18.0, *) {
+        VStack(spacing: 0) {
+          Group(subviews: content) { rows in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+              if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 14) }
+              row
+            }
+          }
         }
+      } else {
+        LegacyCardRows(inset: 14, spacing: 0.5) { content }
       }
     }
     .kitCard(padding: nil)
@@ -298,7 +312,7 @@ private struct SheetError: View {
 /// Turning it on: the files that change and what in them, the servers imported first, what it then
 /// gets through Kettu, and the exact change on demand.
 struct McpTerminalOnSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let target: String
   @Environment(\.dismiss) private var dismiss
   @State private var plan: McpTerminalPlan?
@@ -312,13 +326,17 @@ struct McpTerminalOnSheet: View {
   private var app: String? { McpTerminalApps.app(of: target) }
 
   var body: some View {
+    observingProperties([host.$agents]) { terminalContent }
+  }
+
+  @ViewBuilder private var terminalContent: some View {
     VStack(spacing: 0) {
       TerminalHead(
         target: target,
         title: Text(
           app == nil ? "Use Kettu’s MCP servers in \(name)’s terminal" : "Use Kettu’s MCP servers in \(name)"),
         note: plan.map { Text("Kettu changes \($0.files.count) files:") }, close: { dismiss() })
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 0) {
           if let error { SheetError(text: error) }
           if plan == nil && error == nil {
@@ -328,7 +346,6 @@ struct McpTerminalOnSheet: View {
         }
         .padding(.bottom, 24)
       }
-      .scrollBounceBehavior(.basedOnSize)
       McpSheetFoot(
         note: Text(restartNote), cancel: Text("Cancel"), confirm: Text("Turn on"), busy: working,
         disabled: plan == nil, onCancel: { dismiss() }, onConfirm: { Task { await turnOn() } })
@@ -393,11 +410,13 @@ struct McpTerminalOnSheet: View {
         count: plan.imports.count)
       McpSheetGroup {
         ForEach(plan.imports, id: \.name) { item in
-          McpPlanLine(
-            name: item.name,
-            line: item.keys ? Text("Its key moves into the keychain") : Text(verbatim: item.command),
-            lineTone: item.keys ? Palette.warning : Palette.ink3, tag: Text("Imported"), tagTone: nil,
-            tile: tile(item.name))
+          observingReads {
+            McpPlanLine(
+              name: item.name,
+              line: item.keys ? Text("Its key moves into the keychain") : Text(verbatim: item.command),
+              lineTone: item.keys ? Palette.warning : Palette.ink3, tag: Text("Imported"), tagTone: nil,
+              tile: tile(item.name))
+          }
         }
       }
     }
@@ -409,19 +428,23 @@ struct McpTerminalOnSheet: View {
     } else {
       McpSheetGroup {
         ForEach(allEntries ? plan.entries : Array(plan.entries.prefix(4)), id: \.name) { entry in
-          McpPlanLine(
-            name: entry.name, line: transport(entry.name),
-            tag: entry.replaces ? Text("Replaces its own") : Text("Added"), tagTone: entry.replaces ? nil : .blue,
-            tile: tile(entry.name))
+          observingReads {
+            McpPlanLine(
+              name: entry.name, line: transport(entry.name),
+              tag: entry.replaces ? Text("Replaces its own") : Text("Added"), tagTone: entry.replaces ? nil : .blue,
+              tile: tile(entry.name))
+          }
         }
         if !allEntries, plan.entries.count > 4 {
-          MarketFold(
-            tiles: plan.entries.dropFirst(4).prefix(4).map { tileArt($0.name) },
-            texts: [Text("Show all \(plan.entries.count)")]
-          ) {
-            withAnimation(.snappy) { allEntries = true }
+          observingReads {
+            MarketFold(
+              tiles: plan.entries.dropFirst(4).prefix(4).map { tileArt($0.name) },
+              texts: [Text("Show all \(plan.entries.count)")]
+            ) {
+              withAnimation(.snappy) { allEntries = true }
+            }
+            .padding(.horizontal, 14)
           }
-          .padding(.horizontal, 14)
         }
       }
     }
@@ -540,7 +563,7 @@ struct McpFileDiff: View {
 
 /// Turning it off: what comes back, what goes, and that Kettu's sessions keep their servers.
 struct McpTerminalOffSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let row: McpTerminalRow
   @Environment(\.dismiss) private var dismiss
   @State private var plan: McpTerminalOffPlan?
@@ -552,13 +575,17 @@ struct McpTerminalOffSheet: View {
   private var app: String? { McpTerminalApps.app(of: row.target) }
 
   var body: some View {
+    observingProperties([host.$agents]) { terminalContent }
+  }
+
+  @ViewBuilder private var terminalContent: some View {
     VStack(spacing: 0) {
       TerminalHead(
         target: row.target,
         title: Text(
           app == nil ? "Stop using Kettu’s servers in \(name)’s terminal?" : "Stop using Kettu’s servers in \(name)?"),
         note: Text("Kettu puts \(McpWords.short(row.file)) back as \(name) had it."), close: { dismiss() })
-      ScrollView {
+      FittingScrollView {
         VStack(spacing: 0) {
           if let error { SheetError(text: error) }
           if plan == nil && error == nil {
@@ -598,7 +625,6 @@ struct McpTerminalOffSheet: View {
         }
         .padding(.bottom, 24)
       }
-      .scrollBounceBehavior(.basedOnSize)
       McpSheetFoot(
         cancel: Text("Cancel"), confirm: Text("Turn off"), busy: working, disabled: plan == nil,
         onCancel: { dismiss() }, onConfirm: { Task { await turnOff() } })
@@ -632,7 +658,7 @@ struct McpTerminalOffSheet: View {
 /// Entries Kettu wrote that changed outside Kettu: for each, keep the file's version or put
 /// Kettu's back. Kettu never changes them back on its own.
 struct McpTerminalDriftSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let row: McpTerminalRow
   @Environment(\.putAway) private var putAway
   @State private var drifts: [McpTerminalDrift]?
@@ -646,6 +672,10 @@ struct McpTerminalDriftSheet: View {
   private var file: String { (row.file as NSString).lastPathComponent }
 
   var body: some View {
+    observingProperties([host.$agents]) { terminalContent }
+  }
+
+  @ViewBuilder private var terminalContent: some View {
     VStack(spacing: 0) {
       TerminalHead(
         target: row.target, title: Text("\(name)’s file changed"),
@@ -657,7 +687,7 @@ struct McpTerminalDriftSheet: View {
         if drifts == nil && error == nil {
           DotMatrix(phase: .chase, size: 20, tint: Palette.ink3).padding(.vertical, 40)
         }
-        ForEach(drifts ?? []) { drift in entry(drift) }
+        ForEach(drifts ?? []) { drift in observingReads { entry(drift) } }
       }
       .padding(.bottom, 24)
       McpSheetFoot(
@@ -730,7 +760,7 @@ struct McpTerminalDriftSheet: View {
 
 /// The backups Kettu made before each change; restoring the first turns the takeover off.
 struct McpTerminalRestoreSheet: View {
-  let model: MarketplaceModel
+  @ObservedObject var model: MarketplaceModel
   let row: McpTerminalRow
   @Environment(\.putAway) private var putAway
   @State private var backups: [McpTerminalBackup]?

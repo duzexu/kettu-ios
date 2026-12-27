@@ -7,6 +7,7 @@ import SwiftUI
 ///
 /// Approvals are intentionally excluded: allowing a permission stays inside Kettu, its Lock Screen
 /// notifications, and its Live Activity where context and Face ID safeguards apply.
+@available(iOS 16.0, *)
 struct KettuAppShortcuts: AppShortcutsProvider {
   static let shortcutTileColor: ShortcutTileColor = .orange
 
@@ -74,6 +75,7 @@ struct KettuAppShortcuts: AppShortcutsProvider {
 
 /// Reads the App Group sessions snapshot and renders a Siri/Spotlight snippet of up to 3 waiting
 /// requests without launching the app.
+@available(iOS 16.0, *)
 struct WhatNeedsMeIntent: AppIntent {
   static let title: LocalizedStringResource = "Get what needs me"
   static let description = IntentDescription(
@@ -104,6 +106,7 @@ struct WhatNeedsMeIntent: AppIntent {
 }
 
 /// Opens New session, in a project when one is picked.
+@available(iOS 16.0, *)
 struct NewSessionIntent: AppIntent {
   static let title: LocalizedStringResource = "New session"
   static let description = IntentDescription("Open Kettu to start a new agent session.")
@@ -126,6 +129,7 @@ struct NewSessionIntent: AppIntent {
 }
 
 /// Reads the App Group usage snapshot and renders a Siri/Spotlight snippet of current plan limits.
+@available(iOS 16.0, *)
 struct CheckPlanLimitsIntent: AppIntent {
   static let title: LocalizedStringResource = "Get plan limits"
   static let description = IntentDescription(
@@ -160,6 +164,7 @@ struct CheckPlanLimitsIntent: AppIntent {
 }
 
 /// Opens Kettu directly to the QR pairing scanner (respecting Face ID lock when enabled).
+@available(iOS 16.0, *)
 struct ScanPairingCodeIntent: AppIntent {
   static let title: LocalizedStringResource = "Pair a computer"
   static let description = IntentDescription("Open Kettu's pairing scanner to add a computer.")
@@ -175,6 +180,7 @@ struct ScanPairingCodeIntent: AppIntent {
 
 /// Non-discoverable intent invoked from Siri snippet buttons to open Kettu at a specific session,
 /// task, Usage tab, or Home with full backstack synthesis.
+@available(iOS 16.0, *)
 struct OpenKettuFromSnippetIntent: AppIntent {
   static let title: LocalizedStringResource = "Open in Kettu"
   static let isDiscoverable = false

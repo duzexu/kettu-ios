@@ -39,7 +39,7 @@ struct OnboardingStage<Picture: View>: View {
         LinearGradient(
           stops: [
             .init(color: OnboardingInk.sky, location: 0),
-            .init(color: OnboardingInk.sky.mix(with: OnboardingInk.page, by: 0.3), location: 0.7),
+            .init(color: OnboardingInk.sky.kettuMix(with: OnboardingInk.page, by: 0.3), location: 0.7),
             .init(color: OnboardingInk.page, location: 1),
           ], startPoint: .top, endPoint: .bottom)
         OnboardingSnow()
@@ -73,10 +73,10 @@ private struct OnboardingHills: View {
       let height = proxy.size.height
       ZStack(alignment: .topLeading) {
         hill(
-          OnboardingInk.page.mix(with: OnboardingInk.sky, by: 0.56), left: -0.7 * width, right: 0.34 * width,
+          OnboardingInk.page.kettuMix(with: OnboardingInk.sky, by: 0.56), left: -0.7 * width, right: 0.34 * width,
           top: height - 106, tall: 190, in: width)
         hill(
-          OnboardingInk.page.mix(with: OnboardingInk.sky, by: 0.38), left: 0.3 * width, right: -0.6 * width,
+          OnboardingInk.page.kettuMix(with: OnboardingInk.sky, by: 0.38), left: 0.3 * width, right: -0.6 * width,
           top: height - 124, tall: 220, in: width)
         if near {
           Ellipse()
@@ -274,18 +274,16 @@ struct WelcomePicture: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background {
-          UnevenRoundedRectangle(
-            topLeadingRadius: 14, bottomLeadingRadius: 4, bottomTrailingRadius: 14, topTrailingRadius: 14,
-            style: .continuous
+          KettuUnevenRoundedRectangle(
+            topLeadingRadius: 14, bottomLeadingRadius: 4, bottomTrailingRadius: 14, topTrailingRadius: 14
           )
           .fill(Palette.card)
           .shadow(color: OnboardingInk.shadow, radius: 8, y: 8)
         }
         .raised(
           .card,
-          in: UnevenRoundedRectangle(
-            topLeadingRadius: 14, bottomLeadingRadius: 4, bottomTrailingRadius: 14, topTrailingRadius: 14,
-            style: .continuous)
+          in: KettuUnevenRoundedRectangle(
+            topLeadingRadius: 14, bottomLeadingRadius: 4, bottomTrailingRadius: 14, topTrailingRadius: 14)
         )
         .offset(x: 226, y: 222)
       OnboardingFoxShadow().offset(x: 121, y: 478)
@@ -509,7 +507,7 @@ struct DownloadPicture: View {
 struct LockScreenPicture: View {
   var body: some View {
     ZStack(alignment: .topLeading) {
-      UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+      KettuUnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
         .fill(
           LinearGradient(
             stops: [
@@ -525,7 +523,7 @@ struct LockScreenPicture: View {
         }
         .padding([.top, .horizontal], 7)
         .background(
-          UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous)
+          KettuUnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30)
             .fill(Color(hex: 0x16181D))
             .shadow(color: Color(red: 20 / 255, green: 30 / 255, blue: 60 / 255).opacity(0.3), radius: 20, y: 20)
         )

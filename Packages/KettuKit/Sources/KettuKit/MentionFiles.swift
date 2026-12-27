@@ -23,13 +23,13 @@ public struct MentionRow: Identifiable, Hashable, Sendable {
 /// Timing for re-listing a folder while an `@` mention is open and has no files yet.
 public struct MentionRefreshPolicy: Hashable, Sendable {
   /// Minimum interval between non-forced retries (such as query edits) while the list is empty.
-  public var minRetryInterval: Duration
+  public var minRetryInterval: KettuDuration
   /// Debounce wait after a query change before re-listing an empty folder.
-  public var queryDebounce: Duration
+  public var queryDebounce: KettuDuration
   /// Backoff delays between automatic retries while the list stays empty; the last delay repeats.
-  public var emptyRetryDelays: [Duration]
+  public var emptyRetryDelays: [KettuDuration]
 
-  public init(minRetryInterval: Duration, queryDebounce: Duration, emptyRetryDelays: [Duration]) {
+  public init(minRetryInterval: KettuDuration, queryDebounce: KettuDuration, emptyRetryDelays: [KettuDuration]) {
     self.minRetryInterval = minRetryInterval
     self.queryDebounce = queryDebounce
     self.emptyRetryDelays = emptyRetryDelays
@@ -41,7 +41,7 @@ public struct MentionRefreshPolicy: Hashable, Sendable {
     emptyRetryDelays: [.seconds(2), .seconds(3), .seconds(5)]
   )
 
-  func retryDelay(for attempt: Int) -> Duration? {
+  func retryDelay(for attempt: Int) -> KettuDuration? {
     guard !emptyRetryDelays.isEmpty else { return nil }
     return emptyRetryDelays[min(attempt, emptyRetryDelays.count - 1)]
   }
@@ -50,37 +50,36 @@ public struct MentionRefreshPolicy: Hashable, Sendable {
 /// The session folder's files, listed again each time a mention starts, so files made since show.
 /// Empty results are never cached as final for an active mention: query edits, host updates, and
 /// gentle backed-off retries re-check until files appear or the mention ends.
-@Observable
 @MainActor
 public final class MentionFiles {
-  public private(set) var paths: [String]?
-  public private(set) var folders: [String] = []
+  @KettuTracked public private(set) var paths: [String]? = nil
+  @KettuTracked public private(set) var folders: [String] = []
   /// Cached path set so keystrokes do not rebuild a `Set` over large repos on the main thread.
-  @ObservationIgnored private var pathSet: Set<String> = []
+  private var pathSet: Set<String> = []
   /// The folder for the currently active `@` mention, or nil once forgotten.
-  @ObservationIgnored private var activeFolder: String?
+  private var activeFolder: String?
   /// The folder whose paths are currently stored in `paths`.
-  @ObservationIgnored private var loadedFolder: String?
+  private var loadedFolder: String?
   /// The folder with a cached non-empty list for the active mention; empty results are not cached here.
-  @ObservationIgnored private var cachedNonEmptyFolder: String?
+  private var cachedNonEmptyFolder: String?
   /// Token of the in-flight request, if any, so concurrent triggers coalesce without blocking a new mention.
-  @ObservationIgnored private var inFlightToken: UInt64?
+  private var inFlightToken: UInt64?
   /// A forced refresh arrived while a request for the same mention was already in flight.
-  @ObservationIgnored private var pendingForceRefresh = false
+  private var pendingForceRefresh = false
   /// When the last fetch attempt completed for the active mention, for retry throttling.
-  @ObservationIgnored private var lastAttemptAt: ContinuousClock.Instant?
+  private var lastAttemptAt: KettuClock.Instant?
   /// Incremented whenever a mention ends or switches folders so stale answers are ignored.
-  @ObservationIgnored private var generation: UInt64 = 0
-  @ObservationIgnored private var queryTask: Task<Void, Never>?
+  private var generation: UInt64 = 0
+  private var queryTask: Task<Void, Never>?
 
-  @ObservationIgnored private let policy: MentionRefreshPolicy
-  @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
-  @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+  private let policy: MentionRefreshPolicy
+  private let now: @MainActor () -> KettuClock.Instant
+  private let sleep: @Sendable (KettuDuration) async throws -> Void
 
   public init(
     policy: MentionRefreshPolicy = .default,
-    now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
-    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    now: @escaping @MainActor () -> KettuClock.Instant = { .now },
+    sleep: @escaping @Sendable (KettuDuration) async throws -> Void = { try await Task.kettuSleep(for: $0) }
   ) {
     self.policy = policy
     self.now = now
@@ -302,3 +301,6 @@ public final class MentionFiles {
     return used
   }
 }
+
+@available(iOS 17.0, *)
+extension MentionFiles: Observable {}

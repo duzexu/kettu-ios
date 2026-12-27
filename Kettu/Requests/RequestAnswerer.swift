@@ -1,3 +1,4 @@
+import Combine
 import KettuKit
 import Observation
 import SwiftUI
@@ -213,13 +214,19 @@ struct RequestAnswerer {
   }
 }
 
+@available(iOS 17.0, *)
+extension QuestionDraft: Observable {}
+
 /// 提问草稿的可观察包装器：底层状态统一复用 `KettuKit.QuestionDraftState`，
 /// 确保会话流卡片、首页待处理卡片与单元测试遵循完全一致的作答逻辑。
-@Observable
-final class QuestionDraft {
-  private var state: QuestionDraftState
+final class QuestionDraft: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany([$state, $writing].compactMap { $0 })
+  }
+
+  @KettuTracked private var state: QuestionDraftState
   /// 供首页卡片或兜底 dock 切换到纯输入框模式时使用。
-  var writing = false
+  @KettuTracked var writing = false
 
   init(questions: [PendingQuestion]) {
     self.state = QuestionDraftState(questions: questions)
@@ -280,27 +287,37 @@ final class QuestionDraft {
   }
 }
 
+@available(iOS 17.0, *)
+extension RequestDrafts: Observable {}
+
 /// The drafts of the asks open on a screen, one per request, so the thread's card and the dock
 /// share them and paging away keeps what was picked.
-@Observable
-final class RequestDrafts {
-  @ObservationIgnored private var questions: [String: QuestionDraft] = [:]
+final class RequestDrafts: @preconcurrency ObservableObject {
+  var objectWillChange: Publishers.MergeMany<ObservableObjectPublisher> {
+    Publishers.MergeMany(
+      [
+        $planNotes, $planModes, $sshAccessDurations, $sshExecCanaryEnabled, $sshExecCanaryAlias,
+        $decisionSelection, $decisionNotes, $botTargetLevels,
+      ].compactMap { $0 })
+  }
+
+  private var questions: [String: QuestionDraft] = [:]
   /// What Keep planning… says should change, per plan.
-  var planNotes: [String: String] = [:]
+  @KettuTracked var planNotes: [String: String] = [:]
   /// The mode a plan starts building in, per plan.
-  var planModes: [String: String] = [:]
+  @KettuTracked var planModes: [String: String] = [:]
   /// 普通会话 SSH 访问申请在流内卡片与底部 Dock 间共享的已选授权时长（分钟；0 表示本次会话）。
-  var sshAccessDurations: [String: Int] = [:]
+  @KettuTracked var sshAccessDurations: [String: Int] = [:]
   /// 普通会话 SSH 命令审批共享的试跑开关状态。
-  var sshExecCanaryEnabled: [String: Bool] = [:]
+  @KettuTracked var sshExecCanaryEnabled: [String: Bool] = [:]
   /// 普通会话 SSH 命令审批共享的试跑服务器别名。
-  var sshExecCanaryAlias: [String: String] = [:]
+  @KettuTracked var sshExecCanaryAlias: [String: String] = [:]
   /// Selected option id per visual decision entry, synced across thread card, dock, and compare sheet.
-  var decisionSelection: [String: String] = [:]
+  @KettuTracked var decisionSelection: [String: String] = [:]
   /// Optional note per visual decision entry.
-  var decisionNotes: [String: String] = [:]
+  @KettuTracked var decisionNotes: [String: String] = [:]
   /// Selected grant level per Bot target access request when downgraded in the dock.
-  var botTargetLevels: [String: BotGrantLevel] = [:]
+  @KettuTracked var botTargetLevels: [String: BotGrantLevel] = [:]
 
   /// Resolves the currently selected option id for a visual decision entry.
   func decisionOption(for entry: DecisionEntry) -> String {

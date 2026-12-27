@@ -6,7 +6,7 @@ import Foundation
 /// Constants for Kettu's encrypted `role: "data"` multiplexed Data Lane.
 public enum DataLaneConstants {
   /// Idle timeout before closing a Data Lane with zero active streams (60 s).
-  public static let idleTimeout: Duration = .seconds(60)
+  public static let idleTimeout: KettuDuration = .seconds(60)
   /// Default per-stream receive window (512 KiB).
   public static let defaultStreamWindowBytes = 512 * 1024
   /// Maximum per-stream receive window allowed in `lane.open` / `lane.ack` / `lane.credit` (2 MiB).
@@ -18,13 +18,13 @@ public enum DataLaneConstants {
   /// Consumed fraction of receive window that triggers a batched `lane.credit` message (25%).
   public static let creditThreshold = 0.25
   /// Default timeout waiting for `lane.ack` after sending `lane.open` (15 s).
-  public static let defaultOpenTimeout: Duration = .seconds(15)
+  public static let defaultOpenTimeout: KettuDuration = .seconds(15)
   /// Default timeout waiting for `welcome` after sending `hello { role: "data" }` (15 s).
-  public static let welcomeTimeout: Duration = .seconds(15)
+  public static let welcomeTimeout: KettuDuration = .seconds(15)
   /// Direct LAN head-start window before racing own-relay when both exist (300 ms).
-  public static let directHeadStart: Duration = .milliseconds(300)
+  public static let directHeadStart: KettuDuration = .milliseconds(300)
   /// Short direct probe timeout when Control Lane is on official relay and P2P is ready (1.5 s).
-  public static let officialRelayDirectTimeout: Duration = .milliseconds(1500)
+  public static let officialRelayDirectTimeout: KettuDuration = .milliseconds(1500)
   /// Maximum payload bytes per `NoiseChannel.Message.bytes` frame.
   public static let bytesPerFrame = NoiseChannel.maxPayload - 4
   /// Transport send-buffer high water mark before awaiting `drained(below:)`.

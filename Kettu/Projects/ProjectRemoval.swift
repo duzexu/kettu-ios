@@ -56,7 +56,7 @@ private struct RemoveProjectConfirmation: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .onChange(of: asking) { _, now in
+      .kettuOnChange(of: asking) { _, now in
         guard now, let project else { return }
         Task {
           let stopping = await ProjectRemoval.stopping(host, project.path)

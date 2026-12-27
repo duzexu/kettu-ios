@@ -1,7 +1,6 @@
 #if DEBUG
   import Foundation
   import KettuKit
-  import Synchronization
 
   /// Three computers on fixtures for Routines, for what a test host cannot make: a run waiting on a
   /// command, one at work, routines paused near and at a plan limit, a failure nobody saw, a queued
@@ -392,13 +391,13 @@
     /// and changes merged into the routine they change.
     final class Channel: HostChannel {
       private let base: [String: JSONValue]
-      private let fixtures: Mutex<Fixtures>
+      private let fixtures: KettuMutex<Fixtures>
       private let stream: AsyncStream<ChannelMessage>
       private let events: AsyncStream<ChannelMessage>.Continuation
 
       init(base: [String: JSONValue], fixtures: Fixtures, offline: Bool) {
         self.base = base
-        self.fixtures = Mutex(fixtures)
+        self.fixtures = KettuMutex(fixtures)
         let (stream, events) = AsyncStream.makeStream(of: ChannelMessage.self)
         self.stream = stream
         self.events = events
@@ -411,7 +410,7 @@
         switch method {
         case "routines.list":
           // After the sessions list, which says the computer reports run state, as on a real host.
-          try? await Task.sleep(for: .milliseconds(500))
+          try? await Task.kettuSleep(for: .milliseconds(500))
           return ["routines": .array(fixtures.withLock { $0.routines }), "problem": nil]
         case "routines.runs": return fixtures.withLock { $0.runs[routineId] } ?? ["runs": [], "older": nil]
         case "routines.markSeen", "routines.cancelRun": return .null

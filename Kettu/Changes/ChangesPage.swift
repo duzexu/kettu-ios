@@ -45,6 +45,16 @@ struct ChangesPage: View {
   private var host: HostModel { session.host }
 
   var body: some View {
+    observingProperties(
+      [
+        model.$status, model.$pullRequest, model.$tools, model.$moving, model.$actionError,
+        model.$failure, model.$readAt, model.$unticked, model.uncommitted.$files,
+        model.uncommitted.$diffs, host.$state, host.$info, host.$projects,
+      ]
+    ) { changesContent }
+  }
+
+  @ViewBuilder private var changesContent: some View {
     List {
       Group {
         content
@@ -55,7 +65,7 @@ struct ChangesPage: View {
       .listRowBackground(Color.clear)
     }
     .listStyle(.plain)
-    .scrollContentBackground(.hidden)
+    .kettuPlainListBackground()
     .environment(\.defaultMinListRowHeight, 0)
     .refreshable { await model.load() }
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -69,7 +79,9 @@ struct ChangesPage: View {
     .drawer(item: $committing) { CommitSheet(model: model, andPush: $0.andPush) }
     .drawer(isPresented: $creatingPullRequest) { CreatePullRequestSheet(model: model) }
     .drawer(isPresented: $switchingBranch) {
-      BranchSheet(model: model, sessionBranch: host.summaries[session.id]?.worktree?.branch)
+      observingReads {
+        BranchSheet(model: model, sessionBranch: host.summaries[session.id]?.worktree?.branch)
+      }
     }
     .panelPage(Text("Changes"), subtitle: host.projectName(model.projectPath))
     .kettuSafeAreaBar(edge: .top) {
@@ -79,7 +91,7 @@ struct ChangesPage: View {
           .padding(.bottom, 6)
       }
     }
-    .navigationDestination(item: $route) { route in
+    .kettuNavigationDestination(item: $route) { route in
       switch route {
       case .file(let path): DiffPage(changes: model.uncommitted, path: path)
       case .commit(let commit, let path):
@@ -87,7 +99,7 @@ struct ChangesPage: View {
       }
     }
     .drawer(item: $pullRequestSheet) { target in
-      PullRequestSheet(host: host, target: target, known: model.pullRequest)
+      observingReads { PullRequestSheet(host: host, target: target, known: model.pullRequest) }
     }
     .task { await model.load() }
     .task { await model.follow() }
@@ -112,13 +124,12 @@ struct ChangesPage: View {
     } message: {
       Text("This branch isn’t on a remote yet. Kettu will push it to \(model.status?.push?.remote ?? "") and track it.")
     }
-    .alert("Publish to GitHub", isPresented: $publishingRepo) {
-      TextField("Repository name", text: $repoName).textInputAutocapitalization(.never).autocorrectionDisabled()
-      Button("Private") { publishRepository(isPublic: false) }
-      Button("Public") { publishRepository(isPublic: true) }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("Publish creates a GitHub repository and pushes this branch.")
+    .kettuNameAlert(
+      "Publish to GitHub", isPresented: $publishingRepo, text: $repoName, placeholder: "Repository name",
+      confirm: "Private", message: "Publish creates a GitHub repository and pushes this branch.",
+      alternative: ("Public", { publishRepository(isPublic: true) })
+    ) {
+      publishRepository(isPublic: false)
     }
     .alert(
       discardTitle,
@@ -198,10 +209,9 @@ struct ChangesPage: View {
           if let url = URL(string: pr.url) { openURL(url) }
         } label: {
           HStack(spacing: 4) {
-            Text("Open on GitHub")
+            Text("Open on GitHub").fontWeight(.regular)
             Image(icon: .external).font(Typography.icon(13))
           }
-          .fontWeight(.regular)
           .foregroundStyle(Palette.primaryInk)
         }
         .buttonStyle(.plain)
@@ -298,7 +308,7 @@ struct ChangesPage: View {
       UIPasteboard.general.string = command
       copied = true
       Task {
-        try? await Task.sleep(for: .seconds(1.5))
+        try? await Task.kettuSleep(for: .seconds(1.5))
         copied = false
       }
     case .pull: model.move(.pull)
@@ -531,8 +541,7 @@ struct TickBox: View {
   var body: some View {
     let filled = on || partly
     RoundedRectangle(cornerRadius: 6, style: .continuous)
-      .fill(filled ? Palette.control : .clear)
-      .strokeBorder(filled ? .clear : Palette.lineStrong, lineWidth: 1.5)
+      .kettuFill(filled ? Palette.control : .clear, border: filled ? .clear : Palette.lineStrong, lineWidth: 1.5)
       .frame(width: 20, height: 20)
       .overlay {
         if on {
@@ -692,7 +701,7 @@ private struct BranchPullRequest: View {
     let checks = pr.checks
     var parts: [Text] = [Text("\(Text(verbatim: "\(checks.passed)/\(checks.total)").bold()) passed")]
     if checks.failed > 0 {
-      parts.append(Text("\(Text(checks.failed, format: .number).bold()) failed").foregroundStyle(Palette.danger))
+      parts.append(Text("\(Text(checks.failed, format: .number).bold()) failed").kettuTextColor(Palette.danger))
     }
     if checks.pending > 0 { parts.append(Text("\(Text(checks.pending, format: .number).bold()) running")) }
     return parts.dropFirst().reduce(parts[0]) { Text("\($0) \u{00B7} \($1)") }.lineLimit(1)

@@ -22,7 +22,7 @@ struct UsageActivityCard: View {
           ForEach(0..<5, id: \.self) { level in
             RoundedRectangle(cornerRadius: 3).fill(Palette.usageHeat(level, inside: true)).frame(width: 11, height: 11)
           }
-          Text(LocalizedStringResource("Activity scale: More", defaultValue: "More")).padding(.leading, 3)
+          Text.usageLabel("Activity scale: More", defaultValue: "More").padding(.leading, 3)
         }
         .font(Typography.scaled(12, relativeTo: .caption)).foregroundStyle(Palette.ink3).lineLimit(1)
         .accessibilityHidden(true)
@@ -33,8 +33,8 @@ struct UsageActivityCard: View {
       grid.padding(.top, 12)
       facts.padding(.top, 14).padding(.bottom, 2)
     }
-    .sensoryFeedback(.selection, trigger: picked)
-    .onChange(of: activity.days) { picked = nil }
+    .kettuSensoryFeedback(.selection, trigger: picked)
+    .kettuOnChange(of: activity.days) { picked = nil }
   }
 
   private var note: String {
@@ -67,11 +67,11 @@ struct UsageActivityCard: View {
   private var grid: some View {
     HStack(alignment: .top, spacing: 8) {
       weekdays
-      ScrollView(.horizontal) {
+      KettuHorizontalScroll {
         Canvas { context, _ in draw(context) }
           .frame(width: CGFloat((lead + activity.days.count + 6) / 7) * pitch, height: head + 7 * pitch)
           .contentShape(Rectangle())
-          .onTapGesture(coordinateSpace: .local) { point in
+          .usageTap { point in
             let row = Int((point.y - head) / pitch)
             let index = Int(point.x / pitch) * 7 + row - lead
             guard point.y >= head, (0..<7).contains(row), activity.days.indices.contains(index) else { return }
@@ -79,8 +79,7 @@ struct UsageActivityCard: View {
           }
           .padding(.trailing, 14).padding(.vertical, 1)
       }
-      .scrollIndicators(.hidden)
-      .defaultScrollAnchor(.trailing)
+      .kettuDefaultScrollAnchor(.trailing)
       .mask {
         HStack(spacing: 0) {
           LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 22)
@@ -135,7 +134,7 @@ struct UsageActivityCard: View {
           month = its
           context.draw(
             Text(verbatim: UsageFormat.date(day).formatted(.dateTime.month(.abbreviated))).font(.system(size: 11))
-              .foregroundStyle(Palette.ink3),
+              .kettuTextColor(Palette.ink3),
             at: CGPoint(x: CGFloat(column) * pitch, y: 0), anchor: .topLeading)
         }
       }
@@ -211,7 +210,7 @@ struct UsageHoursCard: View {
     } content: {
       Canvas { context, size in draw(context, size) }
         .frame(height: 118)
-        .onGeometryChange(for: CGFloat.self) {
+        .kettuGeometry(for: CGFloat.self) {
           $0.size.width
         } action: {
           width = $0
@@ -247,15 +246,15 @@ struct UsageHoursCard: View {
       .padding(.top, 5)
       .accessibilityHidden(true)
       UsageFoot {
-        Text("Busiest \(Text.figure(UsageFormat.axisHour(hours.peak)))")
+        Text("Busiest \(Text.figure(UsageFormat.axisHour(hours.peak)))").usageFootItem()
         if let busiest = hours.busiest {
-          Text("\(Text.figure(span(busiest.from, 9))) holds \(UsageFormat.share(busiest.share))")
+          Text("\(Text.figure(span(busiest.from, 9))) holds \(UsageFormat.share(busiest.share))").usageFootItem()
         }
-        Text("Quietest \(Text.figure(UsageFormat.axisHour(hours.quietest)))")
+        Text("Quietest \(Text.figure(UsageFormat.axisHour(hours.quietest)))").usageFootItem()
       }
     }
-    .sensoryFeedback(.selection, trigger: picked)
-    .onChange(of: hours.values) { picked = nil }
+    .kettuSensoryFeedback(.selection, trigger: picked)
+    .kettuOnChange(of: hours.values) { picked = nil }
   }
 
   /// Midnight at the end of the day: 24:00 where the clock counts to 24.
@@ -274,9 +273,7 @@ struct UsageHoursCard: View {
       for band in UsageChartSafety.hourBands(from: busiest.from) {
         let rect = CGRect(
           x: CGFloat(band.from) * step, y: 0, width: CGFloat(band.to - band.from) * step, height: size.height)
-        context.fill(
-          Path(roundedRect: rect, cornerRadii: RectangleCornerRadii(topLeading: 6, topTrailing: 6)),
-          with: .color(Palette.attDot.opacity(0.08)))
+        context.fillUsageBar(rect, top: 6, with: .color(Palette.attDot.opacity(0.08)))
       }
     }
     for (hour, value) in hours.values.enumerated() where value > 0 {
@@ -286,10 +283,8 @@ struct UsageHoursCard: View {
       let strong = picked.map { $0 == hour } ?? (hour == hours.peak)
       var its = context
       if picked != nil, !strong { its.opacity = 0.5 }
-      its.fill(
-        Path(
-          roundedRect: rect,
-          cornerRadii: RectangleCornerRadii(topLeading: 2.5, bottomLeading: 1, bottomTrailing: 1, topTrailing: 2.5)),
+      its.fillUsageBar(
+        rect, top: 2.5, bottom: 1,
         with: .color(strong ? Palette.attDot : Palette.usageHeat(2, inside: true)))
     }
   }

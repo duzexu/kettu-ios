@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import os
 
 /// A transport whose reader can let go of it without losing what is on its way, so a connection
@@ -19,7 +18,7 @@ final class HandoffTransport: Transport {
   }
 
   let inner: any Transport
-  private let state = Mutex(State())
+  private let state = KettuMutex(State())
 
   init(_ inner: any Transport) {
     self.inner = inner
@@ -131,7 +130,7 @@ final class HandoffTransport: Transport {
 final class AsideConnection: Sendable {
   enum Event: Sendable {
     /// A ping's round trip on this connection.
-    case rtt(Duration)
+    case rtt(KettuDuration)
     /// The host said this connection is its session's standby.
     case standingBy
     /// It ended, or went silent and was ended, before it took the session over.
@@ -143,33 +142,33 @@ final class AsideConnection: Sendable {
     var reach: HostReach
     var standing = false
     var done = false
-    var heardAt = ContinuousClock.now
-    var pingedAt: ContinuousClock.Instant?
+    var heardAt = KettuClock.now
+    var pingedAt: KettuClock.Instant?
     /// One-shot short-timeout verification window after a network change; cleared on any reply.
-    var quickQuiet: Duration?
-    var quickAnswer: Duration?
+    var quickQuiet: KettuDuration?
+    var quickAnswer: KettuDuration?
     var keepaliveTask: Task<Void, Never>?
   }
 
   let transport: HandoffTransport
-  private let normalQuiet: Duration
-  private let normalAnswer: Duration
-  private let state: Mutex<State>
+  private let normalQuiet: KettuDuration
+  private let normalAnswer: KettuDuration
+  private let state: KettuMutex<State>
   private let events: @Sendable (AsideConnection, Event) -> Void
 
   /// - Parameters:
   ///   - quiet: how long it hears nothing before it pings, and `answer` how long it then waits.
   init(
-    transport: HandoffTransport, channel: NoiseChannel, reach: HostReach, quiet: Duration, answer: Duration,
+    transport: HandoffTransport, channel: NoiseChannel, reach: HostReach, quiet: KettuDuration, answer: KettuDuration,
     events: @escaping @Sendable (AsideConnection, Event) -> Void
   ) {
     self.transport = transport
     self.normalQuiet = quiet
     self.normalAnswer = answer
-    self.state = Mutex(State(channel: channel, reach: reach))
+    self.state = KettuMutex(State(channel: channel, reach: reach))
     self.events = events
     Task { await read() }
-    scheduleKeepAlive(at: ContinuousClock.now + quiet)
+    scheduleKeepAlive(at: KettuClock.now + quiet)
   }
 
   /// Current route metadata for this connection, updated under lock when region lists refresh.
@@ -186,9 +185,9 @@ final class AsideConnection: Sendable {
   var isOpen: Bool { state.withLock { !$0.done } }
 
   /// 网络变化时以短计时（例如 2 秒发 ping，再 3 秒无回即放下）快速验证待命连接是否仍存活。
-  func verify(quiet: Duration, answer: Duration) {
-    let now = ContinuousClock.now
-    enum Action { case none, pingAndWait(ContinuousClock.Instant), wait(ContinuousClock.Instant) }
+  func verify(quiet: KettuDuration, answer: KettuDuration) {
+    let now = KettuClock.now
+    enum Action { case none, pingAndWait(KettuClock.Instant), wait(KettuClock.Instant) }
     let action = state.withLock { state -> Action in
       guard !state.done else { return .none }
       state.quickQuiet = quiet
@@ -301,12 +300,12 @@ final class AsideConnection: Sendable {
   }
 
   /// 调度待命连接的保活检查任务，可在切网短计时验证时重调度并取消旧定时。
-  private func scheduleKeepAlive(at initialDue: ContinuousClock.Instant) {
+  private func scheduleKeepAlive(at initialDue: KettuClock.Instant) {
     let nextTask = Task { [weak self] in
       var due = initialDue
       while true {
-        guard (try? await Task.sleep(until: due)) != nil, let self else { return }
-        guard let next = self.checkKeepAlive(at: ContinuousClock.now) else { return }
+        guard (try? await Task.kettuSleep(until: due)) != nil, let self else { return }
+        guard let next = self.checkKeepAlive(at: KettuClock.now) else { return }
         due = next
       }
     }
@@ -320,8 +319,8 @@ final class AsideConnection: Sendable {
   }
 
   /// 执行一次待命连接保活判断，返回下次检查时刻；返回 `nil` 表示已结束。
-  private func checkKeepAlive(at now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
-    enum Step { case stop, silent, ping(Duration), wait(ContinuousClock.Instant) }
+  private func checkKeepAlive(at now: KettuClock.Instant) -> KettuClock.Instant? {
+    enum Step { case stop, silent, ping(KettuDuration), wait(KettuClock.Instant) }
     let step = state.withLock { state -> Step in
       if state.done { return .stop }
       let quiet = state.quickQuiet ?? normalQuiet

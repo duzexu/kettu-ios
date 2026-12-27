@@ -47,7 +47,7 @@ private struct RemoteDelegationTarget {
 private struct RemoteDelegationStartedRow: View {
   let entry: RemoteDelegationEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
 
   private var settledReport: RemoteDelegationEntry? {
     for candidate in model.entries.reversed() {
@@ -92,6 +92,10 @@ private struct RemoteDelegationStartedRow: View {
   }
 
   var body: some View {
+    observingProperties([model.host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let target = RemoteDelegationTarget(entry: entry, model: model, app: app)
     let status = badgeState(for: target)
     let canOpen = target.host != nil
@@ -211,7 +215,7 @@ private struct RemoteDelegationStartedRow: View {
 private struct RemoteDelegationReportCard: View {
   let entry: RemoteDelegationEntry
   let model: SessionModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var expanded = false
 
   private var outcomeIcon: (icon: ImageResource, color: Color) {

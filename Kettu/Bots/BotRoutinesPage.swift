@@ -12,6 +12,10 @@ struct BotRoutinesPage: View {
   private var online: Bool { host.state.isConnected }
 
   var body: some View {
+    observingProperties([host.$info, host.$state]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         if let routines {
@@ -32,7 +36,7 @@ struct BotRoutinesPage: View {
         }
       }
       Section {
-        NavigationLink(value: AppRoute.routines(hostId: host.id)) { Label("All routines", image: .routines) }
+        KettuRouteLink(value: AppRoute.routines(hostId: host.id)) { Label("All routines", image: .routines) }
       }
     }
     .botPage(Text("Routines"), bot: bot, on: host)
@@ -41,7 +45,7 @@ struct BotRoutinesPage: View {
   }
 
   private func card(_ routine: Routine) -> some View {
-    NavigationLink(value: AppRoute.routine(hostId: host.id, routineId: routine.id)) {
+    KettuRouteLink(value: AppRoute.routine(hostId: host.id, routineId: routine.id)) {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 8) {
           Text(verbatim: routine.name).font(Typography.rowTitle).foregroundStyle(Palette.ink).lineLimit(1)

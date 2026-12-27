@@ -1,7 +1,6 @@
 #if DEBUG
   import Foundation
   import KettuKit
-  import Synchronization
 
   /// Debug-only fixture host for visually inspecting every Swarm UI state on simulator:
   /// - `-KettuGallery swarm`: active Swarm (`1 working · 1 needs you`)
@@ -72,9 +71,9 @@
     private static func openPanel(app: AppModel, ref: SessionRef) {
       Task { @MainActor in
         // Allow initial host connect + session list sync before pushing the Swarm panel route.
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.kettuSleep(for: .milliseconds(250))
         app.open(.session(ref))
-        try? await Task.sleep(for: .milliseconds(120))
+        try? await Task.kettuSleep(for: .milliseconds(120))
         app.open(.workbenchPanel(ref, .swarm))
       }
     }
@@ -90,14 +89,14 @@
 
     private let base: [String: JSONValue]
     private let now: Double
-    private let state: Mutex<State>
+    private let state: KettuMutex<State>
     private let stream: AsyncStream<ChannelMessage>
     private let events: AsyncStream<ChannelMessage>.Continuation
 
     init(base: [String: JSONValue], now: Double, done: Bool) {
       self.base = base
       self.now = now
-      self.state = Mutex(Self.makeState(now: now, done: done))
+      self.state = KettuMutex(Self.makeState(now: now, done: done))
       let (stream, events) = AsyncStream.makeStream(of: ChannelMessage.self)
       self.stream = stream
       self.events = events

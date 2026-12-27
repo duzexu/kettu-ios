@@ -4,28 +4,34 @@ import SwiftUI
 /// The computers kept for another Kettu account than the one signed in now: listed, not dialed,
 /// and back in Computers once that account is signed in again.
 struct OtherAccountHostsPage: View {
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
+    observingReads { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     Form {
       Section {
         ForEach(app.otherAccountHosts) { host in
-          NavigationLink(value: AppRoute.host(host.id)) {
-            HStack(spacing: 12) {
-              MarkTile(size: .regular) { HostIcon(host.info, size: 20) }.opacity(0.45)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: host.displayName)
-                  .font(Typography.scaled(16.5, .medium, relativeTo: .callout))
-                  .foregroundStyle(Palette.ink2)
-                  .lineLimit(1)
-                Text("Another Kettu account")
-                  .font(Typography.scaled(13.5, relativeTo: .footnote))
-                  .foregroundStyle(Palette.ink3)
-                  .lineLimit(1)
+          observingReads {
+            KettuRouteLink(value: AppRoute.host(host.id)) {
+              HStack(spacing: 12) {
+                MarkTile(size: .regular) { HostIcon(host.info, size: 20) }.opacity(0.45)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(verbatim: host.displayName)
+                    .font(Typography.scaled(16.5, .medium, relativeTo: .callout))
+                    .foregroundStyle(Palette.ink2)
+                    .lineLimit(1)
+                  Text("Another Kettu account")
+                    .font(Typography.scaled(13.5, relativeTo: .footnote))
+                    .foregroundStyle(Palette.ink3)
+                    .lineLimit(1)
+                }
               }
+              .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
           }
         }
       } footer: {
@@ -40,7 +46,7 @@ struct OtherAccountHostsPage: View {
         }
       }
       Section {
-        NavigationLink(value: AppRoute.you(.account)) {
+        KettuRouteLink(value: AppRoute.you(.account)) {
           Label("Kettu account", image: .user)
         }
         .labelStyle(TintedLabelStyle())
@@ -48,7 +54,7 @@ struct OtherAccountHostsPage: View {
     }
     .formPage(Text("Another account"), density: .compact)
     // The last of them came back, as when its computer signed in to this account again.
-    .onChange(of: app.otherAccountHosts.isEmpty) { if app.otherAccountHosts.isEmpty { dismiss() } }
+    .kettuOnChange(of: app.otherAccountHosts.isEmpty) { if app.otherAccountHosts.isEmpty { dismiss() } }
   }
 }
 
@@ -56,10 +62,14 @@ struct OtherAccountHostsPage: View {
 /// to that account as the way on, or removing it from this iPhone.
 struct HostOtherAccountView: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @State private var confirmRemove = false
 
   var body: some View {
+    observingProperties([host.$info]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let model = UIDevice.current.model
     VStack(spacing: 0) {
       StartCenterHead(

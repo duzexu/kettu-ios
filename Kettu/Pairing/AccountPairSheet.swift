@@ -8,29 +8,29 @@ struct AccountPairSheet: View {
   let host: AccountHost
   /// The pairing ended without the computer: why, or nil when the user cancelled.
   let ended: (AccountPairingFailure?) -> Void
-  @Environment(AppModel.self) private var app
+  @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @State private var pairing: AccountPairing?
   @State private var step = AccountPairing.Step.connecting
 
   var body: some View {
     VStack(spacing: 0) {
-      MarkTile(size: .large) { HostIcon(host.info, size: 26).foregroundStyle(Palette.ink2) }
+      MarkTile(size: .large) { HostIcon(host.info, size: 26).foregroundStyle(SurfacePalette.protected.ink2) }
         .padding(.top, 26)
       Text("Connect to \(host.name)")
         .font(Typography.scaled(19, .semibold, relativeTo: .title3))
-        .foregroundStyle(Palette.ink)
+        .foregroundStyle(SurfacePalette.protected.ink)
         .multilineTextAlignment(.center)
         .padding(.top, 12)
       if let origin = host.ownRelayOrigin {
         Text("\(Text(verbatim: host.info.system ?? host.platform)) · through \(Text(verbatim: OwnRelay.name(origin)))")
           .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(SurfacePalette.protected.ink3)
           .padding(.top, 3)
       } else {
         Text("\(Text(verbatim: host.info.system ?? host.platform)) · Official relay")
           .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(SurfacePalette.protected.ink3)
           .padding(.top, 3)
       }
 
@@ -38,16 +38,16 @@ struct AccountPairSheet: View {
 
       switch step {
       case .compare(_, matched: true), .added:
-        DotMatrix(phase: .think, size: 16, tint: Palette.ink3).padding(.top, 18)
+        DotMatrix(phase: .think, size: 16, tint: SurfacePalette.protected.ink3).padding(.top, 18)
         Text("Codes match.\nAdd this \(UIDevice.current.model) on \(host.name) or on another of your devices.")
           .font(Typography.scaled(16, .medium, relativeTo: .callout))
-          .foregroundStyle(Palette.ink)
+          .foregroundStyle(SurfacePalette.protected.ink)
           .multilineTextAlignment(.center)
           .padding(.horizontal, 24)
           .padding(.top, 10)
         Text("This \(UIDevice.current.model) connects as soon as it is added there.")
           .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(SurfacePalette.protected.ink3)
           .multilineTextAlignment(.center)
           .padding(.horizontal, 24)
           .padding(.top, 4)
@@ -56,7 +56,7 @@ struct AccountPairSheet: View {
             "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal."
           )
           .font(Typography.scaled(13, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink3)
+          .foregroundStyle(SurfacePalette.protected.ink3)
           .multilineTextAlignment(.center)
           .padding(.horizontal, 24)
           .padding(.top, 8)
@@ -70,13 +70,13 @@ struct AccountPairSheet: View {
         if case .compare = step {
           Text("Check that \(host.name), or another of your devices, shows the same code.")
             .font(Typography.scaled(16, .medium, relativeTo: .callout))
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(SurfacePalette.protected.ink)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .padding(.top, 18)
           Text("If it differs, cancel: another computer may be answering.")
             .font(Typography.scaled(14, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink3)
+            .foregroundStyle(SurfacePalette.protected.ink3)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .padding(.top, 4)
@@ -85,7 +85,7 @@ struct AccountPairSheet: View {
               "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal."
             )
             .font(Typography.scaled(13, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink3)
+            .foregroundStyle(SurfacePalette.protected.ink3)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .padding(.top, 8)
@@ -93,7 +93,7 @@ struct AccountPairSheet: View {
         } else {
           Text("A code shows here and on \(host.name) in a moment.")
             .font(Typography.scaled(14, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink3)
+            .foregroundStyle(SurfacePalette.protected.ink3)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .padding(.top, 18)
@@ -137,16 +137,15 @@ struct AccountPairSheet: View {
       }
     let matched = if case .compare(_, true) = step { true } else { false }
     return HStack(spacing: 16) {
-      Text(verbatim: String(digits.prefix(3)))
-      Text(verbatim: String(digits.suffix(3)))
+      Text(verbatim: String(digits.prefix(3))).kerning(1.8)
+      Text(verbatim: String(digits.suffix(3))).kerning(1.8)
     }
     .font(Typography.mono(44, relativeTo: .largeTitle).weight(.semibold))
-    .kerning(1.8)
-    .foregroundStyle(matched || !comparing ? Palette.faint : Palette.ink)
-    .contentTransition(.numericText())
+    .foregroundStyle(matched || !comparing ? SurfacePalette.protected.faint : SurfacePalette.protected.ink)
+    .kettuNumericTransition()
     .frame(maxWidth: .infinity)
     .padding(.vertical, 20)
-    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .background(SurfacePalette.protected.subtle, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: digits.map(String.init).joined(separator: " ")))
   }
