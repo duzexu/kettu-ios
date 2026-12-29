@@ -25,27 +25,105 @@ enum HomeRowEnd: Equatable {
   case none
   case waits
   case runs(live: Bool, step: String?)
+  case limitWait(String, spoken: String)
+  case limitStopped
   case failed(Bool)
+  case done
   case unread
   case time(String)
   case pull(PullRequestRef, unread: Bool)
 
-  static func of(_ node: HomeNode, run: RunLine?) -> HomeRowEnd {
-    if node.needsYou { return .waits }
+  @MainActor
+  static func of(_ node: HomeNode, run: RunLine?, rolledUp: Bool = true) -> HomeRowEnd {
+    let waits = rolledUp ? node.needsYou : (node.ownWaits || node.askingSubagent != nil)
+    if waits { return .waits }
     if let task = node.task, task.status == .running {
       return task.error ? .failed(false) : .time(task.at.map { "\($0)/\(task.steps.count)" } ?? "")
     }
-    if HomeGroup(node) == .running {
+    let runs = rolledUp ? (HomeGroup(node) == .running) : (node.ownRuns || node.allSubagents.contains(where: \.working))
+    if runs {
       return .runs(live: node.host.state.isConnected, step: run?.plan.map { "\($0.number)/\($0.total)" })
+    }
+    if let session = node.session, let limitState = limitEnd(for: session, host: node.host) {
+      return limitState
     }
     switch node.session.flatMap(RowEnding.init) {
     case .limit?: return .failed(true)
     case .failed?: return .failed(false)
     default: break
     }
-    if let pull = node.session?.pr { return .pull(pull, unread: node.unseen) }
-    if node.unseen { return .unread }
-    return node.updatedAt > 0 ? .time(RelativeTime.brief(node.updatedAt)) : .none
+    let unseen = rolledUp ? node.core.hasUnread : node.unseen
+    if let pull = node.session?.pr { return .pull(pull, unread: unseen) }
+    if unseen { return .unread }
+    return node.updatedAt > 0 ? .time(RelativeTime.brief(node.host.clock.local(node.updatedAt))) : .none
+  }
+
+  @MainActor
+  static func of(_ child: HomeChild, host: HostModel, run: RunLine?) -> HomeRowEnd {
+    if child.waits { return .waits }
+    if case .step(let step, _) = child.kind, step.state == .needsYou { return .waits }
+    if child.running {
+      return .runs(live: host.state.isConnected, step: run?.plan.map { "\($0.number)/\($0.total)" })
+    }
+    if let session = child.session, let limitState = limitEnd(for: session, host: host) {
+      return limitState
+    }
+    switch child.session.flatMap(RowEnding.init) {
+    case .limit?: return .failed(true)
+    case .failed?: return .failed(false)
+    default: break
+    }
+    if case .step(let step, let session) = child.kind {
+      switch step.state {
+      case .error: return .failed(false)
+      case .done:
+        if session?.attention == .unread { return .unread }
+        return .done
+      default: break
+      }
+    }
+    let unseen = child.session?.attention == .unread
+    if let pull = child.session?.pr { return .pull(pull, unread: unseen) }
+    if unseen { return .unread }
+    return child.updatedAt > 0 ? .time(RelativeTime.brief(host.clock.local(child.updatedAt))) : .none
+  }
+
+  /// Quota-exhausted wait/stop badge for hosts reporting `lastTurn.continuesAt` (number or null).
+  /// Older hosts omit `continuesAt` (`continueSchedule == nil`), returning nil to keep "Limit".
+  @MainActor
+  static func limitEnd(for session: SessionSummary, host: HostModel) -> HomeRowEnd? {
+    guard !session.working,
+      session.status == .ready || session.status == .closed,
+      let turn = session.lastTurn,
+      turn.isQuotaLimit,
+      let schedule = turn.continueSchedule
+    else { return nil }
+
+    let now = Date.now.timeIntervalSince1970 * 1000
+    switch schedule {
+    case .at(let ms):
+      let localMs = host.clock.local(ms)
+      guard localMs > now else { return nil }
+      let isToday = Calendar.current.isDateInToday(UsageFormat.date(localMs))
+      let display: String =
+        if isToday {
+          String(localized: "Continues \(UsageFormat.clock(localMs))")
+        } else {
+          String(localized: "Continues on \(UsageFormat.resetShort(localMs))")
+        }
+      let fullTime = UsageFormat.reset(localMs)
+      let spoken: String =
+        if let by = turn.continuesBy, by != session.agentId {
+          String(localized: "\(host.agentName(by)) continues at \(fullTime)")
+        } else {
+          String(localized: "Continues at \(fullTime)")
+        }
+      return .limitWait(display, spoken: spoken)
+    case .stopped:
+      let resetsAt = turn.limit?.resetsAt ?? turn.retryAt
+      if let resetsAt, host.clock.local(resetsAt) <= now { return nil }
+      return .limitStopped
+    }
   }
 }
 
@@ -66,8 +144,22 @@ struct HomeRowEndView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Running")
+      case .limitWait(let text, let spoken):
+        Text(verbatim: text)
+          .foregroundStyle(Palette.ink2)
+          .accessibilityLabel(Text(verbatim: spoken))
+      case .limitStopped:
+        Text.usageLabel("atLimit.home.stopped", defaultValue: "Stopped")
+          .fontWeight(.medium)
+          .foregroundStyle(Palette.warning)
       case .failed(let limited):
         Text(limited ? "Limit" : "Failed").fontWeight(.medium).foregroundStyle(Palette.danger)
+      case .done:
+        Image(icon: .check)
+          .font(Typography.icon(13, .semibold))
+          .foregroundStyle(Palette.success)
+          .frame(width: 18)
+          .accessibilityLabel("Done")
       case .unread: unread
       case .time(let text): Text(verbatim: text).foregroundStyle(Palette.ink3)
       case .pull(let pull, let unseen):
@@ -106,8 +198,10 @@ struct HomeRowEndView: View {
 extension RelativeTime {
   /// The shortest a row can say it: "Now", "4m", "3h", "2d", then the day.
   static func brief(_ ms: Double, now: Date = .now) -> String {
+    guard ms.isFinite else { return "" }
     let date = Date(timeIntervalSince1970: ms / 1000)
     let seconds = now.timeIntervalSince(date)
+    guard seconds.isFinite else { return "" }
     if seconds < 60 { return String(localized: "Now") }
     if seconds < 3600 { return String(localized: "\(Int(seconds / 60))m") }
     if seconds < 86_400 { return String(localized: "\(Int(seconds / 3600))h") }
@@ -157,6 +251,10 @@ struct HomeComputerHeader: View {
   let first: Bool
   let waiting: Int
   let running: Int
+  /// Its state stands in a row of its own under the heading, which then folds nothing.
+  var stateBelow = false
+  /// True when the enclosing section header attaches a native `UIContextMenuInteraction`.
+  var hasHeaderContextMenu = false
   let toggle: () -> Void
   @EnvironmentObject private var app: AppModel
 
@@ -174,7 +272,7 @@ struct HomeComputerHeader: View {
           if folded {
             counts
             Image(icon: .chevronRight).font(Typography.icon(13)).foregroundStyle(Palette.faint).frame(width: 18)
-          } else {
+          } else if !stateBelow {
             way
           }
         }
@@ -185,7 +283,9 @@ struct HomeComputerHeader: View {
       .buttonStyle(.plain)
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(.isHeader)
-      .accessibilityHint(folded ? Text("Double-tap to expand") : Text("Double-tap to collapse"))
+      .accessibilityHint(
+        stateBelow
+          ? Text(verbatim: "") : folded ? Text("Double-tap to expand") : Text("Double-tap to collapse"))
       if !folded, host.state.isConnected {
         PopButton(items: { HomeAdd.items(on: host, app: app, named: true) }) {
           Image(icon: .plus).font(Typography.icon(17)).foregroundStyle(Palette.ink3)
@@ -197,18 +297,22 @@ struct HomeComputerHeader: View {
       }
     }
     .padding(.horizontal, HomeSize.edge)
-    .contextMenu {
-      Button {
-        app.pickComputer(host.id)
-      } label: {
-        Label("Show only \(host.displayName)", image: .filter)
-      }
-      Button {
-        app.open(.host(host.id))
-      } label: {
-        Label("Open \(host.displayName)", image: .laptop)
-      }
-    }
+    .contextMenu(
+      hasHeaderContextMenu
+        ? nil
+        : ContextMenu {
+          Button {
+            app.pickComputer(host.id)
+          } label: {
+            Label("Show only \(host.displayName)", image: .filter)
+          }
+          Button {
+            app.open(.host(host.id))
+          } label: {
+            Label("Open \(host.displayName)", image: .laptop)
+          }
+        }
+    )
     .overlay(alignment: .top) {
       if !first { Palette.line.frame(height: 0.5).padding(.horizontal, HomeSize.edge) }
     }
@@ -246,10 +350,64 @@ struct HomeComputerHeader: View {
   }
 }
 
+/// Home's Pinned section heading: matches `HomeComputerHeader` in by-computer mode and
+/// `HomePartHeader` in flat / single-computer mode, with item count and fold state.
+struct HomePinnedHeader: View {
+  let count: Int
+  let folded: Bool
+  let byComputer: Bool
+  let waiting: Int
+  let running: Int
+  let toggle: () -> Void
+
+  var body: some View {
+    Button(action: toggle) {
+      HStack(spacing: byComputer ? 10 : 8) {
+        if byComputer {
+          Image(icon: .pin).font(Typography.icon(18)).frame(width: HomeSize.mark)
+          Text("Pinned").font(Typography.scaled(16, .semibold, relativeTo: .callout))
+        } else {
+          Text("Pinned").font(Typography.scaled(15, .medium, relativeTo: .subheadline))
+        }
+        Text(count, format: .number)
+          .font(Typography.scaled(15, relativeTo: .subheadline))
+          .monospacedDigit()
+          .foregroundStyle(Palette.faint)
+        Spacer(minLength: 8)
+        if folded {
+          HStack(spacing: 5) {
+            if waiting > 0 {
+              WaitDot(size: 9, still: true).frame(width: 18)
+              Text(waiting, format: .number)
+            }
+            if running > 0 {
+              DotMatrix(phase: .chase, size: 14, tint: Palette.attDot, live: true).frame(width: 18)
+                .padding(.leading, waiting > 0 ? 6 : 0)
+              Text(running, format: .number)
+            }
+          }
+          .font(Typography.scaled(15, relativeTo: .subheadline)).monospacedDigit().foregroundStyle(Palette.ink2)
+          .padding(.trailing, 6)
+          Image(icon: .chevronRight).font(Typography.icon(13)).foregroundStyle(Palette.faint).frame(width: 18)
+        }
+      }
+      .foregroundStyle(byComputer ? Palette.ink : Palette.ink3)
+      .frame(minHeight: byComputer ? HomeSize.row : HomeSize.part)
+      .padding(.horizontal, HomeSize.edge)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isHeader)
+    .accessibilityHint(folded ? Text("Double-tap to expand") : Text("Double-tap to collapse"))
+  }
+}
+
 /// A part's heading in a list without computer headings, such as Bots or Projects, with what adds
 /// to it on the computer shown, or on one of several.
 struct HomePartHeader: View {
   let title: Text
+  var count: Int? = nil
   var hosts: [HostModel] = []
   var add: (HostModel) -> Void = { _ in }
 
@@ -261,6 +419,12 @@ struct HomePartHeader: View {
     HStack(spacing: 8) {
       title.font(Typography.scaled(15, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
         .accessibilityAddTraits(.isHeader)
+      if let count, count > 0 {
+        Text(count, format: .number)
+          .font(Typography.scaled(15, relativeTo: .subheadline))
+          .monospacedDigit()
+          .foregroundStyle(Palette.faint)
+      }
       Spacer(minLength: 8)
       if !hosts.isEmpty {
         PopButton(
@@ -310,19 +474,102 @@ struct HomeNotice: View {
   let text: Text
   var note: Text?
   var button: (title: Text, action: () -> Void)?
+  /// What the button asked for is under way.
+  var busy = false
+  var lines = 1
 
   var body: some View {
     HStack(spacing: 10) {
       Image(icon: icon).font(Typography.icon(18)).frame(width: HomeSize.mark)
-      text.font(Typography.scaled(15, .medium, relativeTo: .subheadline))
+      text.font(Typography.scaled(15, .medium, relativeTo: .subheadline)).lineLimit(lines)
       Spacer(minLength: 8)
       if let note { note.font(Typography.facts).foregroundStyle(Palette.ink3) }
       if let button {
         Button(action: button.action) { button.title }.buttonStyle(.secondary(.small))
+          .opacity(busy ? 0 : 1)
+          .disabled(busy)
+          .overlay { if busy { ProgressView().controlSize(.small).accessibilityHidden(true) } }
       }
     }
     .lineLimit(1)
     .foregroundStyle(Palette.ink2)
     .homeRow()
+  }
+}
+
+/// A computer that could not be reached and whose lists this device never had: its heading, and
+/// under it how it stands, in the picker's words, with Retry.
+struct HomeMissedComputer: View {
+  let host: HostModel
+  let first: Bool
+
+  var body: some View {
+    HomeComputerHeader(host: host, folded: false, first: first, waiting: 0, running: 0, stateBelow: true) {}
+      .plainRow()
+    observingReads {
+      HomeNotice(
+        icon: .wifiOff, text: Text(verbatim: host.pickerConnection()), button: (Text("Retry"), { host.retry() }),
+        lines: 4
+      )
+      .plainRow()
+    }
+  }
+}
+
+/// Which of a connected computer's lists could not be read, with Retry.
+struct ListGapNotice: View {
+  let host: HostModel
+  let missing: String
+  /// Says which computer it is, where the place does not.
+  var named = false
+
+  /// Nil when nothing is missing, or nothing of the `lists` asked about.
+  init?(_ host: HostModel, of lists: Set<HostList> = Set(HostList.allCases), named: Bool = false) {
+    guard let missing = host.missing(of: lists) else { return nil }
+    self.host = host
+    self.missing = missing
+    self.named = named
+  }
+
+  var body: some View {
+    observingReads {
+      HomeNotice(
+        icon: .alert,
+        text: named ? Text("Couldn't load \(missing) from \(host.displayName)") : Text("Couldn't load \(missing)"),
+        button: (Text("Retry"), { host.retry() }), busy: host.readingLists, lines: 4)
+    }
+  }
+}
+
+extension HostModel {
+  /// The lists this connection could not read, as they stand in "Couldn't load …".
+  func missing(of lists: Set<HostList> = Set(HostList.allCases)) -> String? {
+    guard state.isConnected, !gaps.isEmpty else { return nil }
+    // The whole ones first, so "some" is only of what follows it.
+    let names = [HostListGap.whole, .part].flatMap { gap in
+      HostList.allCases.filter { list in
+        // Without the agents, their options are no loss of their own.
+        lists.contains(list) && gaps[list] == gap && !(list == .agentOptions && gaps[.agents] == .whole)
+      }.map { $0.name(gap) }
+    }
+    return names.isEmpty ? nil : names.formatted(.list(type: .and))
+  }
+}
+
+extension HostList {
+  fileprivate func name(_ gap: HostListGap) -> String {
+    switch (self, gap) {
+    case (.sessions, .whole): String(localized: "sessions")
+    case (.sessions, .part): String(localized: "some sessions")
+    case (.projects, .whole): String(localized: "projects")
+    case (.projects, .part): String(localized: "some projects")
+    case (.agents, .whole): String(localized: "agents")
+    case (.agents, .part): String(localized: "some agents")
+    case (.agentOptions, .whole): String(localized: "agent options")
+    case (.agentOptions, .part): String(localized: "some agent options")
+    case (.tasks, .whole): String(localized: "tasks")
+    case (.tasks, .part): String(localized: "some tasks")
+    case (.bots, _): String(localized: "Bots")
+    }
   }
 }

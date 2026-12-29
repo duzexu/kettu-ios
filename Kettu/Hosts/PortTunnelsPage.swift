@@ -40,7 +40,7 @@ struct PortTunnelsPage: View {
               KettuLabeledContent {
                 Text(verbatim: tunnel.deviceName).lineLimit(1)
               } label: {
-                Text(verbatim: "\(tunnel.targetHost):\(tunnel.targetPort)")
+                Text(verbatim: "\(tunnel.host):\(tunnel.port)")
                   .font(Typography.mono(14, relativeTo: .callout)).lineLimit(1)
               }
             }
@@ -62,9 +62,9 @@ struct PortTunnelsPage: View {
               if ports.isEmpty { Text("Nothing listens there now.").foregroundStyle(Palette.ink3) }
               ForEach(ports) { port in
                 KettuLabeledContent {
-                  Text(verbatim: port.process ?? port.label ?? "").lineLimit(1)
+                  Text(verbatim: port.process ?? "").lineLimit(1)
                 } label: {
-                  Text(verbatim: "\(port.address):\(port.port)").font(Typography.mono(14, relativeTo: .callout))
+                  Text(verbatim: "\(port.host):\(port.port)").font(Typography.mono(14, relativeTo: .callout))
                 }
               }
             } else if reading {
@@ -114,14 +114,14 @@ struct FileInboxPage: View {
     Form {
       if let inbox = host.admin.inbox {
         Section {
-          KettuRouteLink(value: AppRoute.hostFiles(host.id, path: inbox.dir)) {
+          KettuRouteLink(value: AppRoute.hostFiles(host.id, path: inbox.resolvedDir)) {
             KettuLabeledContent {
-              Text(verbatim: NewSessionView.shortPath(inbox.dir)).lineLimit(1).truncationMode(.head)
+              Text(verbatim: NewSessionView.shortPath(inbox.resolvedDir)).lineLimit(1).truncationMode(.head)
             } label: {
               Label("Folder", image: .folder)
             }
           }
-          if let free = inbox.availableBytes {
+          if let free = inbox.freeBytes {
             KettuLabeledContent {
               Text(verbatim: FilePreview.bytes(free))
             } label: {
@@ -136,10 +136,10 @@ struct FileInboxPage: View {
               Text(verbatim: FilePreview.bytes(item.sizeBytes)).monospacedDigit()
             } label: {
               TwoLineLabel(
-                title: Text(verbatim: item.fileName),
+                title: Text(verbatim: item.filename),
                 note: Text(
                   verbatim:
-                    "\(item.fromDeviceName) · \(HostModel.seen(Date(timeIntervalSince1970: item.completedAt / 1000)))"
+                    "\(item.deviceName) · \(HostModel.seen(Date(timeIntervalSince1970: item.receivedAt / 1000)))"
                 ), icon: .file
               )
               .lineLimit(1)

@@ -16,6 +16,8 @@ struct ContextSheet: View {
   @State private var estimates: ContextEstimates?
   @State private var autoCompact: AutoCompactSettings?
   @State private var overview: ModelRequestsOverview?
+  @State private var compacting = false
+  @State private var compactFailure: String?
   @ScaledMetric(relativeTo: .subheadline) private var rowSize = 14.5
 
   private var view: SessionView? { session.session }
@@ -27,141 +29,69 @@ struct ContextSheet: View {
   private var cacheSnapshot: PromptCacheSnapshot {
     PromptCacheSnapshot.resolve(session: view, summary: session.summary, account: account)
   }
-  private var isScratchSession: Bool {
-    session.summary?.scratch == true
-  }
-
-  private var location: SessionLocationInfo {
-    let rawProjectPath = view?.projectPath ?? session.summary?.projectPath ?? session.projectPath
-    let resolvedName =
-      isScratchSession
-      ? String(localized: "No project")
-      : rawProjectPath.map { session.host.projectName($0) }
-    return SessionLocationInfo.resolve(
-      hostName: session.host.displayName,
-      projectName: resolvedName,
-      projectPath: isScratchSession ? nil : rawProjectPath,
-      folderPath: isScratchSession ? nil : session.folder,
-      branch: session.summary?.branch
-    )
-  }
-
   var body: some View {
-    observingReads { observedContent }
+    observingProperties([tokenUnitChanges]) { observingReads { observedContent } }
   }
 
   @ViewBuilder private var observedContent: some View {
     KettuNavigationStack {
-      FittingScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(alignment: .top, spacing: 10) {
-            if let view { AgentMark(view.agentId, size: 22).padding(.top, 2) }
-            VStack(alignment: .leading, spacing: 1) {
-              Text("Session info").font(.headline).foregroundStyle(Palette.ink)
-              if let heading { Text(verbatim: heading).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            Spacer()
-            DrawerClose()
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .top, spacing: 10) {
+          if let view { AgentMark(view.agentId, size: 22).padding(.top, 2) }
+          VStack(alignment: .leading, spacing: 1) {
+            Text("Session info").font(.headline).foregroundStyle(Palette.ink)
+            if let heading { Text(verbatim: heading).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
           }
-          .padding(.bottom, 4)
-          locationSection
-          if let view, let usage = view.usage {
-            ContextSection(
-              title: Text("Context"), detail: contextDetail(usage)
-            ) {
-              context(usage, idle: !view.status.isRunning)
-              estimateRows
-              compactRow(view)
-            }
-            SessionMcpSection(session: session, leave: putAway)
-            if cacheSnapshot.hasAnyData {
-              PromptCacheRows(snapshot: cacheSnapshot, running: view.status.isRunning)
-            }
-            if let speed = view.speed {
-              ContextSection(
-                title: Text("Output speed"), detail: Text("Last 12 requests")
-              ) {
-                OutputSpeedRows(speed: speed)
-              }
-            }
-            accountSection(usage)
-            sessionSection(usage)
-          } else if cacheSnapshot.hasAnyData {
-            PromptCacheRows(snapshot: cacheSnapshot, running: view?.status.isRunning ?? false)
-          }
+          Spacer()
+          DrawerClose()
         }
         .padding(.horizontal, 20)
         .padding(.top, 22)
-        .padding(.bottom, 24)
+        .padding(.bottom, 8)
+
+        FittingScrollView {
+          VStack(alignment: .leading, spacing: 0) {
+            SessionPlace(session: session)
+            if let view, let usage = view.usage {
+              ContextSection(
+                title: Text("Context"), detail: contextDetail(usage)
+              ) {
+                context(usage, idle: !view.status.isRunning)
+                estimateRows
+                compactRow(view)
+              }
+              SessionMcpSection(session: session, leave: putAway)
+              if cacheSnapshot.hasAnyData {
+                PromptCacheRows(snapshot: cacheSnapshot, clock: session.host.clock, running: view.status.isRunning)
+              }
+              if let speed = view.speed {
+                ContextSection(
+                  title: Text("Output speed"), detail: Text("Last 12 requests")
+                ) {
+                  OutputSpeedRows(speed: speed)
+                }
+              }
+              accountSection(usage)
+              sessionSection(usage)
+            } else if cacheSnapshot.hasAnyData {
+              PromptCacheRows(
+                snapshot: cacheSnapshot, clock: session.host.clock, running: view?.status.isRunning ?? false)
+            }
+          }
+          .padding(.horizontal, 20)
+          .padding(.bottom, 24)
+        }
       }
       .kettuNavigationBarHidden()
       .kettuNavigationBackground(Palette.card)
       .contextListDestination()
     }
     .drawerHeight(.full, fill: Palette.card)
+    .failureAlert($compactFailure, title: "Couldn't compact the context")
     .task(id: readKey) { await read() }
     .task { await readExtras() }
-  }
-
-  /// Full computer name, project name, full project path, and optional worktree/branch details so
-  /// tapping a truncated composer tray item always reveals the complete workspace context.
-  @ViewBuilder private var locationSection: some View {
-    if location.hasAnyDetail {
-      KettuGrid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 9) {
-        if !location.hostName.isEmpty {
-          place(Text("Computer"), location.hostName) {
-            HostIcon(session.host.info, size: 13, relativeTo: .footnote)
-          }
-        }
-        if let name = location.projectName {
-          place(Text("Project"), name) {
-            if isScratchSession {
-              DashedFolder(size: 13)
-            } else {
-              ProjectIconMark(
-                icon: location.projectPath.flatMap { session.host.projectIcon($0) }, size: 14, fallback: .folder(),
-                dynamicType: false)
-            }
-          }
-        }
-        if let path = location.worktreePath {
-          folder(Text("Worktree"), path)
-        } else if let path = location.projectPath {
-          folder(Text("Folder"), path)
-        }
-        if let branch = location.branch {
-          place(Text("Branch"), branch) {
-            Image(icon: .branch).font(Typography.icon(14)).foregroundStyle(Palette.ink2)
-          }
-        }
-      }
-      .font(.system(size: rowSize))
-      .padding(.top, 8)
-      .padding(.bottom, 20)
-    }
-  }
-
-  /// Where the session is, one line each: the gray name and what it is, whole.
-  private func place(_ label: Text, _ value: String, @ViewBuilder mark: () -> some View) -> some View {
-    KettuGridRow {
-      label.foregroundStyle(Palette.ink3).kettuGridColumn(0)
-      HStack(spacing: 6) {
-        mark().fixedSize().accessibilityHidden(true)
-        Text(verbatim: value).foregroundStyle(Palette.ink).textSelection(.enabled)
-      }
-      .fixedSize(horizontal: false, vertical: true)
-    }
-    .accessibilityElement(children: .combine)
-  }
-
-  private func folder(_ label: Text, _ path: String) -> some View {
-    KettuGridRow {
-      label.foregroundStyle(Palette.ink3).kettuGridColumn(0)
-      Text(verbatim: path).font(Typography.mono(12.5, relativeTo: .footnote)).foregroundStyle(Palette.ink2)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
-    }
-    .accessibilityElement(children: .combine)
+    // The account's windows below may be old; the desktop asks for them when its panel opens.
+    .task { if let agent { await UsagePageModel.refreshLimitsIfDue(for: agent, on: session.host) } }
   }
 
   /// The context the breakdown was read for; a new one reads it again once the turn is over.
@@ -186,7 +116,7 @@ struct ContextSheet: View {
   /// "Claude Code · Fable 5.2 High · 42 requests".
   private var heading: String? {
     guard let view else { return nil }
-    let model = view.config.first { $0.category == .model }?.valueName
+    let model = session.host.modelTitle(view.config, provider: view.provider, agentId: view.agentId)?.words
     let effort = view.config.first { $0.category == .thoughtLevel && !$0.isBoolean }?.shownEffortName
     let requests = overview?.requests.map { String(localized: "\($0) requests") }
     let parts: [String?] = [
@@ -200,7 +130,9 @@ struct ContextSheet: View {
     guard let view else { return }
     let client = session.host.client
     estimates = try? await client.contextEstimates(session.id)
-    autoCompact = try? await client.autoCompact(view.agentId)
+    if AgentMark.harness(view.agentId) != "antigravity" {
+      autoCompact = try? await client.autoCompact(view.agentId)
+    }
     overview = try? await client.modelRequestsOverview(session.id)
   }
 
@@ -211,10 +143,10 @@ struct ContextSheet: View {
     if skills + servers > 0 {
       VStack(alignment: .leading, spacing: 2) {
         if skills > 0 {
-          ContextValue(label: Text("Skills, estimated")) { Text(verbatim: "~" + UsageFormat.count(skills)) }
+          ContextValue(label: Text("Skills, estimated")) { Text(verbatim: "~" + UsageFormat.tokens(skills)) }
         }
         if servers > 0 {
-          ContextValue(label: Text("MCP servers, estimated")) { Text(verbatim: "~" + UsageFormat.count(servers)) }
+          ContextValue(label: Text("MCP servers, estimated")) { Text(verbatim: "~" + UsageFormat.tokens(servers)) }
         }
       }
       .padding(.top, 6)
@@ -229,18 +161,28 @@ struct ContextSheet: View {
       HStack(spacing: 10) {
         if canCompact {
           Button {
-            session.draft = "/compact"
-            session.send()
-            putAway()
+            compacting = true
+            Task {
+              defer { compacting = false }
+              if let message = await session.compactNow() {
+                compactFailure = message
+              } else {
+                putAway()
+              }
+            }
           } label: {
             Label {
               Text("Compact now")
             } icon: {
-              Image(icon: .compact)
+              if compacting {
+                ProgressView().controlSize(.mini)
+              } else {
+                Image(icon: .compact)
+              }
             }
           }
           .buttonStyle(.secondary(.small))
-          .disabled(view.status.isRunning || !session.host.state.isConnected)
+          .disabled(compacting || !session.canCompactNow)
         }
         if let at { Text(verbatim: at).font(.footnote).foregroundStyle(.secondary) }
       }
@@ -250,14 +192,31 @@ struct ContextSheet: View {
 
   /// "Auto-compacts at 160k", in the harness's own unit.
   private var autoCompactLine: String? {
-    guard let settings = autoCompact else { return nil }
-    let model = view?.config.first { $0.category == .model }.flatMap { $0.stringValue }
-    let value = settings.models?.first { $0.model == model }?.value ?? settings.all
-    guard let value else { return nil }
-    switch settings.unit {
-    case "percent": return String(localized: "Auto-compacts at \(value)% full")
-    case "tokens": return String(localized: "Auto-compacts at \(UsageFormat.count(value))")
-    default: return String(localized: "Auto-compacts with \(UsageFormat.count(value)) left")
+    if let settings = autoCompact {
+      let model = view?.config.first { $0.category == .model }.flatMap { $0.stringValue }
+      let value = settings.models?.first { $0.model == model }?.value ?? settings.all
+      guard let value else { return nil }
+      switch settings.unit {
+      case "percent": return String(localized: "Auto-compacts at \(value)% full")
+      case "tokens": return String(localized: "Auto-compacts at \(UsageFormat.tokens(value))")
+      default: return String(localized: "Auto-compacts with \(UsageFormat.tokens(value)) left")
+      }
+    }
+    guard let view, AgentMark.harness(view.agentId) == "antigravity",
+      let settings = session.host.admin.settings
+    else { return nil }
+    let threshold = settings.agents["antigravity"]?.autoCompactThreshold
+    guard
+      HostSettings.Harness.AutoCompactThreshold.isSupported(
+        hostVersion: session.host.admin.details?.version ?? session.host.info.version,
+        reported: threshold)
+    else { return nil }
+    switch threshold {
+    case .off: return nil
+    case .percent(let value): return String(localized: "Auto-compacts at \(value)% full")
+    case nil:
+      return String(
+        localized: "Auto-compacts at \(HostSettings.Harness.AutoCompactThreshold.defaultPercent)% full")
     }
   }
 
@@ -340,54 +299,134 @@ struct ContextSheet: View {
     }
     let share = usage.size > 0 ? Double(usage.used) / Double(usage.size) : 0
     return Text(
-      "\(UsageFormat.count(usage.used)) of \(UsageFormat.count(usage.size)) · \(Text(UsageFormat.wholePercent(share * 100)).kettuTextColor(ContextPie.color(share)))"
+      "\(UsageFormat.tokens(usage.used)) of \(UsageFormat.tokens(usage.size)) · \(Text(UsageFormat.wholePercent(share * 100)).kettuTextColor(ContextPie.color(share)))"
     )
   }
 
-  /// The account's windows, one ring each with when it resets, which open the host's usage.
+  /// The account's windows, one ring each with when it resets, which open the host's usage,
+  /// followed by what happens when the quota runs out on hosts with `atLimit`.
   @ViewBuilder private func accountSection(_ usage: SessionUsage) -> some View {
     let now = Date.now.timeIntervalSince1970 * 1000
     let windows = agent.map(session.host.planLimits)?.cardWindows(now: now) ?? []
+    let atLimitInfo = resolveAtLimitRow(now: now)
     if !windows.isEmpty {
       ContextSection(
         title: Text("Plan limits"),
-        detail: Text(verbatim: account?.label ?? agent?.name ?? "")
+        detail: Text(verbatim: account?.email ?? account?.label ?? agent?.name ?? "")
       ) {
-        Button {
-          putAway()
-          app.open(.usage(hostId: session.host.id, agent: agent?.id))
-        } label: {
-          VStack(spacing: 0) {
-            ForEach(Array(windows.enumerated()), id: \.element.limit.window) { index, window in
-              if index > 0 { Rectangle().fill(Palette.lineSubtle).frame(height: 0.5).padding(.leading, 30) }
-              HStack(spacing: 10) {
-                LimitRing(window: window, size: 20, showRemaining: planLimitDisplayMode.showsRemaining)
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(
-                    verbatim: window.limit.title.model.map { "\(window.limit.title.name) · \($0)" }
-                      ?? window.limit.title.name
-                  )
-                  .foregroundStyle(Palette.ink)
-                  if let resetsAt = window.limit.resetsAt, !window.limit.isStale(now: now) {
-                    Text("Resets \(UsageFormat.reset(resetsAt))").font(.footnote).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+          Button {
+            putAway()
+            app.open(.usage(hostId: session.host.id, agent: agent?.id))
+          } label: {
+            VStack(spacing: 0) {
+              ForEach(Array(windows.enumerated()), id: \.element.limit.window) { index, window in
+                if index > 0 { Rectangle().fill(Palette.lineSubtle).frame(height: 0.5).padding(.leading, 30) }
+                HStack(spacing: 10) {
+                  LimitRing(window: window, size: 20, showRemaining: planLimitDisplayMode.showsRemaining)
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(
+                      verbatim: window.limit.title.model.map { "\(window.limit.title.name) · \($0)" }
+                        ?? window.limit.title.name
+                    )
+                    .foregroundStyle(Palette.ink)
+                    if let resetsAt = window.limit.resetsAt, !window.limit.isStale(now: now) {
+                      Text("Resets \(UsageFormat.reset(resetsAt))").font(.footnote).foregroundStyle(.secondary)
+                    }
                   }
+                  Spacer(minLength: 6)
+                  Text(verbatim: window.formattedPercent(in: planLimitDisplayMode))
+                    .monospacedDigit()
+                    .foregroundStyle(window.level == .bad ? Palette.limitBad : Palette.ink)
+                    .accessibilityLabel(
+                      Text(verbatim: planLimitDisplayMode.spokenPercent(window.shownPercent(in: planLimitDisplayMode))))
                 }
-                Spacer(minLength: 6)
-                Text(verbatim: window.formattedPercent(in: planLimitDisplayMode))
-                  .monospacedDigit()
-                  .foregroundStyle(window.level == .bad ? Palette.limitBad : Palette.ink)
-                  .accessibilityLabel(
-                    Text(verbatim: planLimitDisplayMode.spokenPercent(window.shownPercent(in: planLimitDisplayMode))))
+                .font(.system(size: rowSize))
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
               }
-              .font(.system(size: rowSize))
-              .padding(.vertical, 6)
-              .contentShape(Rectangle())
             }
           }
+          .buttonStyle(.plain)
+          .accessibilityHint(Text("Usage on \(session.host.displayName)"))
+
+          if let atLimitInfo {
+            Rectangle().fill(Palette.lineSubtle).frame(height: 0.5).padding(.leading, 30)
+            atLimitRow(atLimitInfo)
+          }
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(Text("Usage on \(session.host.displayName)"))
       }
+    } else if let atLimitInfo {
+      ContextSection(title: Text("When the quota runs out")) {
+        atLimitRow(atLimitInfo)
+      }
+    }
+  }
+
+  private struct AtLimitRowInfo {
+    let homeAgentId: String
+    let rule: ResolvedAtLimitRule
+    let target: AtLimitNextTarget?
+  }
+
+  private func resolveAtLimitRow(now: Double) -> AtLimitRowInfo? {
+    guard session.host.admin.settings?.supportsAtLimit == true,
+      let view,
+      view.origin != .subagent,
+      view.origin != .botWork,
+      view.provider == nil,
+      view.pendingProvider == nil
+    else { return nil }
+    let home: SessionHome =
+      session.summary?.home
+      ?? SessionHome(
+        agentId: view.agentId,
+        model: view.config.first { $0.category == .model && $0.type == "select" }?.stringValue
+          ?? session.summary?.model,
+        effort: view.config.first { $0.category == .thoughtLevel && $0.type == "select" }?.stringValue,
+        mode: view.config.first { $0.category == .mode && $0.type == "select" }?.stringValue)
+    let resolved = AtLimitUI.nextTakeover(host: session.host, home: home, currentAgentId: view.agentId, now: now)
+    return AtLimitRowInfo(homeAgentId: home.agentId, rule: resolved.rule, target: resolved.target)
+  }
+
+  private func atLimitRow(_ info: AtLimitRowInfo) -> some View {
+    HStack(spacing: 10) {
+      if let target = info.target {
+        AgentMark(target.agentId, size: 22).accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 1) {
+        Text(verbatim: atLimitTitle(info))
+          .foregroundStyle(Palette.ink)
+          .fixedSize(horizontal: false, vertical: true)
+        if let detail = info.target?.detailLine {
+          Text(verbatim: detail)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+      }
+      Spacer(minLength: 8)
+      Button {
+        putAway()
+        app.open(.manage(session.host.id, .atLimit(info.homeAgentId)))
+      } label: {
+        Text("Change")
+          .foregroundStyle(Palette.control)
+      }
+      .buttonStyle(.plain)
+    }
+    .font(.system(size: rowSize))
+    .padding(.vertical, 6)
+  }
+
+  private func atLimitTitle(_ info: AtLimitRowInfo) -> String {
+    if let target = info.target {
+      return String(localized: "Then \(AtLimitUI.spaceAfterLatin(target.name))")
+    }
+    switch info.rule.mode {
+    case .wait: return String(localized: "Waits for reset, then continues")
+    case .stop: return String(localized: "Stops when quota runs out")
+    default: return String(localized: "Waits for first reset to continue")
     }
   }
 
@@ -413,11 +452,11 @@ struct ContextSheet: View {
   /// "in" is all of it, as on the desktop.
   private func tokenLine(_ tokens: TokenTotals) -> String {
     let input = tokens.input + (tokens.cacheRead ?? 0) + (tokens.cacheWrite ?? 0)
-    var parts = [String(localized: "\(UsageFormat.count(input)) in")]
+    var parts = [String(localized: "\(UsageFormat.tokens(input)) in")]
     if let cached = tokens.cacheRead, cached > 0 {
-      parts.append(String(localized: "\(UsageFormat.count(cached)) cached"))
+      parts.append(String(localized: "\(UsageFormat.tokens(cached)) cached"))
     }
-    parts.append(String(localized: "\(UsageFormat.count(tokens.output)) out"))
+    parts.append(String(localized: "\(UsageFormat.tokens(tokens.output)) out"))
     return parts.joined(separator: " · ")
   }
 
@@ -444,6 +483,98 @@ struct ContextSheet: View {
   static func color(_ category: ContextBreakdown.Category) -> Color {
     let index = order.firstIndex(of: category.name.lowercased()) ?? 5
     return Palette.contextSources[min(index, Palette.contextSources.count - 2)]
+  }
+}
+
+/// Full computer name, project name, full project path, and optional worktree/branch details so
+/// tapping a truncated composer tray item always reveals the complete workspace context.
+struct SessionPlace: View {
+  let session: SessionModel
+  /// Whether the folder's or the worktree's path shows as well.
+  var paths = true
+  /// The branch when the session itself names none.
+  var fallbackBranch: String?
+  @ScaledMetric(relativeTo: .subheadline) private var rowSize = 14.5
+
+  private var isScratchSession: Bool { session.summary?.scratch == true }
+
+  private var location: SessionLocationInfo {
+    let rawProjectPath = session.session?.projectPath ?? session.summary?.projectPath ?? session.projectPath
+    let resolvedName =
+      isScratchSession
+      ? String(localized: "No project")
+      : rawProjectPath.map { session.host.projectName($0) }
+    return SessionLocationInfo.resolve(
+      hostName: session.host.displayName,
+      projectName: resolvedName,
+      projectPath: isScratchSession ? nil : rawProjectPath,
+      folderPath: isScratchSession ? nil : session.folder,
+      branch: session.summary?.branch ?? fallbackBranch
+    )
+  }
+
+  var body: some View {
+    observingReads {
+      let location = location
+      if location.hasAnyDetail {
+        KettuGrid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 9) {
+          if !location.hostName.isEmpty {
+            place(Text("Computer"), location.hostName) {
+              HostIcon(session.host.info, size: 13, relativeTo: .footnote)
+            }
+          }
+          if let name = location.projectName {
+            place(Text("Project"), name) {
+              if isScratchSession {
+                DashedFolder(size: 13)
+              } else {
+                ProjectIconMark(
+                  icon: location.projectPath.flatMap { session.host.projectIcon($0) }, size: 14, fallback: .folder(),
+                  dynamicType: false)
+              }
+            }
+          }
+          if paths {
+            if let path = location.worktreePath {
+              folder(Text("Worktree"), path)
+            } else if let path = location.projectPath {
+              folder(Text("Folder"), path)
+            }
+          }
+          if let branch = location.branch {
+            place(Text("Branch"), branch) {
+              Image(icon: .branch).font(Typography.icon(14)).foregroundStyle(Palette.ink2)
+            }
+          }
+        }
+        .font(.system(size: rowSize))
+        .padding(.top, 8)
+        .padding(.bottom, 20)
+      }
+    }
+  }
+
+  /// Where the session is, one line each: the gray name and what it is, whole.
+  private func place(_ label: Text, _ value: String, @ViewBuilder mark: () -> some View) -> some View {
+    KettuGridRow {
+      label.foregroundStyle(Palette.ink3).kettuGridColumn(0)
+      HStack(spacing: 6) {
+        mark().fixedSize().accessibilityHidden(true)
+        Text(verbatim: value).foregroundStyle(Palette.ink).textSelection(.enabled)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private func folder(_ label: Text, _ path: String) -> some View {
+    KettuGridRow {
+      label.foregroundStyle(Palette.ink3).kettuGridColumn(0)
+      Text(verbatim: path).font(Typography.mono(12.5, relativeTo: .footnote)).foregroundStyle(Palette.ink2)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -481,15 +612,17 @@ private struct ContextValue<Value: View>: View {
   @ScaledMetric(relativeTo: .subheadline) private var size = 14.5
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
-      label.foregroundStyle(.secondary).layoutPriority(1)
-      Spacer(minLength: 8)
-      value.font(.system(size: size, weight: .medium)).foregroundStyle(Palette.ink).multilineTextAlignment(.trailing)
-        .monospacedDigit()
+    observingProperties([tokenUnitChanges]) {
+      HStack(alignment: .firstTextBaseline, spacing: 12) {
+        label.foregroundStyle(.secondary).layoutPriority(1)
+        Spacer(minLength: 8)
+        value.font(.system(size: size, weight: .medium)).foregroundStyle(Palette.ink).multilineTextAlignment(.trailing)
+          .monospacedDigit()
+      }
+      .font(.system(size: size))
+      .padding(.vertical, 3)
+      .accessibilityElement(children: .combine)
     }
-    .font(.system(size: size))
-    .padding(.vertical, 3)
-    .accessibilityElement(children: .combine)
   }
 }
 
@@ -505,32 +638,34 @@ private struct ContextRow: View {
   @ScaledMetric(relativeTo: .subheadline) private var font = 14.5
 
   var body: some View {
-    HStack(spacing: 8) {
-      Group {
-        if let color {
-          RoundedRectangle(cornerRadius: 2.5).fill(color)
-        } else {
-          Stripes(color: Palette.contextSources[6], width: 2).clipShape(RoundedRectangle(cornerRadius: 2.5))
+    observingProperties([tokenUnitChanges]) {
+      HStack(spacing: 8) {
+        Group {
+          if let color {
+            RoundedRectangle(cornerRadius: 2.5).fill(color)
+          } else {
+            Stripes(color: Palette.contextSources[6], width: 2).clipShape(RoundedRectangle(cornerRadius: 2.5))
+          }
         }
+        .frame(width: 9, height: 9)
+        Text(name).foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(Palette.ink)).lineLimit(1)
+        if opens {
+          Image(icon: .chevronRight).font(Typography.icon(13)).foregroundStyle(.tertiary)
+        }
+        Spacer(minLength: 2)
+        Text(UsageFormat.tokens(tokens))
+          .monospacedDigit()
+          .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(Palette.ink))
+        Text(UsageFormat.wholePercent(size > 0 ? Double(tokens) / Double(size) * 100 : 0))
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+          .frame(minWidth: 34, alignment: .trailing)
       }
-      .frame(width: 9, height: 9)
-      Text(name).foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(Palette.ink)).lineLimit(1)
-      if opens {
-        Image(icon: .chevronRight).font(Typography.icon(13)).foregroundStyle(.tertiary)
-      }
-      Spacer(minLength: 2)
-      Text(UsageFormat.count(tokens))
-        .monospacedDigit()
-        .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(Palette.ink))
-      Text(UsageFormat.wholePercent(size > 0 ? Double(tokens) / Double(size) * 100 : 0))
-        .foregroundStyle(.secondary)
-        .monospacedDigit()
-        .frame(minWidth: 34, alignment: .trailing)
+      .font(.system(size: font))
+      .frame(minHeight: 26)
+      .contentShape(Rectangle())
+      .accessibilityElement(children: .combine)
     }
-    .font(.system(size: font))
-    .frame(minHeight: 26)
-    .contentShape(Rectangle())
-    .accessibilityElement(children: .combine)
   }
 
   /// The names Claude Code's report gives, in the app's words; others as reported.
@@ -648,13 +783,16 @@ private struct ContextListView: View {
 /// The prompt cache in Session info: how long it lasts and what it holds, its hit rate,
 /// a drop in its hit rate, token counts, how long it is kept, the last request and what a reply in
 /// time saves.
-private struct PromptCacheRows: View {
+struct PromptCacheRows: View {
   let snapshot: PromptCacheSnapshot
+  let clock: HostClock
   let running: Bool
+  /// Only how long it lasts and what it holds, on the title's line.
+  var brief = false
 
   var body: some View {
-    PromptCacheClock(expiry: snapshot.expiry) { nowMs in
-      section(nowMs: nowMs)
+    PromptCacheClock(expiry: snapshot.expiry, clock: clock) { nowMs in
+      observingProperties([tokenUnitChanges]) { section(nowMs: nowMs) }
     }
   }
 
@@ -674,51 +812,53 @@ private struct PromptCacheRows: View {
       title: Text("Prompt cache"),
       detail: detailText(nowMs: nowMs, expired: expired, warn: warnDetail)
     ) {
-      VStack(alignment: .leading, spacing: 9) {
-        if expired, let summary = resendNote {
-          summary
-            .font(.footnote)
-            .foregroundStyle(running ? Palette.ink2 : Palette.warning)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        if let drop {
-          dropCallout(drop)
-        }
-        VStack(alignment: .leading, spacing: 0) {
-          if let hit {
-            let hitLabel: Text =
-              hit.source == .sessionTotals ? Text("Session cache hit") : Text("Cache hit")
-            ContextValue(label: hitLabel) {
-              Text(
-                verbatim: "\(hit.percent)%"
-              )
-            }
-            ContextValue(label: Text("Cache read")) {
-              Text(verbatim: UsageFormat.count(hit.cacheRead))
-            }
-            if let cacheWrite = hit.cacheWrite, cacheWrite > 0 {
-              ContextValue(label: Text("Cache write")) {
-                Text(verbatim: UsageFormat.count(cacheWrite))
+      if !brief {
+        VStack(alignment: .leading, spacing: 9) {
+          if expired, let summary = resendNote {
+            summary
+              .font(.footnote)
+              .foregroundStyle(running ? Palette.ink2 : Palette.warning)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if let drop {
+            dropCallout(drop)
+          }
+          VStack(alignment: .leading, spacing: 0) {
+            if let hit {
+              let hitLabel: Text =
+                hit.source == .sessionTotals ? Text("Session cache hit") : Text("Cache hit")
+              ContextValue(label: hitLabel) {
+                Text(
+                  verbatim: "\(hit.percent)%"
+                )
+              }
+              ContextValue(label: Text("Cache read")) {
+                Text(verbatim: UsageFormat.tokens(hit.cacheRead))
+              }
+              if let cacheWrite = hit.cacheWrite, cacheWrite > 0 {
+                ContextValue(label: Text("Cache write")) {
+                  Text(verbatim: UsageFormat.tokens(cacheWrite))
+                }
+              }
+              ContextValue(label: Text("Uncached input")) {
+                Text(verbatim: UsageFormat.tokens(hit.uncachedInput))
               }
             }
-            ContextValue(label: Text("Uncached input")) {
-              Text(verbatim: UsageFormat.count(hit.uncachedInput))
+            ContextValue(label: Text("Retention")) {
+              retentionValue(expiry)
+            }
+            if let lastAt = snapshot.lastRequestAt, lastAt > 0 {
+              ContextValue(label: Text("Last request")) {
+                Text(verbatim: PromptCacheFormatting.clockTime(lastAt))
+              }
             }
           }
-          ContextValue(label: Text("Retention")) {
-            retentionValue(expiry)
+          if let note = footnote(expired: expired) {
+            note
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
-          if let lastAt = snapshot.lastRequestAt, lastAt > 0 {
-            ContextValue(label: Text("Last request")) {
-              Text(verbatim: PromptCacheFormatting.clockTime(lastAt))
-            }
-          }
-        }
-        if let note = footnote(expired: expired) {
-          note
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
         }
       }
     }
@@ -731,7 +871,7 @@ private struct PromptCacheRows: View {
         raw = expiry.estimate ? Text("Probably expired") : Text("Expired")
       } else {
         let remaining = formattedRemaining(expiry.remainingMs(now: nowMs))
-        let tokens = UsageFormat.count(snapshot.cachedContextTokens)
+        let tokens = UsageFormat.tokens(snapshot.cachedContextTokens)
         if snapshot.cachedContextTokens > 0 {
           raw =
             expiry.estimate
@@ -752,26 +892,13 @@ private struct PromptCacheRows: View {
   /// What the next message costs once the cache is gone.
   private var resendNote: Text? {
     guard let expiry = snapshot.expiry, snapshot.cachedContextTokens > 0 else { return nil }
-    let tokens = UsageFormat.count(snapshot.cachedContextTokens)
+    let tokens = UsageFormat.tokens(snapshot.cachedContextTokens)
     return expiry.estimate
       ? Text("If it has expired, the next message reads about \(tokens) tokens again at full price.")
       : Text("The next message reads about \(tokens) tokens again at full price.")
   }
 
   private func dropCallout(_ drop: PromptCacheDrop) -> some View {
-    let before = min(100, max(0, Int((drop.baselineShare * 100).rounded())))
-    let after = min(100, max(0, Int((drop.currentShare * 100).rounded())))
-    let change = "\(before)% \u{2192} \(after)%"
-    var parts = [change]
-    switch drop.reason {
-    case .modelChanged: parts.append(String(localized: "Model changed"))
-    case .compacted: parts.append(String(localized: "Context compacted"))
-    case .expired: parts.append(String(localized: "Cache expired mid-turn"))
-    case .other, nil: break
-    }
-    if let extra = drop.extraCostUsd, extra >= 0.01 {
-      parts.append(String(localized: "~\(UsageFormat.usd(extra)) extra at API prices"))
-    }
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     return HStack(alignment: .top, spacing: 8) {
       Image(icon: drop.reason == .expired ? .timer : .database)
@@ -782,7 +909,7 @@ private struct PromptCacheRows: View {
         Text("Prompt cache hit dropped")
           .font(.footnote.weight(.semibold))
           .foregroundStyle(Palette.warning)
-        Text(verbatim: parts.joined(separator: " \u{00B7} "))
+        Text(verbatim: drop.words(short: false))
           .font(.caption)
           .monospacedDigit()
           .foregroundStyle(Palette.ink2)
@@ -830,45 +957,51 @@ private struct PromptCacheRows: View {
 /// The output speed: the latest request's in tokens a second over a bar for each of the last 12,
 /// then first token, this turn and this session. A reading timed from when the request was sent,
 /// waiting included, is marked approximate.
-private struct OutputSpeedRows: View {
+struct OutputSpeedRows: View {
   let speed: OutputSpeed
+  /// Only the latest requests, without the first token, the turn and the session.
+  var brief = false
 
   var body: some View {
-    let last = speed.last.ms > 0 ? Double(speed.last.tokens) * 1000 / speed.last.ms : 0
-    let top = max(1, speed.recent.map(\.rate).max() ?? 1)
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .bottom) {
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(verbatim: (speed.last.approx ? "~" : "") + String(Int(last.rounded())))
-              .font(.system(size: 26, weight: .semibold, design: .rounded)).foregroundStyle(Palette.ink)
-            Text(verbatim: "tok/s").font(.footnote).foregroundStyle(.secondary)
+    observingProperties([tokenUnitChanges]) {
+      let last = speed.last.ms > 0 ? Double(speed.last.tokens) * 1000 / speed.last.ms : 0
+      let top = max(1, speed.recent.map(\.rate).max() ?? 1)
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .bottom) {
+          VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+              Text(verbatim: (speed.last.approx ? "~" : "") + String(Int(last.rounded())))
+                .font(.system(size: 26, weight: .semibold, design: .rounded)).foregroundStyle(Palette.ink)
+              Text(verbatim: "tok/s").font(.footnote).foregroundStyle(.secondary)
+            }
+            Text("\(UsageFormat.tokens(speed.last.tokens)) tokens in \(Self.seconds(speed.last.ms))")
+              .font(.caption).foregroundStyle(.secondary)
           }
-          Text("\(UsageFormat.count(speed.last.tokens)) tokens in \(Self.seconds(speed.last.ms))")
-            .font(.caption).foregroundStyle(.secondary)
+          Spacer(minLength: 10)
+          HStack(alignment: .bottom, spacing: 3) {
+            ForEach(Array(speed.recent.enumerated()), id: \.offset) { index, reading in
+              RoundedRectangle(cornerRadius: 1.5)
+                .fill(index == speed.recent.count - 1 ? Palette.ink : Palette.lineStrong)
+                .frame(width: 8, height: max(3, 26 * reading.rate / top))
+            }
+          }
+          .frame(height: 26, alignment: .bottom)
+          .accessibilityHidden(true)
         }
-        Spacer(minLength: 10)
-        HStack(alignment: .bottom, spacing: 3) {
-          ForEach(Array(speed.recent.enumerated()), id: \.offset) { index, reading in
-            RoundedRectangle(cornerRadius: 1.5)
-              .fill(index == speed.recent.count - 1 ? Palette.ink : Palette.lineStrong)
-              .frame(width: 8, height: max(3, 26 * reading.rate / top))
+        if !brief {
+          HStack(alignment: .top) {
+            if let first = speed.last.firstTokenMs {
+              stat(Text(verbatim: Self.seconds(first)), Text("First token"))
+              Spacer()
+            }
+            stat(rate(speed.turn), Text("This turn"))
+            Spacer()
+            stat(rate(speed.session), Text("This session"))
           }
         }
-        .frame(height: 26, alignment: .bottom)
-        .accessibilityHidden(true)
       }
-      HStack(alignment: .top) {
-        if let first = speed.last.firstTokenMs {
-          stat(Text(verbatim: Self.seconds(first)), Text("First token"))
-          Spacer()
-        }
-        stat(rate(speed.turn), Text("This turn"))
-        Spacer()
-        stat(rate(speed.session), Text("This session"))
-      }
+      .accessibilityElement(children: .combine)
     }
-    .accessibilityElement(children: .combine)
   }
 
   private func rate(_ totals: OutputSpeed.Totals) -> Text {

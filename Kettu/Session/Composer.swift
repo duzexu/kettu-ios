@@ -37,11 +37,18 @@ struct ComposerArea: View {
   @State private var files = MentionFiles()
   @State private var pluginMentions = PluginMentionSearch()
   @State private var history: InputHistory?
-  /// The expired cache's pop was closed, or the message it warned about went.
-  @State private var cachePopDismissed = false
-  @State private var historyOpen = false
+  /// The prompt cache once it has run out, which brings its notice while a message is being written.
+  @State private var expiredCache: CacheExpiry?
+  /// When the cache was last written that the expiry notice was closed for, so it stays closed until
+  /// the next one expires, and the drop its own notice was closed for.
+  @State private var closedExpiryNotice: Double?
+  @State private var closedDropNotice: Double?
+  /// The draft and caret `esc` closed the slash or mention list at, which stays closed until either moves.
+  @State private var dismissedList: SlashTriggerInput?
   @AppStorage(RunningSendMode.storageKey) private var runningSendMode = RunningSendMode.queue
   @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
+  @AppStorage(ComposerPreferences.cacheExpiryNoticeKey) private var tellsExpiredCache = true
+  @AppStorage(ComposerPreferences.cacheDropNoticeKey) private var tellsCacheDrop = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var running: Bool { session.isActivelyRunning }
@@ -69,6 +76,21 @@ struct ComposerArea: View {
     return model.host.bot(botId)
   }
 
+  /// The Bot, when the words go to its account at another service.
+  private var externalBot: BotView? {
+    currentBot.flatMap { $0.isExternal ? $0 : nil }
+  }
+
+  /// Why nothing can be written to that account now.
+  private var externalLock: KettuTextResource? { externalBot?.externalLock }
+
+  /// The draft can go now.
+  private var canSend: Bool {
+    guard model.canSend else { return false }
+    guard let externalBot else { return true }
+    return externalBot.externalLock == nil && externalBot.externalRefusal(model.attachments) == nil
+  }
+
   /// The agent the next message goes to: the one picked to take over, or the session's own.
   private var agentId: String { model.switchingTo ?? session.agentId }
   private var agentName: String { model.host.agentName(agentId) }
@@ -82,22 +104,11 @@ struct ComposerArea: View {
       && model.host.isOfficialDisabled(for: agentId)
       && (switchingOtherAgent || !model.hasTurns)
   }
-  private var activeProviderName: String? {
-    activeProvider.map { view in
-      model.host.provider(id: view.providerId)?.name ?? view.providerId
-    }
-  }
-  private var activeProviderModelName: String? {
-    guard let activeProvider else { return nil }
-    let record = model.host.provider(id: activeProvider.providerId)
-    let entry = record?.models.first { $0.id == activeProvider.model }
-    return AgentProviderRouting.displayModelName(modelId: activeProvider.model, modelName: entry?.name)
-  }
 
   /// The options the controls show: the picked agent's as they will start, or the session's.
   private var options: [ConfigOption] {
     guard let picked = model.switchingTo, picked != session.agentId else { return model.config }
-    return model.host.agentOptions.first { $0.agentId == picked }?.startConfig(picks: model.switchOptions) ?? []
+    return model.host.startOptions(of: picked, picks: model.switchOptions, provider: activeProvider)
   }
 
   private func setOption(_ id: String, _ value: ConfigValue) {
@@ -108,9 +119,12 @@ struct ComposerArea: View {
     }
   }
 
-  /// The permission request a typed reply answers: it is denied with the words as what to do instead.
+  /// The permission request a typed reply answers: it is denied with the words as what to do
+  /// instead. An external Bot's service takes no words with an answer, so there they are a message.
   private var waiting: ToolEntry? {
-    if case .permission(let tool) = model.dockRequest { tool } else { nil }
+    guard externalBot == nil else { return nil }
+    if case .permission(let tool) = model.dockRequest { return tool }
+    return nil
   }
 
   /// The draft's GitHub links, with the reference each names.
@@ -134,12 +148,13 @@ struct ComposerArea: View {
 
   /// The agent's commands with Kettu's, those of plugins and of the user's own folder.
   private var commands: [SlashCommand] {
-    session.commands.merged(withKettu: HostPlugins.of(model.host).commands)
+    guard externalBot == nil else { return [] }
+    return session.commands.merged(withKettu: HostPlugins.of(model.host).commands)
   }
 
   /// Active `/word` slash completion query at the caret while focused.
   private var activeSlash: SlashQuery? {
-    guard focused, !commands.isEmpty else { return nil }
+    guard focused, !commands.isEmpty, !isListDismissed else { return nil }
     return SlashQuery.nextPopoverState(
       from: slashPopover,
       text: model.draft,
@@ -162,7 +177,7 @@ struct ComposerArea: View {
 
   /// Whether the `@` mention picker can offer files, session browser tabs, terminals, devices, or plugins.
   private var canOpenMention: Bool {
-    guard model.host.state.isConnected else { return false }
+    guard model.host.state.isConnected, externalBot == nil else { return false }
     return canMentionFiles || session.origin == .user
       || !model.host.browserTabs.tabs(for: model.id).isEmpty
       || !SessionResource.of(model, matching: "").isEmpty
@@ -171,8 +186,22 @@ struct ComposerArea: View {
 
   /// The `@` word being typed, while files or session surfaces can be mentioned.
   private var mention: MentionQuery? {
-    guard focused, canOpenMention else { return nil }
+    guard focused, canOpenMention, !isListDismissed else { return nil }
     return MentionQuery.at(model.draft, caret: caret)
+  }
+
+  private var isListDismissed: Bool { dismissedList == SlashTriggerInput(text: model.draft, caret: caret) }
+
+  /// `esc` in the box puts away the list or the history first, so it does not stop the turn.
+  private func dismissForEscape() -> Bool {
+    if !slashMatches.isEmpty || mention != nil {
+      dismissedList = SlashTriggerInput(text: model.draft, caret: caret)
+    } else if history != nil {
+      leaveHistory()
+    } else {
+      return false
+    }
+    return true
   }
 
   /// The folder whose files the active `@` mention lists, or nil when no `@` file mention is open.
@@ -214,9 +243,10 @@ struct ComposerArea: View {
         observingProperties([
           files.$paths, files.$folders, model.host.browserTabs.$bySession, model.heldChanges,
           pluginMentions.$groups, keyboard?.$isVisible, model.attachments.$items, model.attachments.$surfaces,
-          model.$draft, model.$comments, model.$switchOptions, model.$switchSummarize, model.$summarizeBeforeSend,
+          model.$draft, model.$comments, model.$switchOptions, model.$switchSummarize, model.$historyOpen,
           model.$switchingTo, model.$pendingOptions, model.$optimisticQueue, model.$optimisticProvider,
-          model.queueSend.$inFlightItemId, model.queueEdit.$inFlightItemId, model.summarizeSend.$isInFlight,
+          model.queueSend.$inFlightItemId, model.queueEdit.$inFlightItemId, model.$unconfirmed,
+          model.attachments.$overflows,
         ]) { observingReads { stack } }
       }
     }
@@ -226,7 +256,7 @@ struct ComposerArea: View {
       if asked { openModelMenu() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .kettuAddFiles)) { _ in
-      guard isActiveScreen, connected, model.attachments.canAttach else { return }
+      guard isActiveScreen, connected, externalBot == nil, model.attachments.canAttach else { return }
       choosingFiles = true
     }
     .onReceive(NotificationCenter.default.publisher(for: .kettuOpenAttachMenu)) { _ in
@@ -234,12 +264,12 @@ struct ComposerArea: View {
       attachDialogOpen = true
     }
     .confirmationDialog("Attach", isPresented: $attachDialogOpen, titleVisibility: .hidden) {
-      if model.attachments.canAttach {
+      if model.attachments.canAttach, externalLock == nil, externalBot?.external?.provider.abilities.images != false {
         Button("Photos") { choosingPhotos = true }
         if CameraPicker.isAvailable {
           Button("Take photo") { takingPhoto = true }
         }
-        Button("Choose files") { choosingFiles = true }
+        if externalBot == nil { Button("Choose files") { choosingFiles = true } }
       }
       if let mentionAction {
         Button("Mention", action: mentionAction)
@@ -313,10 +343,8 @@ struct ComposerArea: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
           Spacer(minLength: 4)
-          Button {
-            withAnimation(.easeOut(duration: 0.22)) { model.replyingInstead = false }
-          } label: {
-            Text("Answer").fontWeight(.medium)
+          Button("Answer") {
+            withAnimation(.easeOut(duration: 0.22)) { model.returnToDock() }
           }
           .foregroundStyle(Palette.control)
           .buttonStyle(.plain)
@@ -347,7 +375,7 @@ struct ComposerArea: View {
           .transition(.move(edge: .bottom).combined(with: .opacity))
       } else if !displayedQueue.isEmpty {
         let canTuckUnderTray =
-          model.held.isEmpty
+          model.held.isEmpty && model.unconfirmed.isEmpty
         ComposerQueue(
           model: model,
           queue: displayedQueue,
@@ -360,11 +388,13 @@ struct ComposerArea: View {
         )
         .zIndex(0)
       }
-      if !model.held.isEmpty {
+      if let refusal = externalBot?.externalRefusal(model.attachments) { ComposerRefusal(words: refusal) }
+      if !model.held.isEmpty || !model.unconfirmed.isEmpty {
         HeldMessages(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
       }
-      ComposerTray(dimmed: !connected && !reconnecting, folded: isKeyboardDocked) {
-        if historyOpen {
+      // An external Bot has no project, and its computer is under its name.
+      ComposerTray(dimmed: !connected && !reconnecting, folded: isKeyboardDocked || externalBot != nil) {
+        if model.historyOpen {
           HistoryList(
             project: isBotMainComposer
               ? (currentBot?.name ?? model.host.displayName)
@@ -375,16 +405,21 @@ struct ComposerArea: View {
               model.draft = text
               moveCaret = (text as NSString).length
               focused = true
-              historyOpen = false
+              model.historyOpen = false
             },
-            close: { historyOpen = false }
+            close: { model.historyOpen = false }
           )
         } else {
           field
         }
       } row: {
         trayRow
+      } state: {
+        if let cacheNotice {
+          cacheNoticeRow(cacheNotice).transition(.opacity)
+        }
       }
+      .typing(!model.historyOpen && (connected || reconnecting) && externalLock == nil ? $focused : nil)
       .kettuGeometry(for: CGFloat?.self) {
         let frame = $0.frame(in: .global)
         return GeometrySafety.isValidRect(frame) ? frame.minY : nil
@@ -398,10 +433,9 @@ struct ComposerArea: View {
       queueOpen = false
       slashPopover = SlashPopoverState()
       completedSlash = nil
-      cachePopDismissed = false
     }
     .animation(.easeOut(duration: 0.22), value: model.switchingTo)
-    .animation(.easeOut(duration: 0.22), value: historyOpen)
+    .animation(.easeOut(duration: 0.22), value: model.historyOpen)
     .animation(.easeOut(duration: 0.22), value: session.computer)
     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: session.rewound)
     .task(id: mentionFolder) {
@@ -441,29 +475,14 @@ struct ComposerArea: View {
     .kettuOnChange(of: SlashTriggerInput(text: model.draft, caret: caret)) { _, input in
       syncSlashPopover(text: input.text, caret: input.caret)
     }
-    .overlay(alignment: .top) {
-      observingReads {
-        if cachePopShown {
-          CacheExpiredPop(
-            tokens: cacheSnapshot.cachedContextTokens,
-            estimate: cacheSnapshot.expiry?.estimate ?? false,
-            summarizeFirst: Binding(get: { model.summarizeBeforeSend }, set: { model.summarizeBeforeSend = $0 })
-          ) {
-            withAnimation(.easeOut(duration: 0.18)) {
-              cachePopDismissed = true
-              model.summarizeBeforeSend = false
-            }
-          }
-          .alignmentGuide(.top) { $0[.bottom] + 8 }
-          .transition(.opacity.combined(with: .move(edge: .bottom)))
-        }
-      }
-    }
-    .animation(.easeOut(duration: 0.2), value: cachePopShown)
-    .kettuOnChange(of: session.usage?.cache) {
-      cachePopDismissed = false
-    }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: cacheNotice)
+    .task(id: CacheWait(expiry: cacheSnapshot.expiry, offset: model.host.clock.offset)) { await followCacheExpiry() }
     .keyboardAway(while: modelSheetOpen, focused: $focused)
+    .kettuOnChange(of: focused, initial: true) { model.composing = focused }
+    .onDisappear {
+      model.composing = false
+      model.historyOpen = false
+    }
   }
 
   // MARK: The card
@@ -489,7 +508,7 @@ struct ComposerArea: View {
         AttachmentTray(attachments: model.attachments, pasteAsText: insertAtCaret).padding(.horizontal, 8)
       }
       Group {
-        if connected || reconnecting {
+        if (connected || reconnecting) && externalLock == nil {
           // A hardware keyboard moves through the slash menu, picks with Return or Tab, and accepts
           // an empty-box next-message suggestion on Tab.
           let slash = activeSlash
@@ -498,6 +517,7 @@ struct ComposerArea: View {
             placeholder: placeholder, text: Binding(get: { model.draft }, set: { model.draft = $0 }),
             lines: compactHeight ? 1...4 : 2...6, isFocused: $focused,
             onKey: { key in
+              if key == .keyboardEscape { return dismissForEscape() }
               let currentSlash = activeSlash
               let currentMatches = currentSlash.map { SlashQuery.matching(commands, query: $0.query) } ?? []
               if !currentMatches.isEmpty {
@@ -525,11 +545,13 @@ struct ComposerArea: View {
               : slash?.range,
             caret: $caret, moveCaret: $moveCaret,
             onPaste: { text in
-              (text as NSString).length > Self.pastedTextChars && model.attachments.attachPastedText(text)
+              externalBot == nil && (text as NSString).length > Self.pastedTextChars
+                && model.attachments.attachPastedText(text)
             },
             returnToSend: returnToSend,
             canSubmit: canReturnSubmit,
-            onSubmit: submitFromReturn,
+            onSubmit: { submitFromReturn() },
+            onCommandSubmit: { submitFromReturn(now: true) },
             suggestion: activeSuggestion,
             onAcceptSuggestion: { acceptSuggestion(focus: focused) },
             onEditSuggestion: { acceptSuggestion(focus: true) },
@@ -539,7 +561,10 @@ struct ComposerArea: View {
               model.dismissSuggestion()
             }
           )
-          .kettuOnChange(of: model.draft) { highlighted = 0 }
+          .kettuOnChange(of: model.draft) {
+            highlighted = 0
+            dismissedList = nil
+          }
         } else {
           // Nothing can be typed while the computer is away; the line says when it can.
           Text(placeholder)
@@ -554,7 +579,24 @@ struct ComposerArea: View {
     }
   }
 
-  private var controlRow: some View {
+  @ViewBuilder private var controlRow: some View {
+    if let bot = externalBot, let provider = bot.external?.provider {
+      let open = connected && externalLock == nil
+      HStack(spacing: 6) {
+        ExternalComposerControls(
+          bot: bot, provider: provider, attachments: model.attachments, open: open,
+          choosePhotos: { choosingPhotos = true }, takePhoto: { takingPhoto = true })
+        Spacer(minLength: 0)
+        actionControls
+          .layoutPriority(3)
+          .offline(externalLock != nil)
+      }
+    } else {
+      agentControlRow
+    }
+  }
+
+  private var agentControlRow: some View {
     let mode = options.first { $0.category == .mode }
     return HStack(spacing: 6) {
       AttachMenu(
@@ -573,18 +615,13 @@ struct ComposerArea: View {
           .offline(!connected)
       }
       Spacer(minLength: 0)
+      let chip = ModelChipLabel(
+        host: model.host, agentId: agentId, options: options, provider: activeProvider, online: connected,
+        hideOfficialModel: hideOfficialModel)
       Button {
         openModelMenu()
       } label: {
-        ModelChipLabel(
-          agentId: agentId,
-          options: options,
-          fallback: agentName,
-          online: connected,
-          providerName: activeProviderName,
-          modelOverride: activeProviderModelName,
-          hideOfficialModel: hideOfficialModel
-        )
+        chip
       }
       .buttonStyle(ComposerChipStyle(open: modelSheetOpen, inset: 10))
       .drawer(isPresented: $modelSheetOpen) {
@@ -605,14 +642,7 @@ struct ComposerArea: View {
       }
       .layoutPriority(2)
       .offline(!connected)
-      .accessibilityLabel(
-        ComposerOptions.modelLabel(
-          options,
-          fallback: agentName,
-          providerName: activeProviderName,
-          modelOverride: activeProviderModelName,
-          hideOfficialModel: hideOfficialModel
-        ))
+      .accessibilityLabel(chip.words)
       // While the computer is reached again only Send works, and what it sends is held here.
       actionControls
         .layoutPriority(3)
@@ -622,31 +652,24 @@ struct ComposerArea: View {
   /// Whether pressing Return (or Cmd+Return) can submit the current draft.
   private var canReturnSubmit: Bool {
     guard connected || reconnecting else { return false }
-    if waiting != nil { return model.canSend }
-    return model.canSend
+    return canSend
   }
 
-  /// Submits the current draft using the exact same delivery action as the Send button.
-  private func submitFromReturn() {
+  /// Submits the current draft using the exact same delivery action as the Send button, or with
+  /// `now` as its Send now does: into the running turn where the agent can steer, else queued.
+  private func submitFromReturn(now: Bool = false) {
     guard connected || reconnecting else { return }
-    if let waiting, model.canSend {
+    if let waiting, canSend {
       model.deny(waiting)
       return
     }
-    if model.canSend {
-      sendCurrentDraft()
+    if canSend {
+      if now { model.send(runningMode: .steer) } else { sendCurrentDraft() }
     }
   }
 
-  /// Sends the current draft, compacting first when `Summarize first` is active on an expired cache.
   private func sendCurrentDraft() {
-    let shouldSummarize = model.summarizeBeforeSend && cacheExpiredEligible && model.switchingTo == nil && !running
-    let hasCompact = ComposerSummarizeFirst.supportsCompactCommand(commands)
-    model.send(
-      runningMode: runningSendMode,
-      summarizeFirst: shouldSummarize,
-      hasCompactCommand: hasCompact
-    )
+    model.send(runningMode: runningSendMode)
   }
 
   /// Resolved state for the primary action button and separate Stop button.
@@ -658,7 +681,7 @@ struct ComposerArea: View {
         queue: displayedQueue,
         queuePaused: session.queuePaused,
         hasDraftContent: model.hasDraftContent,
-        canSendDraft: model.canSend,
+        canSendDraft: canSend,
         hasWaitingPermission: waiting != nil,
         isSwitchingAgent: model.switchingTo != nil,
         isConnected: connected,
@@ -898,7 +921,7 @@ struct ComposerArea: View {
       TrayConnectionBadge(signal: model.host.signal)
         .layoutPriority(ComposerTrayPlaceLayout.connectionBadgePriority)
     } else {
-      PromptCacheClock(expiry: cacheSnapshot.expiry) { nowMs in
+      PromptCacheClock(expiry: cacheSnapshot.expiry, clock: model.host.clock) { nowMs in
         let cacheAlert = CacheTrayIndicator.showsAlert(snapshot: cacheSnapshot, running: running, nowMs: nowMs)
         HStack(spacing: 8) {
           let showOfficialLimit =
@@ -910,7 +933,7 @@ struct ComposerArea: View {
           if showOfficialLimit,
             let agent = model.host.agents.first(where: { $0.id == agentId }),
             let window = model.host.planLimits(of: agent).holding(modelOption)
-              .tightest(now: nowMs)
+              .tightest(now: Date.now.timeIntervalSince1970 * 1000)
           {
             Button {
               model.infoOpen = true
@@ -1022,7 +1045,7 @@ struct ComposerArea: View {
 
   private var historyAction: (() -> Void)? {
     guard model.older != nil || model.hasSentMessages else { return nil }
-    return { historyOpen = true }
+    return { model.historyOpen = true }
   }
 
   private var commandAction: (() -> Void)? {
@@ -1092,22 +1115,55 @@ struct ComposerArea: View {
     moveCaret = (history.draft as NSString).length
   }
 
-  /// Whether the session currently has an expired prompt cache eligible for Summarize-first
-  /// handling, independent of whether `FailurePop` temporarily occupies the overlay slot.
-  private var cacheExpiredEligible: Bool {
-    guard !cachePopDismissed, !running, !model.draft.isEmpty,
-      let expiry = cacheSnapshot.expiry, !expiry.estimate
-    else {
-      return false
+  /// What the tray says about the prompt cache between turns: that a message is started on an expired
+  /// one, else that the last turn's hits fell sharply. It never stands in the way of Send, and makes
+  /// room for a switch of agent or provider, which writes the cache anew anyway.
+  private var cacheNotice: CacheNotice? {
+    guard !running, session.status != .starting, !model.historyOpen, model.switchingTo == nil,
+      model.providerSwitchNotice == nil
+    else { return nil }
+    let cache = cacheSnapshot
+    if tellsExpiredCache, model.hasDraftContent, let expiry = cache.expiry, expiry == expiredCache,
+      expiry.lastRequestAt != closedExpiryNotice, cache.cachedContextTokens >= CacheExpiry.noticeMinTokens
+    {
+      return .expired(tokens: cache.cachedContextTokens, estimate: expiry.estimate)
     }
-    return expiry.phase(now: Date.now.timeIntervalSince1970 * 1000) == .expired
+    if tellsCacheDrop, let drop = cache.drop, drop.at != closedDropNotice { return .dropped(drop) }
+    return nil
   }
 
-  /// Once the prompt cache has expired, typing a message brings a pop over the composer that says
-  /// what the next message costs; it never stands in the way of Send.
-  private var cachePopShown: Bool {
-    // A failure says its own pop in the same place.
-    cacheExpiredEligible && model.actionFailure == nil
+  @ViewBuilder private func cacheNoticeRow(_ notice: CacheNotice) -> some View {
+    switch notice {
+    case .expired:
+      CacheNoticeRow(notice: notice, disable: { tellsExpiredCache = false }) {
+        closedExpiryNotice = cacheSnapshot.expiry?.lastRequestAt
+      }
+    case .dropped(let drop):
+      CacheNoticeRow(notice: notice) { closedDropNotice = drop.at }
+    }
+  }
+
+  /// Marks the prompt cache as expired once its time is up, also while a message is being written.
+  private func followCacheExpiry() async {
+    guard let expiry = cacheSnapshot.expiry else {
+      expiredCache = nil
+      return
+    }
+    let left = expiry.remainingMs(now: model.host.clock.hostMs())
+    if left > 0 {
+      expiredCache = nil
+      // Left to itself, the system may end a long wait up to a minute late.
+      do {
+        if #available(iOS 16.0, *) {
+          try await Task.sleep(for: .milliseconds(Int64(left.rounded(.up))), tolerance: .milliseconds(500))
+        } else {
+          try await Task.kettuSleep(for: .milliseconds(Int64(left.rounded(.up))))
+        }
+      } catch {
+        return
+      }
+    }
+    expiredCache = expiry
   }
 
   /// Next-message suggestion shown in the empty box when the session is idle and nothing else
@@ -1128,7 +1184,7 @@ struct ComposerArea: View {
         hasDraftText: !model.draft.isEmpty,
         hasAttachments: AttachmentTray.shows(model.attachments),
         hasComments: !model.comments.isEmpty,
-        isHistoryOpen: historyOpen,
+        isHistoryOpen: model.historyOpen,
         isBrowsingHistory: history != nil,
         isPickerOpen: !slashMatches.isEmpty || mention != nil
       )
@@ -1154,6 +1210,7 @@ struct ComposerArea: View {
 
   private var placeholder: KettuTextResource {
     if offline { return "You can send when \(model.host.displayName) is back" }
+    if let externalLock { return externalLock }
     if reconnecting { return "Reply…" }
     if session.status == .starting { return "Starting \(agentName)…" }
     if waiting != nil { return "Tell \(agentName) what to do instead" }
@@ -1181,7 +1238,7 @@ private struct ProviderSwitchTab: View {
   let undo: () -> Void
 
   var body: some View {
-    let targetLabel = "\(notice.targetProviderName) \u{00B7} \(notice.targetModelName)"
+    let targetLabel = notice.targetTitle.words
     HStack(spacing: 9) {
       AgentMark(agentId, size: 16)
       Group {

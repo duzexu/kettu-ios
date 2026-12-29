@@ -595,6 +595,7 @@ nonisolated extension UsageFootLine: Layout {
 final class LegacyUsageGesture: UIView, UIGestureRecognizerDelegate {
   let recognizer: UIGestureRecognizer
   private var hovering = false
+  var leadingActions = false
   var action: ((UIGestureRecognizer, CGPoint) -> Void)?
 
   convenience init(duration: TimeInterval?) {
@@ -638,7 +639,7 @@ final class LegacyUsageGesture: UIView, UIGestureRecognizerDelegate {
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
     let speed = pan.velocity(in: pan.view)
-    return abs(speed.x) > abs(speed.y)
+    return abs(speed.x) > abs(speed.y) && !(leadingActions && speed.x > 0)
   }
 
   @objc private func handle() {

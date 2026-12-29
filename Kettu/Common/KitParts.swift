@@ -692,6 +692,7 @@ struct OptionStyle: ButtonStyle {
   var selected = false
   var dashed = false
   var compact = false
+  @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -709,7 +710,7 @@ struct OptionStyle: ButtonStyle {
           shape.strokeBorder(Palette.lineStrong, lineWidth: 0.5)
         }
       }
-      .opacity(configuration.kettuRowPressed ? 0.75 : 1)
+      .opacity(configuration.kettuRowPressed ? 0.75 : isEnabled ? 1 : 0.45)
       .contentShape(shape)
   }
 }

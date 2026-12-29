@@ -195,6 +195,7 @@ final class NotificationsModel: @preconcurrency ObservableObject {
   private var deviceToken: String?
   let activities = LiveActivities()
   private var lastAsks: PendingAsks?
+  private var backgroundWaits = BackgroundWaits()
   private var lastControlNeedsCount: Int?
   /// The target last sent to each host since launch, so a connection sends it only when it changed.
   private var sent: [String: NotificationsUpdate.Target] = [:]
@@ -416,7 +417,9 @@ final class NotificationsModel: @preconcurrency ObservableObject {
         states[id] = nil
       }
       keepPushHosts()
-      await app.nextChange { _ = app.hosts }
+      await app.nextChange {
+        for host in app.hosts { _ = host.clock.measured }
+      }
     }
   }
 
@@ -511,6 +514,8 @@ final class NotificationsModel: @preconcurrency ObservableObject {
       if SystemGallery.isOn { return }
     #endif
     guard let app, let folder = AppGroup.container else { return }
+    // Nothing is known of the hosts while their file is unread; the keys kept before stay.
+    if case .file = app.knownHosts.issue { return }
     let visibleHosts = app.hosts
     let known = app.knownHosts.hosts
     let ids = Set(visibleHosts.map(\.id))
@@ -519,11 +524,15 @@ final class NotificationsModel: @preconcurrency ObservableObject {
       preserveNonEmpty
       ? known.filter { !$0.wasRemoved }
       : known.filter { ids.contains($0.id) }
-    let liveKeys = Dictionary(uniqueKeysWithValues: states.map { ($0.key, $0.value.hostKey) })
-    let hosts = PushHosts(known: filtered, liveKeys: liveKeys)
+    let liveKeys = Dictionary(states.map { ($0.key, $0.value.hostKey) }, uniquingKeysWith: { _, last in last })
+    let clockOffsets = Dictionary(
+      visibleHosts.map { ($0.id, $0.clock.measured) }, uniquingKeysWith: { first, _ in first }
+    ).compactMapValues(\.self)
+    let read = PushHosts(known: filtered, liveKeys: liveKeys, clockOffsets: clockOffsets)
     let file = AppGroupFile.pushHosts(in: folder)
     let work: @Sendable () -> Void = {
       let existing = file.read()
+      let hosts = read.keepingClockOffsets(of: existing)
       if preserveNonEmpty, hosts.hosts.isEmpty, let existing, !existing.hosts.isEmpty {
         return
       }
@@ -601,7 +610,7 @@ final class NotificationsModel: @preconcurrency ObservableObject {
           stale.append(request.identifier)
           continue
         }
-        guard host.isLive, let sessionId = notice.sessionId else { continue }
+        guard host.isLive, let sessionId = notice.sessionId, notice.typed == nil else { continue }
         let summary = host.summaries[sessionId]
         let applies =
           switch notice.kind {
@@ -630,6 +639,7 @@ final class NotificationsModel: @preconcurrency ObservableObject {
     let requireFaceID = UserDefaults.standard.bool(forKey: AppLock.allowKey)
     let knownById = Dictionary(app.knownHosts.hosts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let dismissed = AppGroup.container.flatMap { AppGroupFile.liveActivity(in: $0).read() } ?? LocalActivitySnapshot()
+    for host in activeHosts where host.isLive { backgroundWaits.note(host.summaries.values, host: host.id) }
     let draft: LocalActivityDraft? =
       liveActivity
       ? LiveActivityPicker.pickGlobal(
@@ -642,7 +652,8 @@ final class NotificationsModel: @preconcurrency ObservableObject {
         includeProgress: liveActivityProgress,
         carded: Following.shared.carded,
         requireFaceIDToAllow: requireFaceID,
-        dismissed: dismissed)
+        dismissed: dismissed,
+        waits: backgroundWaits)
       : nil
     activities.syncGlobal(
       draft: draft, liveHostIds: liveIds, activeHostIds: activeIds, enabled: liveActivity, force: force)
@@ -667,10 +678,11 @@ final class NotificationsModel: @preconcurrency ObservableObject {
     let removedNotice = await removeDelivered(tag: push.tag)
     var clearedActivity = false
     if let host = host(signedAs: push.host) {
-      if host.isLive {
+      if app?.foreground == true, host.isLive {
         syncLiveActivitiesNow(force: true)
       } else {
-        // When offline in the background, end any active waiting Live Activity matching this withdrawal.
+        // In the background the app's own lists may still have the request, though the host counts as
+        // live. End any active waiting Live Activity matching this withdrawal.
         clearedActivity = await activities.endWaitingActivityIfWithdrawn(hostId: host.id, sessionId: sessionId)
       }
     }
@@ -679,16 +691,41 @@ final class NotificationsModel: @preconcurrency ObservableObject {
   }
 
   /// Removes the notification of a tag: APNs gives it the tag as its identifier, and the extension
-  /// leaves the tag in the notice too.
+  /// leaves the tag in the notice too. One that keeps what was typed stays.
   @discardableResult
   func removeDelivered(tag: String) async -> Bool {
     let center = UNUserNotificationCenter.current()
     let opener = PushOpener.shared()
     let ids = await center.deliveredNotifications().map(\.request)
-      .filter { $0.identifier == tag || Self.notice(of: $0.content, opener: opener)?.tag == tag }
+      .filter { request in
+        let notice = Self.notice(of: request.content, opener: opener)
+        return notice?.typed == nil && (request.identifier == tag || notice?.tag == tag)
+      }
       .map(\.identifier)
     center.removeDeliveredNotifications(withIdentifiers: ids)
     return !ids.isEmpty
+  }
+
+  /// Removes delivered non-request message notifications for a computer (and optionally a specific
+  /// session) once read on any device. Permission/request notifications stay untouched.
+  func clearMessageNotifications(hostId: String, sessionId: String?) async {
+    guard let signingId = app?.knownHosts.hosts.first(where: { $0.id == hostId })?.signingId else { return }
+    let center = UNUserNotificationCenter.current()
+    let opener = PushOpener.shared()
+    let ids = await center.deliveredNotifications().map(\.request)
+      .filter { request in
+        guard let notice = Self.notice(of: request.content, opener: opener) else { return false }
+        guard notice.host == signingId, notice.typed == nil else { return false }
+        if let sessionId, notice.sessionId != sessionId { return false }
+        switch notice.kind {
+        case .turnEnded, .error, .routineEnded:
+          return true
+        case .permission, .routinePaused, .planLimit, .deviceRequest, .deviceJoined:
+          return false
+        }
+      }
+      .map(\.identifier)
+    if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
   }
 
   /// 清理同一主机、同一会话下已处理的锁屏通知（例如从灵动岛或桌面小组件审批后同步清除旧锁屏推送）。
@@ -698,7 +735,7 @@ final class NotificationsModel: @preconcurrency ObservableObject {
     let ids = await center.deliveredNotifications().map(\.request)
       .filter { request in
         guard let notice = Self.notice(of: request.content, opener: opener) else { return false }
-        guard notice.host == signingHostId, notice.sessionId == sessionId else { return false }
+        guard notice.host == signingHostId, notice.sessionId == sessionId, notice.typed == nil else { return false }
         return kind == nil || notice.kind == kind
       }
       .map(\.identifier)
@@ -799,19 +836,30 @@ extension HostModel {
 
 struct TimedOut: Error {}
 
-/// The work's result, or `TimedOut` once `limit` passes first.
+/// The work's result, or `TimedOut` once `limit` passes first. The work is cancelled then and not
+/// waited for, since a request to a host may go on for as long as it has no answer.
 func withTimeout<T: Sendable>(_ limit: KettuDuration, _ work: @escaping @Sendable () async throws -> T) async throws
   -> T
 {
-  try await withThrowingTaskGroup(of: T.self) { group in
-    group.addTask { try await work() }
-    group.addTask {
-      try await Task.kettuSleep(for: limit)
-      throw TimedOut()
+  let (results, first) = AsyncThrowingStream<T, any Error>.makeStream()
+  let working = Task {
+    do {
+      first.yield(try await work())
+      first.finish()
+    } catch {
+      first.finish(throwing: error)
     }
-    defer { group.cancelAll() }
-    return try await group.next()!
   }
+  let timer = Task {
+    try await Task.kettuSleep(for: limit)
+    first.finish(throwing: TimedOut())
+  }
+  defer {
+    working.cancel()
+    timer.cancel()
+  }
+  for try await result in results { return result }
+  throw CancellationError()
 }
 
 extension Logger {

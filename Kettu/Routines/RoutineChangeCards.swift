@@ -173,7 +173,7 @@ struct RoutineChangeDock: View {
       let newText = Text(verbatim: row.to)
         .fontWeight(.medium)
         .kettuTextColor(row.danger ? Palette.dangerStrong : Palette.ink)
-      Text("\(oldText)\(arrow)\(newText)")
+      Text.kettuJoined(oldText, arrow, newText)
         .fixedSize(horizontal: false, vertical: true)
     } else if row.field == .agent {
       HStack(spacing: 5) {
@@ -400,7 +400,7 @@ struct RoutineChangeLine: View {
         case .run: Text("Didn’t run the routine \(name)")
         }
       }
-    return Text("\(phrase)\(notes)")
+    return Text.kettuJoined(phrase, notes)
   }
 
   private var notesText: [String] {

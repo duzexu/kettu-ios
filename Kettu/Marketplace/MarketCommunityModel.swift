@@ -1,27 +1,6 @@
 import KettuKit
 import SwiftUI
 
-/// 云端发现目录的分页查询作用域，支持按品类、关键词、场景分类、发布者与排序筛选。
-struct CommunityScope: Hashable {
-  var kind: String?
-  var query: String?
-  var category: String?
-  var publisher: String?
-  var sort: MarketDirectorySort = .popular
-}
-
-/// The directory's pages read so far for one scope.
-struct CommunityPages: Equatable {
-  var signedIn = true
-  var items: [CommunityItem] = []
-  var yours: [CommunityItem] = []
-  var next: String?
-  var loading = false
-  var read = false
-  var error: String?
-  var moreError: String?
-}
-
 /// A listing's page as the computer last read it.
 enum ListingRead: Equatable {
   case read(CommunityListing)
@@ -69,46 +48,64 @@ extension MarketplaceModel {
       sort: .popular)
   }
 
-  /// Reads the first page of a scope once.
+  /// Reads the first page of a scope once; failures stay retryable and keep prior items on refresh.
   func loadCommunity(_ scope: CommunityScope, refresh: Bool = false) async {
-    if !refresh, let pages = communityPages[scope], pages.read || pages.loading { return }
-    communityPages[scope, default: CommunityPages()].loading = true
+    var start = communityPages[scope] ?? CommunityPages()
+    guard let token = start.beginLoad(refresh: refresh) else { return }
+    communityPages[scope] = start
     do {
       let page = try await host.client.marketCommunity(
         query: scope.query, kind: scope.kind, category: scope.category, publisher: scope.publisher,
         sort: scope.sort, refresh: refresh)
-      communityPages[scope] = CommunityPages(
-        signedIn: page.signedIn, items: page.items, yours: page.yours, next: page.next, read: true, error: page.error)
+      var pages = communityPages[scope] ?? start
+      pages.finishLoad(token: token, page: page)
+      communityPages[scope] = pages
+    } catch is CancellationError {
+      var pages = communityPages[scope] ?? start
+      pages.cancelLoad(token: token)
+      communityPages[scope] = pages
     } catch {
-      communityPages[scope] = CommunityPages(read: true, error: error.localizedDescription)
+      var pages = communityPages[scope] ?? start
+      if Task.isCancelled {
+        pages.cancelLoad(token: token)
+      } else {
+        pages.failLoad(token: token, error: error.localizedDescription)
+      }
+      communityPages[scope] = pages
     }
   }
 
   /// The next page of a scope, after the ones read.
   func loadMoreCommunity(_ scope: CommunityScope) async {
-    guard var pages = communityPages[scope], let cursor = pages.next, !pages.loading else { return }
-    pages.loading = true
-    pages.moreError = nil
-    communityPages[scope] = pages
+    guard var start = communityPages[scope], let (token, cursor) = start.beginMore() else { return }
+    communityPages[scope] = start
     do {
       let page = try await host.client.marketCommunity(
         query: scope.query, kind: scope.kind, category: scope.category, publisher: scope.publisher,
         sort: scope.sort, cursor: cursor)
-      let seen = Set(pages.items.map(\.id))
-      pages.items += page.items.filter { !seen.contains($0.id) }
-      pages.next = page.next
+      guard var pages = communityPages[scope] else { return }
+      pages.finishMore(token: token, page: page)
+      communityPages[scope] = pages
+    } catch is CancellationError {
+      guard var pages = communityPages[scope] else { return }
+      pages.cancelMore(token: token)
+      communityPages[scope] = pages
     } catch {
-      pages.moreError = error.localizedDescription
+      guard var pages = communityPages[scope] else { return }
+      if Task.isCancelled {
+        pages.cancelMore(token: token)
+      } else {
+        pages.failMore(token: token, error: error.localizedDescription)
+      }
+      communityPages[scope] = pages
     }
-    pages.loading = false
-    communityPages[scope] = pages
   }
 
-  /// Reads every scope shown again, skipping the host's cache.
+  /// Reads every scope shown again, skipping the host's cache and keeping prior items if a refresh fails.
   func refreshCommunity() async {
-    let scopes = Array(communityPages.keys)
-    communityPages = [:]
-    for scope in scopes where scope.query == nil { await loadCommunity(scope, refresh: true) }
+    let plan = CommunityPages.refreshPlan(existing: communityPages.keys, active: communityScope())
+    for scope in plan.drop { communityPages.removeValue(forKey: scope) }
+    for scope in plan.refresh { await loadCommunity(scope, refresh: true) }
     await loadCommunityInstalled(refresh: true)
   }
 
@@ -421,7 +418,8 @@ extension MarketplaceModel {
       var skill = try await host.client.addSkill(.kettu(id: listing))
       skill.agents = kept.agents
       skill.on = kept.on
-      try await saveSkills((self.kept?.skills ?? []).map { $0.id == kept.id ? skill : $0 })
+      let updated = skill
+      try await editSkills { $0.map { $0.id == kept.id ? updated : $0 } }
       await loadCommunityInstalled(refresh: true)
       show(String(localized: "\(MarketText.title(skill.name)) updated to \(skill.version ?? "")."))
     } catch {
@@ -467,15 +465,16 @@ extension MarketplaceModel {
   /// for its environment go to the key store.
   func updateCommunityServer(_ kept: MarketServer, to server: CatalogServer, values: [String: String] = [:]) async {
     do {
-      try await saveServers(
-        (self.kept?.mcp ?? []).map {
+      try await editServers { list in
+        list.map {
           guard $0.id == kept.id else { return $0 }
           var next = $0
           next.title = server.title
           next.version = server.version
           next.spec = server.spec
           return next
-        })
+        }
+      }
       await loadCommunityInstalled(refresh: true)
       let filled = values.filter { !$0.value.isEmpty }
       if !filled.isEmpty { keys = try await host.client.setMarketKeys(serverId: kept.id, values: filled) }
@@ -578,15 +577,26 @@ extension MarketplaceModel {
   // MARK: Published
 
   /// 读取宿主 Kettu 账号及已发布列表；未登录时始终保留 Published 空间入口并展示登录引导卡。
-  func loadAccount() async {
-    defer { accountLoaded = true }
-    guard let read = try? await host.client.marketAccount() else {
-      account = nil
-      published = nil
-      return
+  func loadAccount(refresh: Bool = true) async {
+    guard let token = accountState.beginLoad(refresh: refresh) else { return }
+    do {
+      let read = try await host.client.marketAccount()
+      guard accountState.finishLoad(token: token, account: read) else { return }
+      if read == nil {
+        published = nil
+        publishedError = nil
+      } else {
+        await loadPublished()
+      }
+    } catch is CancellationError {
+      accountState.cancelLoad(token: token)
+    } catch {
+      if Task.isCancelled {
+        accountState.cancelLoad(token: token)
+      } else {
+        accountState.failLoad(token: token, error: error.localizedDescription)
+      }
     }
-    account = read
-    await loadPublished()
   }
 
   func loadPublished() async {
@@ -595,7 +605,10 @@ extension MarketplaceModel {
       published = read
       publishedError = nil
       if read.account == nil { account = nil }
+    } catch is CancellationError {
+      return
     } catch {
+      if Task.isCancelled { return }
       publishedError = error.localizedDescription
     }
   }
@@ -690,7 +703,7 @@ extension MarketplaceModel {
     let entry = MarketServer(
       id: "manual:\(UUID().uuidString.lowercased())", name: name, title: name, source: "manual", version: nil,
       spec: McpSpec(json: spec), agents: agents, on: true)
-    try await saveServers((kept?.mcp ?? []) + [entry])
+    try await editServers { $0 + [entry] }
     if !secrets.isEmpty {
       do {
         keys = try await host.client.setMarketKeys(serverId: entry.id, values: secrets)
@@ -715,7 +728,8 @@ extension MarketplaceModel {
     entry.agents = agents
     entry.on = true
     do {
-      try await saveSkills((kept?.skills ?? []).filter { $0.id != entry.id } + [entry])
+      let added = entry
+      try await editSkills { $0.filter { $0.id != added.id } + [added] }
       ready(MarketText.title(entry.name), agents)
       return true
     } catch {

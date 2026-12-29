@@ -27,6 +27,7 @@ enum CameraAccess {
 
 struct QRScanner: View {
   let scans: Int
+  let paused: Bool
   let found: (String) -> Void
 
   static var isSupported: Bool {
@@ -41,9 +42,9 @@ struct QRScanner: View {
 
   var body: some View {
     if #available(iOS 16.0, *) {
-      VisionQRScanner(scans: scans, found: found)
+      VisionQRScanner(scans: scans, paused: paused, found: found)
     } else {
-      CaptureQRScanner(scans: scans, found: found)
+      CaptureQRScanner(scans: scans, paused: paused, found: found)
     }
   }
 }
@@ -53,6 +54,8 @@ struct QRScanner: View {
 private struct VisionQRScanner: UIViewControllerRepresentable {
   /// Changing it starts scanning over, so a code that stayed in view is read again.
   var scans: Int
+  /// Pauses recognition while a scanned code is already being processed or covered by a sheet.
+  var paused = false
   var found: (String) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(found: found) }
@@ -68,6 +71,11 @@ private struct VisionQRScanner: UIViewControllerRepresentable {
 
   func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
     context.coordinator.found = found
+    context.coordinator.paused = paused
+    if paused {
+      if scanner.isScanning { scanner.stopScanning() }
+      return
+    }
     if context.coordinator.scans != scans {
       context.coordinator.scans = scans
       scanner.stopScanning()
@@ -82,12 +90,15 @@ private struct VisionQRScanner: UIViewControllerRepresentable {
   }
 
   static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+    coordinator.paused = true
+    scanner.delegate = nil
     scanner.stopScanning()
   }
 
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     var found: (String) -> Void
     var scans = 0
+    var paused = false
 
     init(found: @escaping (String) -> Void) {
       self.found = found
@@ -96,8 +107,12 @@ private struct VisionQRScanner: UIViewControllerRepresentable {
     func dataScanner(
       _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]
     ) {
+      guard !paused else { return }
       for case .barcode(let code) in addedItems {
-        if let text = code.payloadStringValue { found(text) }
+        if let text = code.payloadStringValue {
+          found(text)
+          break
+        }
       }
     }
   }
@@ -108,12 +123,15 @@ private struct VisionQRScanner: UIViewControllerRepresentable {
 @available(iOS, deprecated: 16.0, message: "Use VisionQRScanner on iOS 16 and later.")
 private struct CaptureQRScanner: UIViewControllerRepresentable {
   let scans: Int
+  let paused: Bool
   let found: (String) -> Void
 
   func makeUIViewController(context: Context) -> Preview { Preview() }
 
   func updateUIViewController(_ preview: Preview, context: Context) {
     preview.found = found
+    preview.paused = paused
+    guard !paused else { return }
     if preview.scans != scans {
       preview.scans = scans
       preview.lastCode = nil
@@ -130,6 +148,13 @@ private struct CaptureQRScanner: UIViewControllerRepresentable {
     var found: ((String) -> Void)?
     var scans = 0
     var lastCode: String?
+    private var visible = false
+    var paused = false {
+      didSet {
+        guard paused != oldValue, visible else { return }
+        if paused { capture.stop() } else { capture.start() }
+      }
+    }
     private lazy var preview = AVCaptureVideoPreviewLayer(session: capture.session)
 
     override func viewDidLoad() {
@@ -142,11 +167,13 @@ private struct CaptureQRScanner: UIViewControllerRepresentable {
 
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
-      capture.start()
+      visible = true
+      if !paused { capture.start() }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
       super.viewDidDisappear(animated)
+      visible = false
       capture.stop()
     }
 
@@ -171,6 +198,7 @@ private struct CaptureQRScanner: UIViewControllerRepresentable {
     func metadataOutput(
       _ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection
     ) {
+      guard visible, !paused else { return }
       let code = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue
       guard lastCode != code else { return }
       lastCode = code

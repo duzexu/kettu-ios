@@ -48,6 +48,13 @@
 | [相册选择](../../Kettu/Common/CompatibilityPhotos.swift)、[按需分享](../../Kettu/Files/QuickLookPreview.swift)、[分享扩展](../../KettuShare/ShareModel.swift) | 保留选择顺序、类型、数量、权限和大小限制。文件提供器的临时 URL 在原回调内使用，导出仍由系统请求触发。 |
 | [实时活动](../../Kettu/Notifications/Following.swift)、[扩展同步](../../Kettu/AppGroup/AppGroupSync.swift) | 保留普通推送、原请求目标、快照、刷新顺序和原页面的审批流程。链接不能直接授权或批准请求。 |
 
+## 复用边界的核对
+
+- 先沿现有调用查到真实读写对象。原调用移入新封装时，对照输入、输出、超时、取消、失败和副作用。新建跨任务共享状态、为新请求计时或增加落盘用途前单独确认。
+- [主机时差](../../Packages/KettuKit/Sources/KettuKit/HostClock.swift)只在主线程观察原 `measured`，保持非隔离初始化。相对时间、延迟行和计时视图各查实际读值位置。[令牌单位](../../Packages/KettuKit/Sources/KettuKit/TokenUnit.swift)保留非隔离读取和原 App Group 键，旧版只在界面层订阅设置变化。
+- 沿[画廊](../../Kettu/Session/ReplyGalleryCard.swift)分开检查网址准入、图标请求、域名和路径展示。检查[外部 Bot](../../Kettu/Bots/ExternalSignIn.swift)粘贴时，只在用户点按后读取文本，沿用原绑定和提交动作。
+- [原位展开](../../Kettu/Session/OpenInPlace.swift)仅适配测量与放置。保留原插值、裁切、滚动锚点、中断处理与减弱动态设置。对照 [ThreadListScroller](../../Kettu/Session/ThreadListScroller.swift) 复核行高和列表位置。
+
 ## 兼容例外
 
 - **原版能用就必须复用。** 每处替换都应能指出受限的系统能力、受影响的版本和最小替换范围。已有兼容实现可复用时，不新增同类实现。已被共用组件取代的适配代码和多余入口不保留。

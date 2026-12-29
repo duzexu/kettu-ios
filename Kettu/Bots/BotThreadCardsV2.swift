@@ -23,7 +23,7 @@ struct BotReceiptCard: View {
 
   var body: some View {
     BotJobsCard(title: Text("Handed out \(entry.jobs.count)")) {
-      ForEach(Array(entry.jobs.enumerated()), id: \.element.requestId) { index, job in
+      ForEach(Array(entry.jobs.enumerated()), id: \.offset) { index, job in
         observingReads {
           if index > 0 { Rectangle().fill(Palette.lineSubtle).frame(height: 1) }
           Button {
@@ -48,7 +48,7 @@ struct BotReceiptCard: View {
   }
 
   private func open(_ job: BotReceiptJob) {
-    let live = model.host.botRequests.first { $0.id == job.requestId }
+    let live = model.host.botRequest(job.requestId)
     let hostId = live?.targetHostId ?? job.targetHostId
     if let session = live?.sessionId ?? job.sessionId,
       let host = hostId.flatMap({ app.host($0) }) ?? (hostId == nil ? model.host : nil)
@@ -68,15 +68,19 @@ struct BotDeliveryCard: View {
 
   @EnvironmentObject private var app: AppModel
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
-  @State private var busy = false
-  @State private var failure: String?
+  @State private var answer = BotDeliveryAnswer()
 
   private var liveDelivery: BotDelivery {
-    model.host.botRequests.first { $0.id == entry.requestId }?.delivery ?? entry.delivery
+    model.host.botRequest(entry.requestId)?.delivery ?? entry.delivery
+  }
+
+  /// The computer it was worked on; nil when this device has not paired it.
+  private var targetHost: HostModel? {
+    entry.targetHostId.flatMap { app.host($0) } ?? (entry.targetHostId == nil ? model.host : nil)
   }
 
   var body: some View {
-    observingProperties([model.host.$botRequests, model.host.$state]) { observedContent }
+    observingProperties([model.host.$botRequests, model.host.$state, answer.$busy]) { observedContent }
   }
 
   @ViewBuilder private var observedContent: some View {
@@ -85,7 +89,7 @@ struct BotDeliveryCard: View {
       HStack(spacing: 8) {
         Image(icon: .pr)
           .font(Typography.icon(15, .medium))
-          .foregroundStyle(delivery.awaitsChoice || delivery.isUnfinished ? Palette.att : Palette.primaryInk)
+          .foregroundStyle(delivery.waits ? Palette.att : Palette.primaryInk)
         VStack(alignment: .leading, spacing: 1) {
           Text(verbatim: entry.title.isEmpty ? entry.projectName : entry.title)
             .font(Typography.scaled(14.5, .semibold, relativeTo: .callout))
@@ -98,8 +102,6 @@ struct BotDeliveryCard: View {
         Spacer(minLength: 4)
         if let sid = entry.sessionId {
           Button("Session") {
-            let targetHost =
-              entry.targetHostId.flatMap { app.host($0) } ?? (entry.targetHostId == nil ? model.host : nil)
             if let targetHost {
               app.open(SessionRef(hostId: targetHost.id, sessionId: sid), regular: splitCanDockColumns)
             }
@@ -113,18 +115,15 @@ struct BotDeliveryCard: View {
       BotDeliveryDetailBlock(
         delivery: delivery,
         branch: entry.branch,
-        busy: busy,
+        busy: answer.busy,
         disabled: !model.host.state.isConnected,
         onAction: { action in
-          busy = true
-          Task {
-            defer { busy = false }
-            do {
-              _ = try await model.host.botDeliveryAction(requestId: entry.requestId, action: action)
-            } catch {
-              failure = model.host.words(for: error)
-            }
-          }
+          answer.send(
+            action,
+            on: .init(
+              requestId: entry.requestId, sessionId: entry.sessionId, branch: entry.branch,
+              summary: delivery.summary.isEmpty ? entry.title : delivery.summary),
+            host: model.host, target: targetHost)
         }
       )
     }
@@ -132,9 +131,9 @@ struct BotDeliveryCard: View {
     .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     .overlay {
       RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .strokeBorder(delivery.awaitsChoice || delivery.isUnfinished ? Palette.attRing : Palette.line, lineWidth: 0.7)
+        .strokeBorder(delivery.waits ? Palette.attRing : Palette.line, lineWidth: 0.7)
     }
-    .failureAlert($failure)
+    .deliveryAnswer(answer, delivery: delivery)
   }
 }
 
@@ -148,11 +147,11 @@ struct BotNoticeCard: View {
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   var body: some View {
-    observingProperties([model.host.$botRequests]) { observedContent }
+    observingReads { observedContent }
   }
 
   @ViewBuilder private var observedContent: some View {
-    let live = model.host.botRequests.first { $0.id == entry.requestId }
+    let live = model.host.botRequest(entry.requestId)
     let status = live?.status ?? entry.job.status
     let badge = BotV2Labels.requestStatusLabel(status)
     let display = BotNoticeDisplay.resolve(
@@ -251,13 +250,16 @@ struct BotNoticeCard: View {
 
 struct BotEventLine: View {
   let entry: BotEventEntry
+  let clock: HostClock
 
   var body: some View {
-    AnsweredRequestLine(
-      .quiet(entry.event == .paused ? .pause : .play),
-      entry.event == .paused
-        ? String(localized: "\(entry.botName) was paused") : String(localized: "\(entry.botName) was resumed"),
-      subject: entry.at > 0 ? BotV2Labels.relativeTime(entry.at) : nil)
+    observingReads {
+      AnsweredRequestLine(
+        .quiet(entry.event == .paused ? .pause : .play),
+        entry.event == .paused
+          ? String(localized: "\(entry.botName) was paused") : String(localized: "\(entry.botName) was resumed"),
+        subject: entry.at > 0 ? BotV2Labels.relativeTime(clock.local(entry.at)) : nil)
+    }
   }
 }
 
@@ -305,7 +307,150 @@ private struct BotAskCard<Answers: View>: View {
   }
 }
 
+/// The Bot a job would go to: its picture, or the mark of the service it leaves for.
+struct BotHandoffMark: View {
+  let handoff: BotHandoffAsk
+  let host: HostModel
+  let size: CGFloat
+
+  var body: some View {
+    if let bot = host.bot(handoff.botId) {
+      BotAvatarView(
+        avatar: bot.avatar, size: size, host: host, botId: bot.id, fallbackName: bot.name, ground: Palette.card,
+        showStatusDot: false, quiet: true)
+    } else if let provider = handoff.external?.provider {
+      AgentMark(provider, size: size * 0.7).frame(width: size, height: size)
+    } else {
+      Image(icon: .bot).font(Typography.icon(size * 0.75)).frame(width: size, height: size)
+    }
+  }
+}
+
+/// All of what a job hands over, and where it goes when that is outside Kettu.
+struct BotHandoffWords: View {
+  let handoff: BotHandoffAsk
+  @State private var whole = false
+
+  private static let long = 900
+
+  var body: some View {
+    let words = VisibleText.marked(handoff.text)
+    let cut = !whole && words.count > Self.long
+    VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(verbatim: cut ? String(words.prefix(Self.long)) + "…" : words)
+          .font(Typography.scaled(15, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink)
+          .lineSpacing(3)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if cut {
+          Button("Show all") { whole = true }
+            .buttonStyle(.plain)
+            .font(Typography.scaled(14, .medium, relativeTo: .footnote))
+            .foregroundStyle(Palette.primaryInk)
+        }
+      }
+      .padding(.horizontal, 13)
+      .padding(.vertical, 11)
+      .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      if let provider = handoff.external?.provider {
+        let service = provider == .dots ? provider.appName : provider.name
+        Text("These words go to \(service) and stay in your \(service) account.")
+          .font(Typography.scaled(13.5, relativeTo: .footnote))
+          .foregroundStyle(Palette.ink3)
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// Asks before a Bot hands work to another one, with all of what it would be given.
+private struct BotHandoffAskCard: View {
+  let entry: BotTargetAccessEntry
+  let handoff: BotHandoffAsk
+  let model: SessionModel
+
+  @Environment(\.answersInDock) private var answersInDock
+  @State private var busy = false
+  @State private var failure: String?
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .top, spacing: 10) {
+        BotRowTile(raised: true) { BotHandoffMark(handoff: handoff, host: model.host, size: 24) }
+        VStack(alignment: .leading, spacing: 2) {
+          Group {
+            handoff.external == nil
+              ? Text("Hand this to @\(handoff.handle)?")
+              : Text("\(entry.botName) wants to hand work to \(handoff.name)")
+          }
+          .font(Typography.scaled(16, .semibold, relativeTo: .callout)).foregroundStyle(Palette.ink)
+          Text("This is all of what it would be given")
+            .font(Typography.scaled(14, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      BotHandoffWords(handoff: handoff)
+      if !answersInDock { answers }
+    }
+    .padding(14)
+    .background(Palette.card, in: shape)
+    .overlay { shape.strokeBorder(Palette.attRing, lineWidth: 1) }
+    .disabled(busy || !model.host.state.isConnected)
+    .failureAlert($failure)
+  }
+
+  private var answers: some View {
+    VStack(spacing: 6) {
+      HStack(spacing: 8) {
+        Button(action: { answer(.decline) }) {
+          Label(handoff.external == nil ? "Don’t" : "Deny", image: .close)
+        }
+        .buttonStyle(BotAnswerStyle(role: .decline, large: true))
+        Button(action: { answer(.allowOnce) }) {
+          Label(handoff.external == nil ? "Hand it over" : "Just this once", image: .check)
+        }
+        .buttonStyle(BotAnswerStyle(role: .main, large: true))
+      }
+      if handoff.external?.always == true {
+        Button("Always allow", image: .checkDouble) { answer(.allowPermanent) }.buttonStyle(.ghost(.small))
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+
+  private func answer(_ decision: BotTargetAccessDecision) {
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        try await model.host.answerBotTargetAccess(
+          model.id, entryId: entry.id, decision: decision,
+          projectMode: decision == .decline ? nil : .allProjects, projectPaths: decision == .decline ? nil : [])
+      } catch {
+        failure = model.host.words(for: error)
+      }
+    }
+  }
+}
+
+/// What a Bot asks for in its chat: a place to work in, or handing a job to another Bot.
 struct BotTargetAccessCard: View {
+  let entry: BotTargetAccessEntry
+  let model: SessionModel
+
+  var body: some View {
+    if let handoff = entry.handoff {
+      BotHandoffAskCard(entry: entry, handoff: handoff, model: model)
+    } else {
+      BotPlaceAccessCard(entry: entry, model: model)
+    }
+  }
+}
+
+private struct BotPlaceAccessCard: View {
   let entry: BotTargetAccessEntry
   let model: SessionModel
 
@@ -384,8 +529,8 @@ struct BotTargetAccessCard: View {
         } label: {
           Label {
             reads
-              ? Text("Always let \(entry.botName) read \(targetLabel)")
-              : Text("Always let \(entry.botName) change \(targetLabel)")
+              ? Text("Always let \(VisibleText.marked(entry.botName)) read \(VisibleText.marked(targetLabel))")
+              : Text("Always let \(VisibleText.marked(entry.botName)) change \(VisibleText.marked(targetLabel))")
           } icon: {
             Image(icon: .checkDouble)
           }
@@ -428,6 +573,28 @@ struct BotTargetAccessLine: View {
   let entry: BotTargetAccessEntry
 
   var body: some View {
+    if let handoff = entry.handoff { handed(handoff) } else { place }
+  }
+
+  @ViewBuilder private func handed(_ handoff: BotHandoffAsk) -> some View {
+    let handle = "@\(handoff.handle)"
+    switch entry.outcome {
+    case .allowed(let permanent, _, _, _, _):
+      AnsweredRequestLine(
+        .ok,
+        permanent
+          ? String(localized: "Work for \(handle) goes without asking from now on")
+          : String(localized: "You let it hand this to \(handle)"))
+    case .declined: AnsweredRequestLine(.no, String(localized: "Not handed to \(handle)"))
+    case .expired:
+      AnsweredRequestLine(
+        .quiet(.clock), String(localized: "Nobody answered in time"),
+        subject: String(localized: "Not handed to \(handle)"))
+    case .ended, nil: AnsweredRequestLine(.quiet(.bot), String(localized: "No longer asked"), subject: handle)
+    }
+  }
+
+  @ViewBuilder private var place: some View {
     let place =
       entry.requestedProjectName ?? entry.requestedProjectPath.map(SessionLocationInfo.lastPathComponent)
       ?? entry.hostName
@@ -487,7 +654,7 @@ struct BotSshAccessCard: View {
         Button("Allow once", image: .check) { answer(.allowOnce) }
           .buttonStyle(BotAnswerStyle(role: .main, large: true))
       }
-      Button("Always allow SSH to \(server)", image: .checkDouble) { answer(.allowPermanent) }
+      Button("Always allow SSH to \(VisibleText.marked(server))", image: .checkDouble) { answer(.allowPermanent) }
         .buttonStyle(.ghost(.small))
     }
     .disabled(busy || !model.host.state.isConnected)
@@ -698,6 +865,7 @@ struct BotWorkRequestCard: View {
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @Environment(\.answersInDock) private var answersInDock
   @State private var answered = 0
+  @State private var confirming: RequestAnswer?
 
   private var targetHost: HostModel {
     entry.workHostId.flatMap { app.host($0) } ?? model.host
@@ -711,12 +879,8 @@ struct BotWorkRequestCard: View {
       .joined(separator: " · ")
   }
 
-  /// 展示在代码块中的摘要：优先使用原始命令/参数，缺失时回退到首个目标路径。
-  private var subjectPreview: String? {
-    if let raw = entry.rawInput, !raw.isEmpty { return raw }
-    if let path = entry.locations.first?.path, !path.isEmpty { return path }
-    return nil
-  }
+  /// 请求的内容：命令原文、文件或输入；电脑没有发来时明确说明，不拿标题代替。
+  private var subject: AskedSubject { AskedSubject(entry.syntheticToolEntry) }
 
   private func openWorkSession() {
     app.open(
@@ -780,6 +944,15 @@ struct BotWorkRequestCard: View {
     .padding(.horizontal, 4)
   }
 
+  /// 命令和文件用 Kettu 自己的话作标题，其他请求用工具名。
+  private var cardTitle: Text {
+    switch entry.toolKind {
+    case .execute: Text("Run a command")
+    case .read, .edit, .delete, .move, .fetch: PermissionWords.of(entry.syntheticToolEntry, folder: nil).title
+    default: Text(verbatim: entry.toolTitle.isEmpty ? entry.workSessionTitle : entry.toolTitle)
+    }
+  }
+
   private var permissionSummaryCard: some View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(spacing: 7) {
@@ -787,7 +960,7 @@ struct BotWorkRequestCard: View {
           .font(Typography.icon(15))
           .foregroundStyle(entry.waits ? Palette.att : Palette.ink3)
         VStack(alignment: .leading, spacing: 1) {
-          Text(verbatim: entry.toolTitle.isEmpty ? entry.workSessionTitle : entry.toolTitle)
+          cardTitle
             .font(Typography.scaled(14.5, .semibold, relativeTo: .callout))
             .foregroundStyle(Palette.ink)
             .lineLimit(1)
@@ -805,22 +978,21 @@ struct BotWorkRequestCard: View {
           .buttonStyle(.plain)
       }
 
-      if let preview = subjectPreview {
-        Text(verbatim: preview)
-          .font(Typography.mono(12, relativeTo: .caption))
-          .foregroundStyle(Palette.ink2)
-          .lineLimit(3)
-          .padding(9)
-          .frame(maxWidth: .infinity, alignment: .leading)
+      if let text = subject.text {
+        AskCode(text: text, lines: 3, size: 12, indent: 0)
+          .padding(.horizontal, 9)
+          .padding(.top, 2)
+          .padding(.bottom, 9)
           .background(Palette.codeBlock, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+      } else if subject.isMissing {
+        AskFact(icon: .alertCircle, text: Text(verbatim: subject.missingWords))
       }
 
-      if let reason = entry.reason, !reason.isEmpty {
-        Text(verbatim: reason)
-          .font(Typography.scaled(13, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink2)
-          .fixedSize(horizontal: false, vertical: true)
+      // An answered request keeps its reason, though not its permission.
+      if let reason = subject.reason ?? entry.reason, !reason.isEmpty {
+        AskFact(icon: .shield, text: Text("Why it asks: \(reason)"))
       }
+      AgentWords(words: subject.agentWords)
 
       if let perm = entry.permission, entry.permissionResult == nil {
         if !answersInDock {
@@ -831,8 +1003,7 @@ struct BotWorkRequestCard: View {
               HStack(spacing: 8) {
                 ForEach(standardOptions.prefix(3)) { option in
                   Button {
-                    answered += 1
-                    model.answerer.permission(perm.requestId, option)
+                    answer(perm, option, subject)
                   } label: {
                     Text(verbatim: workOptionLabel(option))
                   }
@@ -843,8 +1014,7 @@ struct BotWorkRequestCard: View {
             }
             if let botMcpOption {
               Button {
-                answered += 1
-                model.answerer.permission(perm.requestId, botMcpOption)
+                answer(perm, botMcpOption, subject)
               } label: {
                 Label("Always allow for this Bot", image: .bot)
                   .frame(maxWidth: .infinity)
@@ -882,12 +1052,24 @@ struct BotWorkRequestCard: View {
         .strokeBorder(entry.waits ? Palette.attRing : Palette.line, lineWidth: 0.7)
     }
     .kettuSensoryFeedback(.success, trigger: answered)
+    .confirmsMissing($confirming)
+  }
+
+  private func answer(_ permission: PendingPermission, _ option: PendingPermission.Option, _ subject: AskedSubject) {
+    let send = {
+      answered += 1
+      model.answerer.permission(permission.requestId, option)
+    }
+    guard subject.isMissing, option.kind.allows else { return send() }
+    confirming = RequestAnswer(
+      id: option.id, title: Text(verbatim: workOptionLabel(option)), icon: .check, role: .main, missing: subject,
+      action: send)
   }
 
   private func workOptionLabel(_ option: PendingPermission.Option) -> String {
     if option.id == kettuAllowBotMcpOptionId { return String(localized: "Always allow for this Bot") }
     if option.id == kettuAllowSessionOptionId { return String(localized: "Always allow in this session") }
-    return option.name
+    return VisibleText.marked(option.name)
   }
 }
 
@@ -1052,8 +1234,11 @@ struct BotWorkReadOnlyPermissionCard: View {
               .font(Typography.scaled(13.5, .semibold, relativeTo: .footnote))
               .foregroundStyle(Palette.ink)
           }
-          if !tool.title.isEmpty {
-            Text(verbatim: tool.title)
+          let asked =
+            tool.permission == nil
+            ? tool.title : tool.toolKind == .execute ? AskedSubject(tool).line : tool.askedLine(folder: nil)
+          if !asked.isEmpty {
+            Text(verbatim: asked)
               .font(Typography.scaled(12, relativeTo: .caption))
               .foregroundStyle(Palette.ink3)
               .lineLimit(2)
@@ -1243,7 +1428,7 @@ struct BotWorkReadOnlyBar: View {
   private func resolveSourceChatId(botId: String) -> String {
     guard let bot = homeHost.bot(botId) else { return "main" }
     if let reqId = botRef?.requestId,
-      let req = homeHost.botRequests.first(where: { $0.id == reqId }),
+      let req = homeHost.botRequest(reqId),
       let sid = req.source.sessionId,
       let matched = bot.chat(forSessionId: sid), !matched.archived
     {

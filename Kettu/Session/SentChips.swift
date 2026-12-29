@@ -59,7 +59,7 @@ enum SentChips {
   /// A session the message references, its parts together on one chip.
   static func session(_ parts: [Text]) -> Text {
     let pad = chipText("\u{202F}")
-    return (BalancedReduce.reduce([pad] + parts + [pad]) { Text("\($0)\($1)") } ?? pad).markSentChip()
+    return (BalancedReduce.reduce([pad] + parts + [pad]) { Text.kettuJoined($0, $1) } ?? pad).markSentChip()
   }
 
   private static func plain(_ piece: AttributedString, _ whole: String, _ range: Range<String.Index>) -> Text {
@@ -80,9 +80,20 @@ enum SentChips {
           : token.hasPrefix("@page:")
             ? .browser
             : token.hasSuffix("/") ? .folder : .file
+      let labelText: Text
+      if let target = LocalFileLink.fileMentionTarget(for: token),
+        let wrapped = LocalFileLink.wrap(target: target)
+      {
+        var linked = AttributedString(unbroken(String(token.dropFirst())))
+        linked.link = wrapped
+        linked.foregroundColor = Palette.threadInk
+        labelText = Text(linked)
+      } else {
+        labelText = Text(verbatim: unbroken(String(token.dropFirst()))).kettuTextColor(Palette.threadInk)
+      }
       inner = [
         Text(Image(icon: icon)).font(Typography.icon(14)).kettuTextColor(Palette.ink3),
-        chipText(unbroken(String(token.dropFirst()))).kettuTextColor(Palette.threadInk),
+        labelText,
       ]
     } else if let url = URL(string: token), let found = context.reference(url, text: token) {
       inner = [Text(Image(icon: found.look.icon)).font(Typography.icon(14)).kettuTextColor(found.look.color)]
@@ -97,7 +108,7 @@ enum SentChips {
         chipText(unbroken(shown)).kettuTextColor(Palette.threadInk),
       ]
     }
-    let combined = BalancedReduce.reduce([pad] + inner + [pad]) { Text("\($0)\($1)") } ?? Text(verbatim: "")
+    let combined = BalancedReduce.reduce([pad] + inner + [pad]) { Text.kettuJoined($0, $1) } ?? Text(verbatim: "")
     return combined.markSentChip()
   }
 

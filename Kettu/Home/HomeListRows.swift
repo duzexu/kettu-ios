@@ -29,14 +29,11 @@ struct HomeProjectRow: View {
       HStack(spacing: 10) {
         icon.frame(width: HomeSize.mark, height: HomeSize.mark)
         item.name.font(Typography.scaled(17, relativeTo: .body)).foregroundStyle(Palette.ink)
-        if item.isPinned {
-          Image(icon: .pin).font(Typography.icon(12)).foregroundStyle(Palette.faint).accessibilityLabel("Pinned")
-        }
         if let place {
           Text(verbatim: place).font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.faint)
         }
         Spacer(minLength: 8)
-        if !open { HomeRowEndView(end) }
+        if !open { observingReads { HomeRowEndView(end) } }
         Image(icon: .chevronRight)
           .font(Typography.icon(13)).foregroundStyle(Palette.faint)
           .rotationEffect(.degrees(open ? 90 : 0))
@@ -85,7 +82,8 @@ struct HomeProjectRow: View {
     if item.treeWaitingCount > 0 { return .waits }
     if item.treeRunningCount > 0 { return .runs(live: host.state.isConnected, step: nil) }
     if item.hasUnread { return .unread }
-    return item.nodes.isEmpty || item.updatedAt == 0 ? .none : .time(RelativeTime.brief(item.updatedAt))
+    return item.nodes.isEmpty || item.updatedAt == 0
+      ? .none : .time(RelativeTime.brief(host.clock.local(item.updatedAt)))
   }
 }
 
@@ -93,33 +91,72 @@ struct HomeProjectRow: View {
 struct HomeNodeRow: View {
   let node: HomeNode
   let run: RunLine?
+  var runs: RunLines? = nil
   var place = HomeNodePlace.project
   /// In a list of several computers' rows, the one it is on.
   var computer: String?
   var selected = false
+  var isChildSelected: (HomeChild) -> Bool = { _ in false }
   @EnvironmentObject private var app: AppModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var host: HostModel { node.host }
 
   var body: some View {
-    observingProperties([host.$state]) { nodeRows }
+    observingProperties([host.$state, app.folds.changes]) { observingReads { nodeRows } }
   }
 
   @ViewBuilder private var nodeRows: some View {
+    let children = node.children
+    let hasChildren = !children.isEmpty
+    let expanded = hasChildren && app.folds.isOpen(node)
+    let swarmMembers = node.session.map { host.swarmSidebarMembers(for: $0) } ?? []
+    let hasInteractive = hasChildren || (node.session != nil && !node.allSubagents.isEmpty)
+    let rowSelected = selected || (hasChildren && !expanded && children.contains(where: isChildSelected))
+    let metrics = SessionTreeMetrics.home(place)
+    let toggle: (() -> Void)? =
+      hasChildren
+      ? {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+          app.folds.set(node, open: !expanded)
+        }
+      }
+      : nil
+
     Group {
       switch node.kind {
       case .session(let summary):
-        HomeSessionRow(host: host, summary: summary, hasKids: !node.children.isEmpty) { label }
-          .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
+        HomeSessionRow(host: host, summary: summary, hasKids: hasChildren, holdsButtons: hasInteractive) {
+          label(
+            childrenCount: children.count,
+            childrenOpen: expanded,
+            toggleChildren: toggle,
+            rolledUp: !expanded,
+            selected: rowSelected,
+            stub: expanded && swarmMembers.isEmpty,
+            metrics: metrics
+          )
+        }
+        .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
       case .task(let task):
-        HomeTaskRow(host: host, task: task) { label }
-          .dustAnchor(key: DustKey.task(hostId: host.id, taskId: task.id), background: Palette.app)
+        HomeTaskRow(host: host, task: task, holdsButtons: hasChildren) {
+          label(
+            childrenCount: children.count,
+            childrenOpen: expanded,
+            toggleChildren: toggle,
+            rolledUp: !expanded,
+            selected: rowSelected,
+            stub: expanded,
+            metrics: metrics
+          )
+        }
+        .dustAnchor(key: DustKey.task(hostId: host.id, taskId: task.id), background: Palette.app)
       }
     }
     .plainRow()
     if let summary = node.session {
-      observingReads {
-        ForEach(host.swarmSidebarMembers(for: summary)) { member in
+      ForEach(swarmMembers) { member in
+        observingReads {
           SwarmSessionMemberRow(
             member: member,
             selected: member.sessionId.map { app.selection == SessionRef(hostId: host.id, sessionId: $0) } ?? false,
@@ -131,11 +168,44 @@ struct HomeNodeRow: View {
         }
       }
     }
+    if expanded {
+      ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+        observingReads {
+          HomeChildRow(
+            node: node,
+            child: child,
+            place: SessionTreePlace(children, index),
+            metrics: metrics,
+            run: child.session.flatMap { runs?.line(host, $0) },
+            selected: isChildSelected(child)
+          )
+          .plainRow()
+        }
+      }
+    }
   }
 
-  private var label: some View {
-    HomeNodeLabel(node: node, run: run, place: place, computer: computer)
-      .homeRow(leading: place.leading, dim: host.isOffline, selected: selected)
+  private func label(
+    childrenCount: Int,
+    childrenOpen: Bool,
+    toggleChildren: (() -> Void)?,
+    rolledUp: Bool,
+    selected: Bool,
+    stub: Bool,
+    metrics: SessionTreeMetrics
+  ) -> some View {
+    HomeNodeLabel(
+      node: node,
+      run: run,
+      place: place,
+      computer: computer,
+      childrenCount: childrenCount,
+      childrenOpen: childrenOpen,
+      toggleChildren: toggleChildren,
+      rolledUp: rolledUp
+    )
+    .homeRow(leading: place.leading, dim: host.isOffline, selected: selected)
+    .sessionTreeStub(stub, metrics: metrics)
   }
 }
 
@@ -163,12 +233,18 @@ struct HomeNodeLabel: View {
   let run: RunLine?
   var place = HomeNodePlace.project
   var computer: String?
+  /// How many sub-agents run, which a tap lists; not where the whole row picks the session.
+  var counts = true
+  var childrenCount = 0
+  var childrenOpen = false
+  var toggleChildren: (() -> Void)? = nil
+  var rolledUp = true
 
   private var host: HostModel { node.host }
   private var top: Bool { place == .top }
 
   var body: some View {
-    observingProperties([host.$state]) { nodeLabel }
+    observingProperties([host.$state]) { observingReads { nodeLabel } }
   }
 
   @ViewBuilder private var nodeLabel: some View {
@@ -187,7 +263,22 @@ struct HomeNodeLabel: View {
         }
       }
       Spacer(minLength: 8)
-      HomeRowEndView(HomeRowEnd.of(node, run: run))
+      if place == .project && node.effectivePinScope == .project {
+        Image(icon: .pin).font(Typography.icon(12)).foregroundStyle(Palette.faint)
+          .accessibilityLabel("Pinned")
+      }
+      if counts, let session = node.session {
+        SubagentBadge(host: host, session: session, subagents: node.allSubagents).fixedSize()
+      }
+      if counts, childrenCount > 0, let toggleChildren {
+        SessionTreeToggle(
+          count: childrenCount,
+          open: childrenOpen,
+          isTask: node.isTask,
+          toggle: toggleChildren
+        )
+      }
+      HomeRowEndView(HomeRowEnd.of(node, run: run, rolledUp: rolledUp))
     }
   }
 
@@ -322,7 +413,20 @@ struct HomeNoComputer: View {
   @EnvironmentObject private var app: AppModel
 
   var body: some View {
+    // At the largest text sizes, under the notice, the page is taller than the screen.
+    GeometryReader { proxy in
+      FittingScrollView {
+        page.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+      }
+    }
+    .background(Palette.app)
+  }
+
+  private var page: some View {
     VStack(spacing: 0) {
+      if let issue = app.knownHostsIssue {
+        KnownHostsNotice(issue: issue).padding(.horizontal, -28).padding(.bottom, 24)
+      }
       FoxMark(size: 60, relativeTo: .largeTitle)
       Text("Connect your computer").font(Typography.scaled(20, .semibold, relativeTo: .title3))
         .foregroundStyle(Palette.ink).padding(.top, 16)
@@ -341,8 +445,6 @@ struct HomeNoComputer: View {
         .buttonStyle(.plain).frame(minHeight: 44).padding(.top, 6)
     }
     .padding(.horizontal, 44)
-    .frame(maxWidth: 480, maxHeight: .infinity)
-    .frame(maxWidth: .infinity)
-    .background(Palette.app)
+    .frame(maxWidth: 480)
   }
 }

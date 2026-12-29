@@ -91,7 +91,7 @@ struct MarketPublicPublisherPage: View {
     }
     .deskForm()
     .kettuListMargin(.top, -10)
-    .navigationTitle(Text(verbatim: ""))
+    .kettuNavigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
     .kettuTrailingIcon {
       if let shareURL = publicURL {

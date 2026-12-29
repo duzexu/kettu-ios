@@ -172,7 +172,10 @@ struct BotTasksView: View {
       }
       .buttonStyle(.plain)
       if let ask, let session = target.chatSessionId {
-        answers(ask, asks.answerer(host, session, entryId: target.entryId))
+        let whole = ask.isWholeInHeadline(folder: request.projectPath)
+        answers(ask, asks.answerer(host, session, entryId: target.entryId), allows: whole) {
+          openChat(target.chatId)
+        }
         if let failure = asks.failure(host, session, entryId: target.entryId) {
           Text(verbatim: failure).foregroundStyle(Palette.danger)
         }
@@ -189,8 +192,12 @@ struct BotTasksView: View {
   }
 
   /// Deny, then what allows, then the rest; the answers of the chat's own request.
-  @ViewBuilder private func answers(_ ask: OpenRequest, _ answerer: RequestAnswerer) -> some View {
-    let all = ask.answers(answerer)
+  /// Where the card does not show all it would allow, only Deny is here, with the way to the chat
+  /// that does.
+  @ViewBuilder private func answers(
+    _ ask: OpenRequest, _ answerer: RequestAnswerer, allows: Bool = true, review: @escaping () -> Void = {}
+  ) -> some View {
+    let all = ask.answers(answerer).filter { allows || $0.role == .decline }
     let order =
       all.filter { $0.role == .decline } + all.filter { $0.role == .main }
       + all.filter { $0.role != .decline && $0.role != .main }
@@ -199,6 +206,9 @@ struct BotTasksView: View {
         Button(action: answer.action) { answer.title }
           .buttonStyle(BotAnswerStyle(role: answer.role))
           .kettuFlowItem()
+      }
+      if !allows {
+        Button("Review", action: review).buttonStyle(.secondary(.small)).kettuFlowItem()
       }
     }
     .disabled(!online)
@@ -217,11 +227,19 @@ struct BotTasksView: View {
       $0.id == ask.id || $0.id == ask.entryId
     }
     return BotWaitCard {
-      BotRowTile(raised: true) { Image(icon: ask.ssh != nil ? .server : .folder).font(Typography.icon(17)) }
+      BotRowTile(raised: true) {
+        if let handoff = ask.handoff {
+          BotHandoffMark(handoff: handoff, host: host, size: 22)
+        } else {
+          Image(icon: ask.ssh != nil ? .server : .folder).font(Typography.icon(17))
+        }
+      }
     } content: {
-      waitTitle(ask.ssh?.alias ?? ask.projectName ?? ask.hostName)
+      waitTitle(ask.handoff?.name ?? ask.ssh?.alias ?? ask.projectName ?? ask.hostName)
       Group {
-        if let ssh = ask.ssh {
+        if let handoff = ask.handoff {
+          Text("Wants to hand it work: \(VisibleText.marked(handoff.text))").lineLimit(4)
+        } else if let ssh = ask.ssh {
           Text("Wants SSH from \(ask.hostName): \(BotV2Labels.sshLevelTitle(ssh.level))")
         } else if ask.registerProjectOnly {
           Text("Wants to add this folder on \(ask.hostName) as a project")
@@ -247,7 +265,7 @@ struct BotTasksView: View {
       BotRowTile(raised: true) { Image(icon: .reply).font(Typography.icon(17)) }
     } content: {
       waitTitle(wait.chatTitle.isEmpty ? String(localized: "Group reply") : wait.chatTitle)
-      Text("A reply waits for your OK · \(BotV2Labels.relativeTime(wait.createdAt))")
+      Text("A reply waits for your OK · \(BotV2Labels.relativeTime(host.clock.local(wait.createdAt)))")
       Button("Review") { openChat(wait.chatId) }
         .buttonStyle(.secondary(.small))
         .padding(.top, 5)
@@ -265,7 +283,7 @@ struct BotTasksView: View {
   /// A request lets go of its place after half an hour without an answer.
   private func minutesLeft(_ request: BotRequest) -> Int? {
     guard request.status == .waitingUser, let since = request.askedAt ?? request.waitingUserSince else { return nil }
-    let left = 30 - (Date.now.timeIntervalSince1970 - since / 1000) / 60
+    let left = 30 - (host.clock.hostMs() - since) / 1000 / 60
     return left > 0 ? Int(left.rounded(.up)) : nil
   }
 
@@ -326,7 +344,7 @@ struct BotTasksView: View {
   private func workingLine(_ request: BotRequest) -> String {
     var parts = [String(localized: "Working")]
     if let since = request.startedAt {
-      let minutes = Int((Date.now.timeIntervalSince1970 - since / 1000) / 60)
+      let minutes = Int((host.clock.hostMs() - since) / 1000 / 60)
       if minutes > 0 { parts = [String(localized: "Working · \(BotV2Labels.durationText(Double(minutes) * 60_000))")] }
     }
     parts.append(request.place(bot: bot, home: host))
@@ -348,7 +366,9 @@ struct BotTasksView: View {
     } lines: {
       HStack(spacing: 6) {
         DotMatrix(phase: .chase, size: 11, tint: Palette.fox)
-        Text("With \(other?.name ?? handoff.toBotId) · \(BotV2Labels.relativeTime(handoff.createdAt))").lineLimit(1)
+        Text(
+          "With \(other?.name ?? handoff.toBotId) · \(BotV2Labels.relativeTime(host.clock.local(handoff.createdAt)))"
+        ).lineLimit(1)
       }
     }
     .botRow()
@@ -437,7 +457,7 @@ struct BotTasksView: View {
     let away = String(localized: "\(request.targetHostName) is offline")
     guard let since = request.waitingSince else { return away }
     // Waiting work is let go of after a day.
-    let hours = 24 - (Date.now.timeIntervalSince1970 - since / 1000) / 3600
+    let hours = 24 - (host.clock.hostMs() - since) / 1000 / 3600
     return hours > 0 ? "\(away) · \(String(localized: "\(Int(hours.rounded(.up))) h left"))" : away
   }
 
@@ -626,23 +646,13 @@ private struct BotNotDoneStatusDot: View {
 }
 
 @MainActor
-private func botChatDisplayTitle(_ chat: BotChat, host: HostModel) -> String {
-  if let chTitle = chat.channel?.chatTitle, !chTitle.isEmpty { return chTitle }
-  if !chat.title.isEmpty { return chat.title }
-  if let sid = chat.sessionId, let summaryTitle = host.summary(sid)?.title, !summaryTitle.isEmpty {
-    return summaryTitle
-  }
-  return chat.kind == .main ? String(localized: "Main chat") : String(localized: "New chat")
-}
-
-@MainActor
 func resolveDoneChatOrigin(for req: BotRequest, bot: BotView, host: HostModel) -> (id: String, title: String) {
   let source = req.source
   if source.kind == .channel {
     if let chat = bot.allChats.first(where: {
       $0.channel?.channelKey == source.channelKey && $0.channel?.chatId == source.chatId
     }) {
-      return (chat.id, botChatDisplayTitle(chat, host: host))
+      return (chat.id, BotDisplay.chatTitle(chat, bot: bot, on: host))
     }
     let title = source.channelTitle?.isEmpty == false ? source.channelTitle! : String(localized: "Channel")
     return ("channel:\(source.channelKey ?? title)", title)
@@ -660,10 +670,10 @@ func resolveDoneChatOrigin(for req: BotRequest, bot: BotView, host: HostModel) -
     return ("mention", String(localized: "Mentioned"))
   }
   if let sid = source.sessionId, let chat = bot.chat(forSessionId: sid) {
-    return (chat.id, botChatDisplayTitle(chat, host: host))
+    return (chat.id, BotDisplay.chatTitle(chat, bot: bot, on: host))
   }
   if let def = bot.defaultChat {
-    return (def.id, botChatDisplayTitle(def, host: host))
+    return (def.id, BotDisplay.chatTitle(def, bot: bot, on: host))
   }
   return ("main", String(localized: "Main chat"))
 }
@@ -784,6 +794,7 @@ struct BotTaskDetailView: View {
   @State private var busyAction = false
   @State private var moveOpen = false
   @State private var failure: String?
+  @State private var answer = BotDeliveryAnswer()
 
   private var request: BotRequest? {
     host.botRequests.first { $0.id == requestId }
@@ -838,7 +849,7 @@ struct BotTaskDetailView: View {
               BotDeliveryDetailBlock(
                 delivery: delivery,
                 branch: req.branch,
-                busy: busyAction,
+                busy: busyAction || answer.busy,
                 disabled: !online,
                 onAction: { action in performDeliveryAction(req, action: action) }
               )
@@ -854,7 +865,7 @@ struct BotTaskDetailView: View {
           }
 
           Section("Progress") {
-            BotTaskProgressTimeline(request: req)
+            BotTaskProgressTimeline(request: req, clock: host.clock)
               .padding(.vertical, 4)
           }
 
@@ -871,7 +882,7 @@ struct BotTaskDetailView: View {
         .kettuAnchoredBottomBar {
           bottomActionBar(req)
         }
-        .kettuNavigationTitle(Text("Task details"), subtitle: bot.name)
+        .kettuNavigationTitle(Text("Task details"), subtitle: bot.name, ground: Palette.desk)
         .navigationBarTitleDisplayMode(.inline)
         .drawer(isPresented: $moveOpen) {
           BotMoveRequestDrawer(host: host, bot: bot, request: req) { _ in }
@@ -881,6 +892,7 @@ struct BotTaskDetailView: View {
       }
     }
     .failureAlert($failure)
+    .deliveryAnswer(answer, delivery: request?.delivery)
   }
 
   @ViewBuilder
@@ -998,15 +1010,13 @@ struct BotTaskDetailView: View {
   }
 
   private func performDeliveryAction(_ req: BotRequest, action: BotDeliveryAction) {
-    busyAction = true
-    Task {
-      defer { busyAction = false }
-      do {
-        _ = try await host.botDeliveryAction(requestId: req.id, action: action)
-      } catch {
-        failure = host.words(for: error)
-      }
-    }
+    let summary = req.delivery?.summary ?? ""
+    answer.send(
+      action,
+      on: .init(
+        requestId: req.id, sessionId: req.sessionId, branch: req.branch,
+        summary: summary.isEmpty ? req.shownTitle : summary),
+      host: host, target: req.targetHostId.flatMap { app.host($0) } ?? (req.targetHostId == nil ? host : nil))
   }
 
   private func copyAsMySession(targetHost: HostModel, sessionId: String) {
@@ -1064,6 +1074,7 @@ struct BotTaskDetailView: View {
 /// 5-step Desktop Progress timeline (`Received → Worktree → Work → Self-check → Deliver`).
 private struct BotTaskProgressTimeline: View {
   let request: BotRequest
+  let clock: HostClock
 
   private enum StepState {
     case done, active, failed, pending
@@ -1110,9 +1121,13 @@ private struct BotTaskProgressTimeline: View {
 
     let deliveryState: StepState =
       if let d = request.delivery {
-        if d.steps.contains(where: { $0.state == .failed }) {
+        if d.isPassed {
+          .done
+        } else if d.triaging == true {
+          .active
+        } else if d.steps.contains(where: { $0.state == .failed }) {
           .failed
-        } else if d.steps.contains(where: { $0.state == .running }) || d.awaitsChoice || d.isUnfinished {
+        } else if d.steps.contains(where: { $0.state == .running }) || d.waits {
           .active
         } else if request.status == .delivered
           && (d.choice != nil || d.empty == true || d.steps.allSatisfy { $0.state == .done })
@@ -1137,7 +1152,7 @@ private struct BotTaskProgressTimeline: View {
     return [
       Step(
         id: "received", title: "Received",
-        detail: request.createdAt > 0 ? BotV2Labels.relativeTime(request.createdAt) : nil,
+        detail: request.createdAt > 0 ? BotV2Labels.relativeTime(clock.local(request.createdAt)) : nil,
         state: receivedState
       ),
       Step(
@@ -1157,30 +1172,32 @@ private struct BotTaskProgressTimeline: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-        HStack(alignment: .top, spacing: 10) {
-          VStack(spacing: 0) {
-            stepGlyph(step.state)
-              .frame(width: 18, height: 18)
-            if index + 1 < steps.count {
-              Rectangle()
-                .fill(step.state == .done ? Palette.online.opacity(0.45) : Palette.line)
-                .frame(width: 1.5, height: 18)
+    observingReads {
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+          HStack(alignment: .top, spacing: 10) {
+            VStack(spacing: 0) {
+              stepGlyph(step.state)
+                .frame(width: 18, height: 18)
+              if index + 1 < steps.count {
+                Rectangle()
+                  .fill(step.state == .done ? Palette.online.opacity(0.45) : Palette.line)
+                  .frame(width: 1.5, height: 18)
+              }
             }
-          }
-          VStack(alignment: .leading, spacing: 1.5) {
-            Text(step.title)
-              .font(Typography.scaled(13.5, step.state == .active ? .semibold : .medium, relativeTo: .footnote))
-              .foregroundStyle(step.state == .pending ? Palette.ink3 : Palette.ink)
-            if let detail = step.detail, !detail.isEmpty {
-              Text(verbatim: detail)
-                .font(Typography.scaled(11.5, relativeTo: .caption2))
-                .foregroundStyle(Palette.ink3)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1.5) {
+              Text(step.title)
+                .font(Typography.scaled(13.5, step.state == .active ? .semibold : .medium, relativeTo: .footnote))
+                .foregroundStyle(step.state == .pending ? Palette.ink3 : Palette.ink)
+              if let detail = step.detail, !detail.isEmpty {
+                Text(verbatim: detail)
+                  .font(Typography.scaled(11.5, relativeTo: .caption2))
+                  .foregroundStyle(Palette.ink3)
+                  .lineLimit(1)
+              }
             }
+            Spacer(minLength: 0)
           }
-          Spacer(minLength: 0)
         }
       }
     }
@@ -1358,8 +1375,16 @@ struct BotDeliveryDetailBlock: View {
         Text("No file changes to deliver.")
           .font(Typography.scaled(12.5, relativeTo: .caption))
           .foregroundStyle(Palette.ink3)
+      } else if delivery.choice == .discard {
+        Text(delivery.cleanedAt == nil ? "Discarded · worktree kept" : "Discarded · worktree cleaned up")
+          .font(Typography.scaled(12.5, relativeTo: .caption))
+          .foregroundStyle(Palette.ink3)
       } else if delivery.cleanedAt != nil {
         Text("Worktree cleaned up.")
+          .font(Typography.scaled(12.5, relativeTo: .caption))
+          .foregroundStyle(Palette.ink3)
+      } else if delivery.isPassed {
+        Text("Continued in chat")
           .font(Typography.scaled(12.5, relativeTo: .caption))
           .foregroundStyle(Palette.ink3)
       } else if delivery.isUnfinished {
@@ -1378,9 +1403,11 @@ struct BotDeliveryDetailBlock: View {
         }
       } else if delivery.awaitsChoice {
         HStack(spacing: 8) {
-          Button("Push & PR") { onAction(.pushPr) }
-            .buttonStyle(.secondary(.regular, fill: true))
-            .disabled(busy || disabled)
+          if !delivery.hasPr {
+            Button("Push & PR") { onAction(.pushPr) }
+              .buttonStyle(.secondary(.regular, fill: true))
+              .disabled(busy || disabled)
+          }
           Button("Merge") { onAction(.merge) }
             .buttonStyle(.secondary(.regular, fill: true))
             .disabled(busy || disabled)
@@ -1392,7 +1419,7 @@ struct BotDeliveryDetailBlock: View {
         Button("Hold before merging") { onAction(.hold) }
           .buttonStyle(.secondary(.regular, fill: true))
           .disabled(busy || disabled)
-      } else if delivery.held == true {
+      } else if delivery.isHeld {
         HStack(spacing: 8) {
           Text("Held before merging")
             .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
@@ -1408,9 +1435,7 @@ struct BotDeliveryDetailBlock: View {
         Text(
           choice == .merge
             ? String(localized: "Merged into \(delivery.base ?? "base branch")")
-            : choice == .pushPr
-              ? String(localized: "Pushed branch for pull request")
-              : String(localized: "Changes discarded")
+            : String(localized: "Pushed branch for pull request")
         )
         .font(Typography.scaled(12.5, relativeTo: .caption))
         .foregroundStyle(Palette.ink3)

@@ -34,7 +34,7 @@ extension HomeRow {
       return .runs(live: running.host.state.isConnected, step: nil)
     }
     if !unread.isEmpty { return .unread }
-    return nodes.first.map { .time(RelativeTime.brief($0.updatedAt)) } ?? .none
+    return nodes.first.map { .time(RelativeTime.brief($0.host.clock.local($0.updatedAt))) } ?? .none
   }
 
   /// Its sessions that are done, which can be archived together: none that runs, waits or left
@@ -102,7 +102,7 @@ struct HomeBotWorkRow: View {
           }
           .lineLimit(1)
           Spacer(minLength: 8)
-          if !open { HomeRowEndView(row.end) }
+          if !open { observingReads { HomeRowEndView(row.end) } }
           Image(icon: .chevronRight)
             .font(Typography.icon(13)).foregroundStyle(Palette.faint)
             .rotationEffect(.degrees(open ? 90 : 0))
@@ -186,14 +186,15 @@ private struct BotWorkMenu: View {
 }
 
 extension AppModel {
-  /// Archives several sessions of a computer at once, with one Undo for all.
+  /// Archives several sessions of a computer at once, with one Undo for all (restoring any pins).
   func archive(_ host: HostModel, _ summaries: [SessionSummary]) {
+    let items = summaries.map { ($0.id, $0.effectivePinScope) }
     for summary in summaries {
       host.archive(summary.id)
       if selection == SessionRef(hostId: host.id, sessionId: summary.id) { selection = nil }
     }
     toast = Toast(message: String(localized: "Archived \(summaries.count) sessions")) {
-      for summary in summaries { host.unarchive(summary.id) }
+      for (id, pin) in items { host.unarchive(id, restorePin: pin) }
     }
   }
 

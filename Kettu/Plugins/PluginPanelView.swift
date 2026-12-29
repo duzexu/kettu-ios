@@ -427,6 +427,7 @@ struct PluginPanelView: View {
         detailGlassActionBar(actions)
       }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
   }
 
   private func detailGlassActionBar(_ actions: [PluginViewAction]) -> some View {

@@ -316,7 +316,7 @@ struct AddDevicePage: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
-    observingProperties([admin.$pairing, host.$info]) { addDeviceContent }
+    observingProperties([host.clock.measuredChanges, admin.$pairing, host.$info]) { addDeviceContent }
   }
 
   @ViewBuilder private var addDeviceContent: some View {
@@ -423,7 +423,7 @@ struct AddDevicePage: View {
           .hairlineCard(radius: 24)
         if let shortCode {
           Button {
-            UIPasteboard.general.string = shortCode
+            SensitiveClipboard.copy(shortCode)
             copiedCode = true
           } label: {
             Text(verbatim: shortCode)
@@ -436,10 +436,11 @@ struct AddDevicePage: View {
           .padding(.top, 20)
         }
         TimelineView(.periodic(from: .now, by: 1)) { context in
-          let left = max(0, Int((expiresAt / 1000) - context.date.timeIntervalSince1970))
+          let left = Int(host.clock.secondsLeft(until: expiresAt, at: context.date))
           Text(
             copiedCode
-              ? "Copied" : "Works once, for \(KettuTimeText.minuteSecond(Double(left))) more"
+              ? "Copied · clears in 60s"
+              : "Works once, for \(KettuTimeText.minuteSecond(Double(left))) more"
           )
           .monospacedDigit()
         }

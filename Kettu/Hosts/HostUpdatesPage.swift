@@ -83,7 +83,7 @@ struct HostUpdatesPage: View {
         KettuLabeledContent {
           if let checked = checkedAt {
             Text(
-              "Checked \(Date(timeIntervalSince1970: checked / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
+              "Checked \(Date(timeIntervalSince1970: host.clock.local(checked) / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
             )
           }
         } label: {
@@ -596,7 +596,9 @@ struct HostUpdatesPage: View {
         Text("Kettu \(status.current) is up to date"),
         status.updatedFrom.map { Text("Updated from \($0)") }
           ?? checkedAt.map {
-            Text("Checked \(Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named)))")
+            Text(
+              "Checked \(Date(timeIntervalSince1970: host.clock.local($0) / 1000).formatted(.relative(presentation: .named)))"
+            )
           } ?? Text("Not checked yet"))
     case .error(let message):
       VStack(alignment: .leading, spacing: 10) {

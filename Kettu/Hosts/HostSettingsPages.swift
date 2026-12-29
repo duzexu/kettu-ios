@@ -11,7 +11,9 @@ struct UsageSettingsPage: View {
   @State private var failure: String?
 
   var body: some View {
-    observingProperties([host.$agents, host.$info, host.$state, host.admin.$settings]) { observedContent }
+    observingProperties([host.clock.measuredChanges, host.$agents, host.$info, host.$state, host.admin.$settings]) {
+      observedContent
+    }
   }
 
   @ViewBuilder private var observedContent: some View {
@@ -115,7 +117,7 @@ struct UsageSettingsPage: View {
       }
     }
     if let synced = log.syncedAt {
-      let ago = Date(timeIntervalSince1970: synced / 1000).formatted(.relative(presentation: .named))
+      let ago = Date(timeIntervalSince1970: host.clock.local(synced) / 1000).formatted(.relative(presentation: .named))
       facts.append(String(localized: "synced \(ago)"))
     }
     return facts.joined(separator: " · ")

@@ -449,7 +449,9 @@ struct BotMemoryEntryView: View {
   }
 
   var body: some View {
-    observingProperties([memory.$overview, memory.$layers, memory.$singleEntries, host.$agents, host.$state]) {
+    observingProperties([
+      memory.$overview, memory.$layers, memory.$singleEntries, host.$agents, host.$state, host.clock.measuredChanges,
+    ]) {
       entryContent
     }
   }
@@ -614,7 +616,8 @@ struct BotMemoryEntryView: View {
   }
 
   private func byline(_ entry: MemoryEntry) -> some View {
-    let when = Date(timeIntervalSince1970: entry.updatedAt / 1000).formatted(.relative(presentation: .named))
+    let when = Date(timeIntervalSince1970: host.clock.local(entry.updatedAt) / 1000).formatted(
+      .relative(presentation: .named))
     return HStack(spacing: 5) {
       if let agentId = entry.source.agentId {
         AgentMark(agentId, size: 12)

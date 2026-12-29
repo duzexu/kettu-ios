@@ -5,13 +5,23 @@ import SwiftUI
 /// Restore puts it back. Nothing is deleted for good from the phone; the host removes it once its
 /// 30 days are over.
 struct RecentlyDeletedView: View {
-  @ObservedObject var model: ArtifactsModel
-  let hosts: [HostModel]
+  let hostId: String?
   let scope: ArtifactsView.Scope?
 
   @EnvironmentObject private var app: AppModel
-  @State private var opened: ArtifactRef?
+  @StateObject private var model = ArtifactsModel()
   @State private var permanentDeleteTarget: (host: HostModel, artifact: ArtifactSummary)?
+
+  private var hosts: [HostModel] {
+    let candidates: [HostModel] =
+      switch scope {
+      case .project(let scopeHostId, _):
+        app.hosts.filter { $0.id == scopeHostId }
+      case nil:
+        hostId.flatMap(app.host).map { [$0] } ?? app.hosts
+      }
+    return candidates.filter { $0.state.isConnected }
+  }
 
   private func list(_ host: HostModel) -> [ArtifactSummary] {
     (model.deleted[host.id] ?? []).filter {
@@ -20,7 +30,9 @@ struct RecentlyDeletedView: View {
     }
   }
 
-  var body: some View {
+  var body: some View { observingReads { page } }
+
+  @ViewBuilder private var page: some View {
     let count = hosts.reduce(0) { $0 + list($1).count }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
@@ -38,7 +50,7 @@ struct RecentlyDeletedView: View {
                 SectionTitle(text: Text(verbatim: host.displayName), count: items.count) { EmptyView() }
               }
             }
-            ForEach(items) { row(host, $0) }
+            ForEach(items) { item in observingReads { row(host, item) } }
           }
         }
         Text("Deleted artifacts stay here for 30 days, then they and every version of them are removed for good.")
@@ -56,11 +68,6 @@ struct RecentlyDeletedView: View {
     .kettuHiddenTabBar()
     .kettuNavigationTitle(Text("Recently deleted"), subtitle: Text("\(count) artifacts"))
     .navigationBarTitleDisplayMode(.inline)
-    .kettuNavigationDestination(item: $opened) { ref in
-      observingReads {
-        if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id) }
-      }
-    }
     // The page below stops following while this one covers it.
     .task(id: hosts.map(\.id)) { await model.follow(hosts) }
     .alert(
@@ -82,10 +89,10 @@ struct RecentlyDeletedView: View {
   /// A deleted artifact (`.drow`): its kind's tile, faded, the title, its kind and version with the
   /// days it has left, and Restore.
   private func row(_ host: HostModel, _ artifact: ArtifactSummary) -> some View {
-    let days = Artifacts.daysLeft(deletedAt: artifact.deletedAt ?? 0, now: Date.now.timeIntervalSince1970 * 1000)
+    let days = Artifacts.daysLeft(deletedAt: artifact.deletedAt ?? 0, now: host.clock.hostMs())
     return HStack(spacing: 12) {
       Button {
-        opened = ArtifactRef(hostId: host.id, id: artifact.id)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
       } label: {
         HStack(spacing: 12) {
           Image(icon: artifact.kind.tileIcon)
@@ -122,7 +129,7 @@ struct RecentlyDeletedView: View {
     .padding(.vertical, 9)
     .contextMenu {
       Button {
-        opened = ArtifactRef(hostId: host.id, id: artifact.id)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
       } label: {
         Label {
           Text("Open")

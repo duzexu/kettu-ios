@@ -72,7 +72,7 @@ enum InboxCopy {
     case .memory:
       return (String(localized: "Memory"), .wait)
     case .control:
-      return (String(localized: "Control"), .wait)
+      return (KettuTextResource("Remote control: Control", defaultValue: "Control").string, .wait)
     case .hostRequest(let e):
       switch e.subject {
       case .site: return (String(localized: "Browser"), .wait)
@@ -106,11 +106,8 @@ enum InboxCopy {
     }
     switch ask {
     case .permission(let tool):
-      if tool.toolKind == .execute {
-        return InboxRequestFormatter.commandTitle(tool.rawInput ?? tool.title)
-      }
-      if !tool.title.isEmpty { return tool.title }
-      return PermissionSubject.of(tool, folder: item.folder)
+      if tool.toolKind == .execute { return AskedSubject(tool, folder: item.folder).line }
+      return tool.askedLine(folder: item.folder)
     case .decision(let entry):
       return entry.title.isEmpty ? String(localized: "Decision") : entry.title
     case .questions(let tool):
@@ -135,11 +132,11 @@ enum InboxCopy {
     case .botChange(let e):
       return e.bot.name
     case .botTargetAccess(let e):
-      return e.requestedProjectName ?? e.hostName
+      return e.handoff?.name ?? e.requestedProjectName ?? e.hostName
     case .botSshAccess(let e):
       return e.alias.isEmpty ? e.endpoint : e.alias
     case .sshExec(let e):
-      return InboxRequestFormatter.commandTitle(e.command)
+      return AskedSubject(command: e.command).line
     case .routineChange(let e):
       return e.routine.name
     default:

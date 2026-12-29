@@ -70,6 +70,7 @@ enum SshSessionCopy {
 private struct SshTargetListView: View {
   let targets: [SshEntryTarget]
   var collapseLimit: Int = 6
+  @Environment(\.openInPlace) private var openInPlace
   @State private var expanded = false
 
   private var shown: [SshEntryTarget] {
@@ -89,7 +90,7 @@ private struct SshTargetListView: View {
       }
       if targets.count > collapseLimit {
         Button {
-          withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+          openInPlace { expanded.toggle() }
         } label: {
           HStack(spacing: 4) {
             Image(icon: expanded ? .chevronDown : .chevronRight)
@@ -172,11 +173,12 @@ private struct SshWaitingPill: View {
   }
 }
 
-/// SSH 命令代码块：支持等宽展示、横向/纵向限高滚动与一键复制按钮。
+/// SSH 命令代码块：等宽展示，截断处有「…」并可「显示全部」，附一键复制按钮。
 private struct SshCommandBlock: View {
   let command: String
   var cwd: String?
-  var maxHeight: CGFloat = 140
+  var lines = 8
+  var gate: Binding<AskGate>?
   var onCopied: (() -> Void)?
   @State private var copied = false
 
@@ -184,15 +186,7 @@ private struct SshCommandBlock: View {
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
     VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .top, spacing: 8) {
-        FittingScrollView {
-          Text(verbatim: command)
-            .font(Typography.mono(13, relativeTo: .footnote))
-            .foregroundStyle(Palette.threadInk)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
-        }
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
+        AskCode(text: command, gate: gate, lines: lines, indent: 0).padding(.top, -7)
 
         Button(action: copyCommand) {
           Image(icon: copied ? .check : .copy)
@@ -405,7 +399,7 @@ struct SshAccessCard: View {
       SshAccessHeaderView(entry: entry, agentName: model.agentName, hostName: model.host.displayName)
 
       if !entry.reason.isEmpty {
-        Text(verbatim: entry.reason)
+        Text("The agent says: \(entry.reason)")
           .font(Typography.scaled(13.5, relativeTo: .footnote))
           .foregroundStyle(Palette.ink)
           .padding(.horizontal, 10)
@@ -428,7 +422,7 @@ struct SshAccessCard: View {
 
       if !answersInDock {
         if entry.expiresAt > 0 {
-          AutoDenyNote(expiresAt: entry.expiresAt)
+          AutoDenyNote(expiresAt: entry.expiresAt, clock: model.host.clock)
         }
 
         VStack(alignment: .leading, spacing: 6) {
@@ -529,6 +523,7 @@ private struct SshAccessHeaderView: View {
 struct SshAccessLine: View {
   let entry: SshAccessEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @State private var expanded = false
   @State private var revoking = false
   @State private var failure: String?
@@ -577,7 +572,7 @@ struct SshAccessLine: View {
       HStack(alignment: .center, spacing: 8) {
         Button {
           guard !entry.targets.isEmpty else { return }
-          withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
+          openInPlace { expanded.toggle() }
         } label: {
           HStack(spacing: 7) {
             Image(icon: isGrantedActiveOutcome ? .checkCircle : .xCircle)
@@ -711,6 +706,7 @@ struct SshExecApprovalCard: View {
   @Environment(\.answersInDock) private var answersInDock
   @State private var busy = false
   @State private var failure: String?
+  @State private var gate = AskGate()
 
   private var canaryEnabledBinding: Binding<Bool> {
     Binding(
@@ -735,7 +731,7 @@ struct SshExecApprovalCard: View {
     }
     if useCanary {
       let alias = canaryAliasBinding.wrappedValue
-      return String(localized: "Run canary on \(alias)")
+      return String(localized: "Run canary on \(VisibleText.marked(alias))")
     }
     return String(localized: "Run on all \(entry.targets.count) servers")
   }
@@ -752,7 +748,7 @@ struct SshExecApprovalCard: View {
         SshHighRiskBanner(matches: entry.highRiskMatches)
       }
 
-      SshCommandBlock(command: entry.command, cwd: entry.cwd) {
+      SshCommandBlock(command: entry.command, cwd: entry.cwd, gate: $gate) {
         model.flash(String(localized: "Command copied."))
       }
 
@@ -760,7 +756,7 @@ struct SshExecApprovalCard: View {
 
       if !answersInDock {
         if let expiresAt = entry.expiresAt, expiresAt > 0 {
-          AutoDenyNote(expiresAt: expiresAt)
+          AutoDenyNote(expiresAt: expiresAt, clock: model.host.clock)
         }
 
         if entry.supportsCanary {
@@ -801,6 +797,7 @@ struct SshExecApprovalCard: View {
   }
 
   private func answer(_ decision: SshExecDecision) {
+    if decision == .run, gate.openFirst() { return }
     busy = true
     let useCanary = entry.supportsCanary && model.requestDrafts.sshExecCanary(for: entry)
     let alias = model.requestDrafts.sshExecCanaryTarget(for: entry)
@@ -990,7 +987,7 @@ struct SshCanaryReviewCard: View {
 
       if !answersInDock {
         if let expiresAt = entry.expiresAt, expiresAt > 0 {
-          AutoDenyNote(expiresAt: expiresAt)
+          AutoDenyNote(expiresAt: expiresAt, clock: model.host.clock)
         }
 
         if failed {
@@ -1056,6 +1053,7 @@ struct SshCanaryReviewCard: View {
 /// 命令执行结算摘要行（`phase == .settled`），支持展开逐节点输出检查。
 struct SshExecSettledLine: View {
   let entry: SshExecEntry
+  @Environment(\.openInPlace) private var openInPlace
   @State private var expanded = false
 
   private var nodes: [SshExecNodeOutcome] { entry.outcome?.nodes ?? [] }
@@ -1103,7 +1101,7 @@ struct SshExecSettledLine: View {
     VStack(alignment: .leading, spacing: 6) {
       Button {
         guard !nodes.isEmpty else { return }
-        withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
+        openInPlace { expanded.toggle() }
       } label: {
         HStack(spacing: 7) {
           Image(icon: isOk ? .checkCircle : isPartialOrBroken ? .alert : .xCircle)
@@ -1366,7 +1364,7 @@ struct SshAccessDock<Trail: View>: View {
           }
 
           if !entry.reason.isEmpty {
-            Text(verbatim: entry.reason)
+            Text("The agent says: \(entry.reason)")
               .font(Typography.scaled(13, relativeTo: .footnote))
               .foregroundStyle(Palette.ink2)
               .fixedSize(horizontal: false, vertical: true)
@@ -1444,6 +1442,7 @@ struct SshExecDock<Trail: View>: View {
   let answerer: RequestAnswerer
   @ViewBuilder let trail: Trail
   @Binding var answered: Int
+  @State private var gate = AskGate()
 
   private var canaryEnabledBinding: Binding<Bool> {
     Binding(
@@ -1466,7 +1465,7 @@ struct SshExecDock<Trail: View>: View {
     }
     if useCanary {
       let alias = canaryAliasBinding.wrappedValue
-      return String(localized: "Run canary on \(alias)")
+      return String(localized: "Run canary on \(VisibleText.marked(alias))")
     }
     return String(localized: "Run on all \(entry.targets.count) servers")
   }
@@ -1495,7 +1494,9 @@ struct SshExecDock<Trail: View>: View {
             SshHighRiskBanner(matches: entry.highRiskMatches)
           }
 
-          SshCommandBlock(command: entry.command, cwd: entry.cwd, maxHeight: 110)
+          // The dock stays as requests are paged, so each command folds and is measured afresh.
+          SshCommandBlock(command: entry.command, cwd: entry.cwd, lines: 6, gate: $gate)
+            .id(entry.id)
 
           SshTargetListView(targets: entry.targets)
 
@@ -1533,6 +1534,7 @@ struct SshExecDock<Trail: View>: View {
   }
 
   private func submit(_ decision: SshExecDecision) {
+    if decision == .run, gate.openFirst() { return }
     answered += 1
     let useCanary = entry.supportsCanary && drafts.sshExecCanary(for: entry)
     let alias = drafts.sshExecCanaryTarget(for: entry)

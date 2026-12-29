@@ -42,6 +42,10 @@ struct ChangesPage: View {
     _model = State(initialValue: ChangesModel(host: session.host, projectPath: projectPath))
   }
 
+  private var gitDrawerOpen: Bool {
+    committing != nil || creatingPullRequest || switchingBranch
+  }
+
   private var host: HostModel { session.host }
 
   var body: some View {
@@ -76,11 +80,12 @@ struct ChangesPage: View {
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
-    .drawer(item: $committing) { CommitSheet(model: model, andPush: $0.andPush) }
-    .drawer(isPresented: $creatingPullRequest) { CreatePullRequestSheet(model: model) }
+    .drawer(item: $committing) { CommitSheet(model: model, andPush: $0.andPush).gitActionErrorAlert(model) }
+    .drawer(isPresented: $creatingPullRequest) { CreatePullRequestSheet(model: model).gitActionErrorAlert(model) }
     .drawer(isPresented: $switchingBranch) {
       observingReads {
         BranchSheet(model: model, sessionBranch: host.summaries[session.id]?.worktree?.branch)
+          .gitActionErrorAlert(model)
       }
     }
     .panelPage(Text("Changes"), subtitle: host.projectName(model.projectPath))
@@ -106,7 +111,8 @@ struct ChangesPage: View {
     .onDisappear { model.stopWatching() }
     .alert(
       "Couldn't do that",
-      isPresented: Binding(get: { model.actionError != nil }, set: { _ in model.actionError = nil })
+      isPresented: Binding(
+        get: { !gitDrawerOpen && model.actionError != nil }, set: { if !$0 { model.actionError = nil } })
     ) {
       Button("OK", role: .cancel) {}
     } message: {
@@ -197,7 +203,7 @@ struct ChangesPage: View {
   @ViewBuilder private func repository(_ status: GitStatus) -> some View {
     BranchCard(
       status: status, pullRequest: model.pullRequest, gh: model.gh, fetching: model.moving == .fetch,
-      offline: model.offline, readAt: model.readAt, switchBranch: { switchingBranch = true },
+      offline: model.offline, readAt: model.readAt, clock: host.clock, switchBranch: { switchingBranch = true },
       fetch: { model.move(.fetch) }
     )
     .padding(.horizontal, 16)
@@ -352,6 +358,7 @@ private struct BranchCard: View {
   let fetching: Bool
   let offline: Bool
   let readAt: Date?
+  let clock: HostClock
   let switchBranch: () -> Void
   let fetch: () -> Void
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -368,8 +375,10 @@ private struct BranchCard: View {
             }
             .font(Typography.scaled(16, .medium, relativeTo: .callout))
             .foregroundStyle(Palette.ink)
-            Text(verbatim: from).font(Typography.scaled(13, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
-              .lineLimit(1)
+            observingReads { Text(verbatim: from) }.font(Typography.scaled(13, relativeTo: .footnote)).foregroundStyle(
+              Palette.ink3
+            )
+            .lineLimit(1)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
@@ -413,7 +422,7 @@ private struct BranchCard: View {
       if offline, let readAt {
         String(localized: "read \(PickUpList.ago(readAt.timeIntervalSince1970 * 1000))")
       } else if let at = status.lastFetchedAt {
-        String(localized: "fetched \(PickUpList.ago(at))")
+        String(localized: "fetched \(PickUpList.ago(clock.local(at)))")
       } else if status.remote == nil {
         String(localized: "No remote")
       } else {
@@ -1076,5 +1085,20 @@ struct DiffCounts: View {
     .fixedSize()
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text("\(insertions) added, \(deletions) removed"))
+  }
+}
+
+extension View {
+  /// Presents `ChangesModel.actionError` on an open Git drawer so SwiftUI does not dismiss the
+  /// drawer to show the Changes page's alert.
+  fileprivate func gitActionErrorAlert(_ model: ChangesModel) -> some View {
+    alert(
+      "Couldn't do that",
+      isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(model.actionError ?? "")
+    }
   }
 }

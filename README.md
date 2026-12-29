@@ -86,7 +86,7 @@ Kettu for iOS & iPadOS is free and open source. Everything on your own local net
 
 ## Development
 
-Building from source requires **Xcode 26+**. The app, share extension and notification service extension target **iOS 15.0** or later. The widget extension requires **iOS 17.0** or later. See [docs/development.md](./docs/development.md) for full setup, simulator pairing, asset generators, and TestFlight release instructions, and [docs/performance.md](./docs/performance.md) for session benchmarks.
+Building from source requires **Xcode 26+**. The app, share extension, notification service extension and local Swift package target **iOS 15.0** or later. The widget extension requires **iOS 17.0** or later. Control widgets require **iOS 18.0** or later. See [docs/development.md](./docs/development.md) for full setup, simulator pairing, asset generators, and TestFlight release instructions, and [docs/performance.md](./docs/performance.md) for session benchmarks.
 
 For iOS 15–17 maintenance, see the [compatibility rules](./docs/ios15/strategy.md), [upstream update plan](./docs/ios15/plan.md) and [control reference](./docs/ios15/controls.md) in Chinese.
 

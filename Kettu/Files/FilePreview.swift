@@ -105,6 +105,7 @@ struct FilePreview: View {
             .padding(.bottom, 12)
         }
       }
+      .ignoresSafeArea(.keyboard, edges: .bottom)
       .panelPage(Text(verbatim: FilePath.name(target.path)), subtitle: folderLine, gradient: false)
       .kettuTrailingItems(spaced: true) {
         if blocks != nil { viewPicker }
@@ -234,7 +235,7 @@ struct FilePreview: View {
             .environment(\.openFileLink, OpenFileLinkAction { url in openPreviewLink(url) })
             let facts = facts(code, changes, size: size)
             facts.dropFirst().reduce(facts[0]) { line, fact in
-              Text("\(line)\(Text(verbatim: "  ·  ").kettuTertiaryText())\(fact)")
+              Text.kettuJoined(line, Text(verbatim: "  ·  ").kettuTertiaryText(), fact)
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -245,8 +246,6 @@ struct FilePreview: View {
           .padding(.top, 8)
           .padding(.bottom, 84)
         }
-        // Text scrolled under the bar would show through its title.
-        .kettuScrollEdgeHardTop()
       } else {
         CodeView(code: code, marked: target.line, changes: changes, facts: facts(code, changes, size: size))
           .kettuBottomPadding(64)
@@ -367,7 +366,11 @@ struct FilePreview: View {
         self.editable = editable
         self.fileSize = size
         await rerender(text: text, size: size)
-        if target.editOnOpen, !openedInitialEdit, editable, !isOffline, size <= FileWriteLimits.limit(for: path) {
+        // A file left with unsaved edits opens in the editor again, which shows them.
+        let unsaved = host.unsavedFileDraft(projectPath, path: path, current: text) != nil
+        if target.editOnOpen || unsaved, !openedInitialEdit, editable,
+          !isOffline, size <= FileWriteLimits.limit(for: path)
+        {
           openedInitialEdit = true
           editing = true
         }
@@ -410,11 +413,20 @@ struct FilePreview: View {
             size: media.size, openViewer: false)
         }
       case .binary(_, let size):
-        if FilePath.isDocument(path),
-          let url = await fetchRawToTemp()
-        {
-          downloadedFile = url
-          state = .quickLook(url, size: size)
+        if FilePath.isDocument(path) {
+          do {
+            let url = try await host.client.downloadFileToTemp(path: target.path, projectPath: projectPath).url
+            downloadedFile = url
+            state = .quickLook(url, size: size)
+          } catch let error as HostRequestError where error.unknownMethod {
+            state = .failed(host.words(for: error) ?? error.localizedDescription)
+          } catch {
+            state = .downloadable(
+              icon: .pdf,
+              title: Text(verbatim: FilePath.name(path)),
+              detail: Text("\(Self.bytes(size)) · Download to preview or open in another app."),
+              size: size, openViewer: false)
+          }
         } else {
           state = .downloadable(
             icon: .file,
@@ -438,7 +450,7 @@ struct FilePreview: View {
           size: nil, openViewer: false)
       }
     } catch {
-      state = .failed(error.localizedDescription)
+      state = .failed(host.words(for: error) ?? error.localizedDescription)
     }
   }
 
@@ -491,7 +503,7 @@ struct FilePreview: View {
       downloadedFile = downloaded.url
       sharingFile = SharedFileItem(url: downloaded.url, name: downloaded.name)
     } catch {
-      downloadError = error.localizedDescription
+      downloadError = host.words(for: error) ?? error.localizedDescription
     }
   }
 

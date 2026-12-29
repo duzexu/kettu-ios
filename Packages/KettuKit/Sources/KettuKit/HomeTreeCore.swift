@@ -30,13 +30,22 @@ public struct HomeChild: Identifiable, Equatable, Sendable {
   public let level: Int
   /// Its session's sub-agents, oldest first.
   public var subagents: [SessionSummary] = []
+  /// Those and the sub-agents they started in turn, which the row's count and its list show.
+  public var allSubagents: [SessionSummary] = []
   /// The conversation whose suggestion card started the task, which hangs first under it.
   public var startedHere = false
 
-  public init(kind: Kind, level: Int, subagents: [SessionSummary] = [], startedHere: Bool = false) {
+  public init(
+    kind: Kind,
+    level: Int,
+    subagents: [SessionSummary] = [],
+    allSubagents: [SessionSummary]? = nil,
+    startedHere: Bool = false
+  ) {
     self.kind = kind
     self.level = level
     self.subagents = subagents
+    self.allSubagents = allSubagents ?? subagents
     self.startedHere = startedHere
   }
 
@@ -65,7 +74,7 @@ public struct HomeChild: Identifiable, Equatable, Sendable {
   /// The session whose request its row shows: its own, else one of its sub-agents'.
   public var asking: SessionSummary? {
     if let session, session.waits { return session }
-    return subagents.first(where: \.waits)
+    return allSubagents.first(where: \.waits)
   }
 
   /// Its session or one of its sub-agents asks a permission, a question or a plan.
@@ -78,7 +87,14 @@ public struct HomeChild: Identifiable, Equatable, Sendable {
       case .session(let summary): summary.working
       case .step(let step, _): step.state == .running
       }
-    return own || subagents.contains(where: \.working)
+    return own || allSubagents.contains(where: \.working)
+  }
+
+  public var updatedAt: Double {
+    switch kind {
+    case .session(let summary): summary.updatedAt
+    case .step(let step, let session): session?.updatedAt ?? step.endedAt ?? step.startedAt ?? 0
+    }
   }
 
   public var agentId: String? {
@@ -102,6 +118,8 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
   public let children: [HomeChild]
   /// A session's own sub-agents, oldest first; a task has none of its own.
   public var subagents: [SessionSummary]
+  /// Those and the sub-agents they started in turn, which the row's count and its list show.
+  public var allSubagents: [SessionSummary]
   /// True when a `.task` node belongs to "No project" (started from a scratch session or running
   /// in a scratch directory outside any registered project).
   public var taskScratch: Bool
@@ -110,11 +128,13 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
     kind: Kind,
     children: [HomeChild],
     subagents: [SessionSummary] = [],
+    allSubagents: [SessionSummary]? = nil,
     taskScratch: Bool = false
   ) {
     self.kind = kind
     self.children = children
     self.subagents = subagents
+    self.allSubagents = allSubagents ?? subagents
     self.taskScratch = taskScratch
   }
 
@@ -161,6 +181,21 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
     }
   }
 
+  /// Pin scope for grouping and placement, inheriting from the originating session when a task
+  /// inherits its pin.
+  public var pinScope: PinScope? {
+    switch kind {
+    case .session(let summary): summary.pinScope
+    case .task(let task): task.pinnedAt != nil ? task.pinScope : startedHereSession?.pinScope
+    }
+  }
+
+  /// Effective pin place when pinned (`nil` when unpinned; absent `pinScope` reads as `.global`).
+  public var effectivePinScope: PinScope? {
+    guard pinnedAt != nil else { return nil }
+    return pinScope ?? .global
+  }
+
   public var projectPath: String {
     switch kind {
     case .session(let summary): summary.projectPath
@@ -183,8 +218,27 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
   /// steps' sessions. Read-only `bot_work` sessions delegate their own permissions to their Bot.
   public var ownWaits: Bool {
     switch kind {
-    case .session(let summary): summary.origin != .botWork && summary.waits
-    case .task(let task): task.status == .running && task.needsYou
+    case .session(let summary): return summary.origin != .botWork && summary.waits
+    case .task(let task):
+      guard task.status == .running && task.needsYou else { return false }
+      let stepSessionWaits = children.contains { child in
+        if case .step(_, let session) = child.kind { return session?.waits == true }
+        return false
+      }
+      if let kinds = task.needKinds, !kinds.isEmpty {
+        if kinds.contains(where: { $0 != "asking" }) { return true }
+        // Keep the task waiting when a step that needs the user has no loaded session here
+        // (for example, while sessions are missing or the step runs on another host).
+        if children.contains(where: \.waits) { return false }
+        return task.steps.contains { step in
+          step.state == .needsYou
+            && !children.contains { child in
+              if case .step(let s, let session) = child.kind { return s.id == step.id && session != nil }
+              return false
+            }
+        }
+      }
+      return !stepSessionWaits
     }
   }
 
@@ -206,7 +260,7 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
 
   /// It runs, or something under it does: a sub-agent can run on after its session's turn ended.
   public var running: Bool {
-    ownRuns || subagents.contains(where: \.working) || children.contains(where: \.running)
+    ownRuns || allSubagents.contains(where: \.working) || children.contains(where: \.running)
   }
 
   /// The requests waiting here and below, each session that asks counting one; a task counts
@@ -223,7 +277,14 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
       if summary.origin != .botWork && summary.waits { count += 1 }
     case .task(let task):
       if task.status == .running && task.needsYou {
-        count += max(1, task.steps.count { $0.state == .needsYou })
+        if ownWaits {
+          count += max(1, task.steps.count { $0.state == .needsYou })
+        } else {
+          count += children.count { child in
+            if case .step(_, let session) = child.kind { return session?.waits == true }
+            return false
+          }
+        }
       }
     }
     return count
@@ -280,11 +341,11 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
 
   /// The sessions its row and the rows under it show, which a change to builds it again.
   public var sessionIds: [String] {
-    var ids = subagents.map(\.id)
+    var ids = allSubagents.map(\.id)
     if let session { ids.append(session.id) }
     for child in children {
       if let id = child.session?.id ?? child.sessionId { ids.append(id) }
-      ids += child.subagents.map(\.id)
+      ids += child.allSubagents.map(\.id)
     }
     return ids
   }
@@ -293,6 +354,9 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
   public var unreadSessions: [SessionSummary] {
     ([session].compactMap { $0 } + children.compactMap(\.session)).filter { $0.attention == .unread }
   }
+
+  /// Done and not seen yet here or in any child session under it.
+  public var hasUnread: Bool { !unreadSessions.isEmpty || task?.unread == true }
 
   /// Display title used for sorting and search.
   public func title(untitledSessionTitle: String = "New session") -> String {
@@ -514,7 +578,8 @@ public enum HomeTreeBuilder {
     return HomeTreeNode(
       kind: .session(summary),
       children: children,
-      subagents: subagents(summary.id, summaries: summaries, index: index)
+      subagents: subagents(summary.id, summaries: summaries, index: index),
+      allSubagents: SessionSubagents.walk(under: summary.id) { subagents($0, summaries: summaries, index: index) }
     )
   }
 
@@ -534,6 +599,7 @@ public enum HomeTreeBuilder {
           kind: .session(origin),
           level: 1,
           subagents: subagents(id, summaries: summaries, index: index),
+          allSubagents: allSubagents(id, summaries: summaries, index: index),
           startedHere: true
         )
       )
@@ -542,7 +608,13 @@ public enum HomeTreeBuilder {
     children += task.startedSteps.flatMap { step -> [HomeChild] in
       let session = step.sessionId.flatMap { summaries[$0] }
       let stepSubagents = step.sessionId.map { subagents($0, summaries: summaries, index: index) } ?? []
-      let row = HomeChild(kind: .step(step, session: session), level: 1, subagents: stepSubagents)
+      let stepAllSubagents = step.sessionId.map { allSubagents($0, summaries: summaries, index: index) } ?? []
+      let row = HomeChild(
+        kind: .step(step, session: session),
+        level: 1,
+        subagents: stepSubagents,
+        allSubagents: stepAllSubagents
+      )
       guard let sessionId = step.sessionId, seen.insert(sessionId).inserted else { return [row] }
       return [row] + homeRows(under: sessionId, level: 2, summaries: summaries, seen: &seen, index: index)
     }
@@ -570,7 +642,8 @@ public enum HomeTreeBuilder {
         HomeChild(
           kind: .session(kid),
           level: level,
-          subagents: subagents(kidId, summaries: summaries, index: index)
+          subagents: subagents(kidId, summaries: summaries, index: index),
+          allSubagents: allSubagents(kidId, summaries: summaries, index: index)
         )
       )
       out += homeRows(under: kidId, level: 2, summaries: summaries, seen: &seen, index: index)
@@ -588,6 +661,14 @@ public enum HomeTreeBuilder {
     index: HomeTreeIndex
   ) -> [SessionSummary] {
     (index.agents[id] ?? []).compactMap { summaries[$0] }
+  }
+
+  private static func allSubagents(
+    _ id: String,
+    summaries: [String: SessionSummary],
+    index: HomeTreeIndex
+  ) -> [SessionSummary] {
+    SessionSubagents.walk(under: id) { subagents($0, summaries: summaries, index: index) }
   }
 
   /// Matches `scratch-YYYY-MM-DD-xxxxxx` (case-insensitive hex suffix).
@@ -679,7 +760,7 @@ public enum HomeProjectGrouping {
     }
 
     var out: [HomeProjectBucket] = []
-    if !scratch.isEmpty {
+    if !scratch.isEmpty || noProject?.pinnedAt != nil {
       out.append(HomeProjectBucket(project: nil, nodes: scratch.sorted(by: latestFirst)))
     }
 

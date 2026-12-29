@@ -52,6 +52,19 @@
       return other
     }
 
+    /// A Bot that asks to run a command, with the answers the app would give the widget.
+    private func asking(_ command: String) -> SessionsSnapshot {
+      var other = snapshot.filtered(bot: dev.id)
+      guard let index = other.rows.firstIndex(where: \.waits) else { return other }
+      other.rows[index].ask = nil
+      other.rows[index].line = command
+      other.rows[index].isCommand = true
+      if !AskedSubject(command: command).isWholeInLine {
+        (other.rows[index].requestId, other.rows[index].allowOptionId, other.rows[index].denyOptionId) = (nil, nil, nil)
+      }
+      return other
+    }
+
     private func bot(_ id: String) -> BotCard { snapshot.bots!.first { $0.botId == id }! }
 
     private var dev: BotCard { bot("dev") }
@@ -182,18 +195,33 @@
       case "limits-large":
         home(.large) { LimitsLargeCard(figures: figures) }
         pair {
-          SpendSmallCard(spend: UsageSnapshot.sample(now: now).spend!)
+          observingProperties([tokenUnitChanges]) { SpendSmallCard(spend: UsageSnapshot.sample(now: now).spend!) }
         } _: {
           LimitSmallCard(figure: nil)
         }
-        home(.medium) { SpendMediumCard(spend: UsageSnapshot.sample(now: now).spend!) }
+        home(.medium) {
+          observingProperties([tokenUnitChanges]) { SpendMediumCard(spend: UsageSnapshot.sample(now: now).spend!) }
+        }
       case "overview":
         home(.large) { OverviewLargeCard(snapshot: snapshot, figures: figures) }
         home(.medium) { OverviewMediumCard(snapshot: snapshot, figures: figures) }
       case "lock": lock
       case "live": live(["push", "bot", "question", "destructive"])
+      case "live-commands": live(CardFixtures.commands.indices.map { "command-\($0)" })
+      case "island-commands":
+        ForEach(CardFixtures.commands.indices, id: \.self) { index in openIsland("command-\(index)") }
+      case "live-feedback": live(["feedback-sending", "feedback", "feedback-gone"])
+      case "island-feedback":
+        ForEach(["feedback-sending", "feedback", "feedback-gone", "command-60-clear"], id: \.self) { state in
+          openIsland(state)
+        }
+      case "sessions-commands":
+        ForEach(CardFixtures.commands, id: \.self) { command in
+          home(.medium) { SessionsMediumCard(snapshot: asking(command)) }
+        }
       case "live-more": live(["face", "error", "ended", "feedback", "limit"])
       case "live-rest": live(["bot-ended", "hidden", "paused", "review"])
+      case "live-background": live(["background", "background-bot", "background-open", "background-hidden"])
       case "live-running": live(["running", "running-plain", "running-many", "running-bot", "running-hidden"])
       case "siri":
         snippet {
@@ -347,8 +375,9 @@
     @ViewBuilder private var islands: some View {
       ForEach(
         [
-          "one", "one-bot", "push", "running", "running-plain", "running-many", "running-bot", "ended", "bot-ended",
-          "error", "limit", "paused",
+          "one", "one-bot", "push", "running", "running-plain", "running-many", "running-bot", "background",
+          "background-bot",
+          "ended", "bot-ended", "error", "limit", "paused",
         ],
         id: \.self
       ) { state in
@@ -363,6 +392,9 @@
               .black, in: Circle())
             onDark { IslandHow(shown: shown, counts: true) }.foregroundStyle(.white).frame(width: 64, height: 37)
               .background(.black)
+            // The upright island of iPhone Duo, where iOS does not say that it is narrow.
+            onDark { IslandHow(shown: shown, counts: true) }.foregroundStyle(.white).frame(width: 35, height: 37)
+              .background(.black)
           }
         }
       }
@@ -375,22 +407,16 @@
           }
           onDark { FollowMinimal(what: what, state: state) }.foregroundStyle(.white).frame(width: 37, height: 37)
             .background(.black, in: Circle())
+          onDark { FollowHow(state: state, isSession: what.isSession) }.foregroundStyle(.white)
+            .frame(width: 35, height: 37).background(.black)
         }
       }
     }
 
     @ViewBuilder private var openIslands: some View {
-      ForEach(["push", "bot", "question", "running", "running-many", "running-bot", "bot-ended"], id: \.self) { state in
-        if let shown = CardFixtures.live(state) {
-          opened {
-            IslandCorner(shown: shown, trailing: false)
-          } _: {
-            IslandCorner(shown: shown, trailing: true)
-          } _: {
-            IslandBody(shown: shown)
-          }
-        }
-      }
+      ForEach(
+        ["push", "background", "bot", "question", "running", "running-many", "running-bot", "bot-ended"], id: \.self
+      ) { state in openIsland(state) }
       let (what, state) = CardFixtures.follows[1]
       opened {
         HStack(spacing: 7) {
@@ -400,6 +426,18 @@
         Text("\(state.count) working")
       } _: {
         FollowIslandBody(what: what, state: state)
+      }
+    }
+
+    @ViewBuilder private func openIsland(_ state: String) -> some View {
+      if let shown = CardFixtures.live(state) {
+        opened {
+          IslandCorner(shown: shown, trailing: false)
+        } _: {
+          IslandCorner(shown: shown, trailing: true)
+        } _: {
+          IslandBody(shown: shown)
+        }
       }
     }
 
@@ -509,6 +547,14 @@
         })
     }
 
+    /// Commands at the edge of what one line may allow, and a short one.
+    static let commands = [
+      "cp -R build/web ../shop-live/public --remove-destination -v2",
+      "备份今天的数据并把旧的报告移到归档目录然后通知值班的同事们查",
+      "备份今天的数据并把旧的报告移到归档目录然后通知值班的同事们查看",
+      "npm test",
+    ]
+
     static func live(_ state: String) -> LiveShown? {
       let now = Date.now.timeIntervalSince1970 * 1000
       var json: [String: JSONValue] = [
@@ -521,10 +567,17 @@
         "allow": ["optionId": "allow", "label": "Allow"], "deny": ["optionId": "deny", "label": "Deny"],
       ]
       func add(_ more: [String: JSONValue]) { json.merge(more) { _, new in new } }
+      if let index = state.kettuSplit(separator: "command-").first.flatMap({ Int($0) }) {
+        add([
+          "kind": "waiting", "count": 1, "sessionId": "bot", "body": .string("Run " + commands[index]),
+          "actionKind": "execute", "requestId": "r", "actions": answers,
+        ])
+        if index == 0 { add(["caution": "Everyone in the repository will see it"]) }
+      }
       switch state {
       case "push", "one":
         add([
-          "kind": "waiting", "count": state == "push" ? 5 : 1, "ask": "Push a branch to GitHub",
+          "kind": "waiting", "count": state == "push" ? 5 : 1, "ask": "The agent says: Push a branch to GitHub",
           "body": "Run git push -u origin fix/streak-reset", "actionKind": "execute", "requestId": "r",
           "actions": answers,
           "caution": "Everyone in the repository will see it",
@@ -549,12 +602,13 @@
       case "destructive":
         add([
           "kind": "waiting", "count": 1, "title": "Free up space for the build", "agentId": "codex",
-          "ask": "Delete old build caches", "body": "Run rm -rf ~/builds/cache/2026-1[01]-*", "actionKind": "execute",
+          "ask": "The agent says: Delete old build caches", "body": "Run rm -rf ~/builds/cache/2026-1[01]-*",
+          "actionKind": "execute",
           "requestId": "r", "risk": "destructive", "denyOnly": ["optionId": "deny", "label": "Deny"],
         ])
       case "face":
         add([
-          "kind": "waiting", "count": 2, "ask": "Push a branch to GitHub",
+          "kind": "waiting", "count": 2, "ask": "The agent says: Push a branch to GitHub",
           "body": "Run git push -u origin fix/streak-reset",
           "actionKind": "execute", "requestId": "r", "requireFaceIDToAllow": true,
           "denyOnly": ["optionId": "deny", "label": "Deny"],
@@ -569,8 +623,22 @@
         add(["kind": "waiting", "count": 5, "redacted": true])
       case "feedback":
         add([
-          "kind": "feedback", "tone": "allow", "title": "Allowed", "body": "git push -u origin fix/streak-reset",
+          "kind": "feedback", "tone": "allow", "title": "Allowed once", "body": "git push -u origin fix/streak-reset",
           "feedbackPill": "Sent", "feedbackSubnote": "4 more waiting…",
+        ])
+      case "feedback-sending":
+        add([
+          "kind": "feedback", "tone": "sending", "title": "Allowing…", "body": "git push -u origin fix/streak-reset",
+        ])
+      case "feedback-gone":
+        add([
+          "kind": "feedback", "tone": "gone", "title": "Already answered or withdrawn",
+          "body": "git push -u origin fix/streak-reset",
+        ])
+      case "command-60-clear":
+        add([
+          "kind": "waiting", "count": 1, "sessionId": "bot", "body": .string("Run " + commands[0]),
+          "actionKind": "execute", "requestId": "r", "actions": answers,
         ])
       case "running":
         add([
@@ -599,6 +667,16 @@
         if state == "bot-ended" {
           add(["sessionId": "bot", "body": "The flaky test is fixed. It ran 200 times without failing."])
         }
+      case "background", "background-bot":
+        add([
+          "kind": "turn-ended", "title": "JSON flag for habits report", "body": "The report prints JSON now",
+          "backgroundTasks": 2,
+        ])
+        if state == "background-bot" { add(["sessionId": "bot", "backgroundTasks": 1]) }
+      case "background-open": add(["kind": "turn-ended", "waitsOnBackground": true])
+      case "background-hidden":
+        json = json.filter { ["v", "host", "hostName", "at", "tag", "sessionId"].contains($0.key) };
+        add(["kind": "turn-ended", "backgroundTasks": 2, "redacted": true])
       case "error":
         add(["kind": "error", "title": "Speed up the sync job", "agentId": "codex", "body": "the disk is full"])
       case "limit":
@@ -607,7 +685,7 @@
           "resetsAt": .double(now + 1_440_000),
         ])
       case "paused": add(["kind": "running"])
-      default: return nil
+      default: if !state.hasPrefix("command-") { return nil }
       }
       var shown = LiveShown(
         shown: LiveActivityShown(PushContent.unsealed(.object(json))), isStale: state == "paused")
@@ -653,6 +731,12 @@
             projectName: "habit-tracker", isRepo: true),
           FollowState(
             phase: .done, line: "Done. The report prints JSON now", files: 4, added: 86, removed: 19, pullRequest: 208)
+        ),
+        (
+          FollowAttributes(
+            subject: .session(hostId: "sample-mac", sessionId: "b"), name: "Speed up the sync job", agentId: "codex",
+            projectName: "notes-api", isRepo: true, hostName: "MacBook Pro", platform: "macOS"),
+          FollowState(phase: .background, count: 2)
         ),
         (
           FollowAttributes(subject: .project(hostId: "sample-mac", path: "~/relay-node"), name: "relay-node"),

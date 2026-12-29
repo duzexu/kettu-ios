@@ -9,6 +9,8 @@ struct NewBotPage: View {
 
   @EnvironmentObject private var app: AppModel
 
+  /// Shows the services an account can be connected from, in place of a Bot made here.
+  @State private var connecting = false
   /// The example it starts from; nil for a blank one or one that was suggested.
   @State private var example: BotExampleSpec?
   @State private var home: String
@@ -58,58 +60,23 @@ struct NewBotPage: View {
     Form {
       if prefill == nil {
         Section {
-          starts.formBareRow()
-        } header: {
-          Text("Start from")
-        }
-      }
-      Section {
-        if example == nil { pictureRow }
-        HStack(spacing: 16) {
-          Text("Name").foregroundStyle(Palette.ink)
-          TextField("Name", text: $name, prompt: Text("Such as Dev").kettuTextColor(Palette.faint))
-            .multilineTextAlignment(.trailing)
-            .font(Typography.scaled(15, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink2)
-            .focused($naming)
-            .submitLabel(.done)
-        }
-        Button {
-          writing = true
-        } label: {
-          HStack(spacing: 12) {
-            BotRowText(Text("Role"), note: Text(verbatim: roleLine))
-              .frame(maxWidth: .infinity, alignment: .leading)
-            Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.faint)
+          Segmented(selection: $connecting, options: [false, true]) {
+            $0 ? Text("Connect an account") : Text("Make it in Kettu")
           }
-          .contentShape(Rectangle())
+          .formBareRow()
         }
-        .buttonStyle(.plain)
-      } header: {
-        Text("Identity")
       }
-      Section {
-        if let host { homeRow(host) }
-        if let host { agentRow(host) }
-      } header: {
-        Text("Runs on")
-      }
-      Section {
-        ForEach(grants) { grant in observingReads { place(grant) } }
-        Button {
-          adding = true
-        } label: {
-          Label("Add a project, folder or computer", image: .plus).foregroundStyle(Palette.primaryInk)
+      if connecting {
+        Section {
+          ExternalProviderRows(hostId: host?.id)
+        } footer: {
+          FormFootnoteMark {
+            Text(
+              "Its main chat opens as soon as you are connected. Talking to it here is talking to your account there.")
+          }
         }
-        .disabled(!online)
-      } header: {
-        Text("Can touch")
-      } footer: {
-        FormFootnoteMark {
-          Text(
-            "Optional. \(trimmedName.isEmpty ? String(localized: "It") : trimmedName) asks in the chat when it needs more. Channels, webhooks and limits can wait until later."
-          )
-        }
+      } else {
+        own
       }
     }
     .formPage(Text("New Bot"))
@@ -120,7 +87,7 @@ struct NewBotPage: View {
         Button("Close", image: .close) { app.goBack() }.labelStyle(.iconOnly)
       }
       ToolbarItem(placement: .confirmationAction) {
-        observingReads {
+        if !connecting {
           Button(creating ? "Creating…" : "Create", action: create)
             .disabled(trimmedName.isEmpty || !online || creating)
         }
@@ -150,6 +117,65 @@ struct NewBotPage: View {
       await host.refreshBotTargets()
     }
     .failureAlert($failure)
+  }
+
+  /// A Bot made here: what it starts from, who it is, what it runs on and what it can touch.
+  @ViewBuilder private var own: some View {
+    if prefill == nil {
+      Section {
+        starts.formBareRow()
+      } header: {
+        Text("Start from")
+      }
+    }
+    Section {
+      if example == nil { pictureRow }
+      HStack(spacing: 16) {
+        Text("Name").foregroundStyle(Palette.ink)
+        TextField("Name", text: $name, prompt: Text("Such as Dev").kettuTextColor(Palette.faint))
+          .multilineTextAlignment(.trailing)
+          .font(Typography.scaled(15, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink2)
+          .focused($naming)
+          .submitLabel(.done)
+      }
+      Button {
+        writing = true
+      } label: {
+        HStack(spacing: 12) {
+          BotRowText(Text("Role"), note: Text(verbatim: roleLine))
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.faint)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    } header: {
+      Text("Identity")
+    }
+    Section {
+      if let host { homeRow(host) }
+      if let host { agentRow(host) }
+    } header: {
+      Text("Runs on")
+    }
+    Section {
+      ForEach(grants) { grant in place(grant) }
+      Button {
+        adding = true
+      } label: {
+        Label("Add a project, folder or computer", image: .plus).foregroundStyle(Palette.primaryInk)
+      }
+      .disabled(!online)
+    } header: {
+      Text("Can touch")
+    } footer: {
+      FormFootnoteMark {
+        Text(
+          "Optional. \(trimmedName.isEmpty ? String(localized: "It") : trimmedName) asks in the chat when it needs more. Channels, webhooks and limits can wait until later."
+        )
+      }
+    }
   }
 
   // MARK: Start from
@@ -284,7 +310,7 @@ struct NewBotPage: View {
     let models = entry?.config.first { $0.category == .model && !$0.isBoolean }
     let current = model ?? models?.stringValue
     let stops = entry?.effortOption(for: current)
-    let modelName = models?.choices?.first { $0.value == current }?.name ?? host.agentName(agent)
+    let modelName = current.map { host.modelTitle($0, agentId: agent).words } ?? host.agentName(agent)
     let effortValue = effort ?? stops?.stringValue
     let effortName = stops?.effortStops.first { $0.value == effortValue }?.name
     return BotChoiceRow(
@@ -305,11 +331,9 @@ struct NewBotPage: View {
         items.append(
           .more(
             String(localized: "Model"), icon: .cpu, value: modelName,
-            choices.map { choice in
-              .row(choice.name, on: choice.value == current) {
-                model = choice.value
-                effort = nil
-              }
+            host.modelItems(of: agent, on: current) {
+              model = $0
+              effort = nil
             }))
       }
       if let steps = stops?.effortStops, !steps.isEmpty {
@@ -320,6 +344,7 @@ struct NewBotPage: View {
       }
       return items
     }
+    .truncationMode(.head)
   }
 
   // MARK: Can touch

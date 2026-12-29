@@ -203,7 +203,7 @@ struct KettuPluginPage: View {
     }
     .deskForm()
     .kettuListMargin(.top, -6)
-    .navigationTitle(Text(verbatim: ""))
+    .kettuNavigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
     .kettuTrailingIcon {
       observingReads {

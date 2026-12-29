@@ -9,11 +9,16 @@
   /// Bots with each mark of their avatars. Every answer goes through. A Debug build launched with
   /// `-KettuGallery home` opens the app on them; with `-KettuGallery home-one`, on the same
   /// computers with only one request; with `-KettuGallery home-bots`, with work two Bots put in the
-  /// MacBook's projects; with `-KettuGallery overview`, on one computer with the Overview frames'
-  /// six rows. None is in a Release build.
+  /// MacBook's projects; with `-KettuGallery home-gaps`, with the MacBook's sessions, and the other
+  /// computer's agents and one of its projects, unreadable, until Retry for all but the project;
+  /// with `-KettuGallery home-offline`, on two computers that cannot be reached and never sent their
+  /// lists; with `-KettuGallery overview`, on one computer with the Overview frames' six rows. None is in a
+  /// Release build.
   enum HomeGallery {
     private static let modes: Set<String> = [
-      "home", "home-one", "home-ready", "home-bots", "overview", "inbox", "inbox-sheet", "inbox-pick", "inbox-handoff",
+      "home", "home-one", "home-ready", "home-bots", "home-gaps", "home-offline", "home-pins", "home-tree",
+      "overview", "inbox", "inbox-empty", "inbox-read", "inbox-sent", "inbox-todo", "inbox-fail", "inbox-bot",
+      "inbox-sheet", "inbox-pick", "inbox-handoff", "inbox-library", "inbox-routines",
     ]
     static var isOn: Bool { page.map { modes.contains($0) } ?? false || NewSessionGallery.isOn }
     private static var page: String? { UserDefaults.standard.string(forKey: "KettuGallery") }
@@ -24,26 +29,90 @@
     private static var readyOnly: Bool { page == "home-ready" }
     /// The user's own sessions beside the many two Bots work in.
     private static var botsOnly: Bool { page == "home-bots" }
+    /// Global, per-computer, and in-project pins across three computers (one offline).
+    private static var pinsOnly: Bool { page == "home-pins" }
+    /// Sessions with folded, auto-expanded running/waiting, and 2-level nested child sub-sessions.
+    private static var treeOnly: Bool { page == "home-tree" }
+    /// Lists that cannot be read, on computers that are connected.
+    private static var gaps: Bool { page == "home-gaps" }
     /// Optional primary host display name override for screenshot verification (e.g. `m5-max.local`).
     private static var hostNameOverride: String? { UserDefaults.standard.string(forKey: "KettuHomeHostName") }
     /// Optional host filter id to apply on launch (e.g. `gallery-macbook`).
     private static var hostFilterOverride: String? { UserDefaults.standard.string(forKey: "KettuHomeHostFilter") }
+    /// Optional layout override on launch (`computer` or `flat`).
+    private static var layoutOverride: String? { UserDefaults.standard.string(forKey: "KettuHomeLayout") }
     /// Optional detail page to open on launch (e.g. `host` opens the filtered/primary host dashboard).
     private static var detailOverride: String? { UserDefaults.standard.string(forKey: "KettuHomeDetail") }
+    /// When true in `home-pins`, omits `sidebarPins` on Workstation to verify the legacy host menu state.
+    private static var pinLegacy: Bool { UserDefaults.standard.bool(forKey: "KettuHomePinLegacy") }
+    /// Optional session id whose swipe pin picker opens automatically on launch (for screenshot verification).
+    private static var openPinSession: String? { UserDefaults.standard.string(forKey: "KettuHomeOpenPin") }
+    /// Optional session id to open on launch (for verifying the session page's Pin menu).
+    private static var openSessionId: String? { UserDefaults.standard.string(forKey: "KettuHomeOpenSession") }
 
     @MainActor static func stage(_ app: AppModel) {
       if NewSessionGallery.isOn { return NewSessionGallery.stage(app) }
+      if let raw = layoutOverride, let layout = HomeProjectLayout(rawValue: raw) {
+        app.homeProjectLayout = layout
+      }
       if let filter = hostFilterOverride, app.hosts.contains(where: { $0.id == filter }) {
         app.hostFilter = filter
+      } else if pinsOnly && hostFilterOverride == nil {
+        app.hostFilter = nil
       }
       if detailOverride == "host", let hostId = app.hostFilter ?? app.hosts.first?.id {
         app.open(.host(hostId))
+      } else if detailOverride == "project", let hostId = app.hostFilter ?? app.hosts.first?.id {
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if app.host(hostId)?.loaded == true { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.open(.project(hostId: hostId, path: tracker))
+        }
+      } else if detailOverride == "sessions", let hostId = app.hostFilter ?? app.hosts.first?.id {
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if app.host(hostId)?.loaded == true { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.open(.hostSessions(hostId, filter: .all))
+        }
+      }
+      if let targetId = openPinSession {
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if let host = app.hosts.first(where: { $0.summary(targetId) != nil }),
+              let summary = host.summary(targetId)
+            {
+              app.pinning = PinPickerTarget(subject: .session(host, summary))
+              break
+            }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+        }
+      }
+      if let sessionId = openSessionId {
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if let host = app.hosts.first(where: { $0.summary(sessionId) != nil }) {
+              app.open(SessionRef(hostId: host.id, sessionId: sessionId))
+              break
+            }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+        }
       }
       switch page {
-      case "inbox":
-        app.open(.overview)
-        seedDoneRecords(in: app)
+      case "inbox", "inbox-empty":
+        app.section = .inbox
+      case "inbox-library":
+        app.section = .library
+      case "inbox-routines":
+        app.section = .library
+        app.paths[.home] = [.routines(hostId: nil)]
       case "inbox-sheet":
+        app.section = .inbox
         Task { @MainActor in
           for _ in 0..<120 {
             if !app.requests.items(in: app).isEmpty { break }
@@ -51,8 +120,60 @@
           }
           app.openNeeds()
         }
+      case "inbox-read":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .session, id: "g-ready")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-macbook", sender: sender) != nil { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.open(.inboxDetail(.sender(hostId: "gallery-macbook", sender: sender)))
+        }
+      case "inbox-sent":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .session, id: "g-ready")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-macbook", sender: sender) != nil { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.agentInbox.seedSentReplyForGallery(
+            hostId: "gallery-macbook", sender: sender, text: "Merge it",
+            at: Date.now.timeIntervalSince1970 * 1000)
+          app.open(.inboxDetail(.sender(hostId: "gallery-macbook", sender: sender)))
+        }
+      case "inbox-todo":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .routine, id: "r-deps")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-box", sender: sender) != nil { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.open(.inboxDetail(.sender(hostId: "gallery-box", sender: sender)))
+        }
+      case "inbox-fail":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .routine, id: "r-sweep")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-macbook", sender: sender) != nil { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.open(.inboxDetail(.sender(hostId: "gallery-macbook", sender: sender)))
+        }
+      case "inbox-bot":
+        app.section = .inbox
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if app.host("gallery-macbook")?.bot("b-scout") != nil { break }
+            try? await Task.kettuSleep(for: .milliseconds(100))
+          }
+          app.open(.bot(BotRef(hostId: "gallery-macbook", botId: "b-scout")))
+        }
       case "inbox-pick":
-        app.open(.overview)
+        app.section = .inbox
         Task { @MainActor in
           for _ in 0..<120 {
             if app.agentInbox.item(hostId: "gallery-macbook", itemId: "msg-pick") != nil { break }
@@ -61,7 +182,7 @@
           app.open(.inboxDetail(.message(hostId: "gallery-macbook", itemId: "msg-pick")))
         }
       case "inbox-handoff":
-        app.open(.overview)
+        app.section = .inbox
         Task { @MainActor in
           for _ in 0..<120 {
             if app.agentInbox.item(hostId: "gallery-macbook", itemId: "msg-handoff") != nil { break }
@@ -76,6 +197,8 @@
 
     static func hosts() -> [HostModel] {
       if NewSessionGallery.isOn { return NewSessionGallery.hosts() }
+      if page == "home-offline" { return awayHosts() }
+      if pinsOnly { return pinHosts() }
       let now = Date.now.timeIntervalSince1970 * 1000
       let base = ComputersGallery.answers()
       var mac = base
@@ -85,19 +208,30 @@
         ? overviewSessions
         : botsOnly
           ? botSessions
-          : macSessions + [botWork] + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
+          : treeOnly
+            ? treeSessions
+            : macSessions + [botWork] + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
+      let emptyInbox = page == "inbox-empty"
       let macList =
-        readyOnly
+        (readyOnly || emptyInbox)
         ? macAll.filter { $0.entry == nil }
         : oneOnly ? macAll.filter { $0.entry == nil || $0.id == "g-command" } : macAll
       let boxList =
-        overviewOnly ? [] : (oneOnly || readyOnly) ? boxSessions.filter { $0.entry == nil } : boxSessions
+        overviewOnly
+        ? [] : (oneOnly || readyOnly || emptyInbox) ? boxSessions.filter { $0.entry == nil } : boxSessions
       mac["sessions.list"] = .array(macList.map { $0.summary(now) })
       box["sessions.list"] = .array(boxList.map { $0.summary(now) })
-      mac["tasks.list"] = (oneOnly || readyOnly) ? [] : .array([.object(taskSummary(now))])
-      let runWaits = !overviewOnly && !oneOnly && !readyOnly
-      mac["routines.list"] = ["routines": runWaits ? [sweepRoutine(now)] : [], "problem": nil]
-      box["routines.list"] = ["routines": [], "problem": nil]
+      mac["tasks.list"] = (oneOnly || readyOnly || emptyInbox) ? [] : .array([.object(taskSummary(now))])
+      let runWaits = !overviewOnly && !oneOnly && !readyOnly && !emptyInbox && !treeOnly
+      if page == "inbox-library" {
+        let demoRoutines = RoutinesGallery.demo()
+        mac["routines.list"] = ["routines": librarySampleRoutines(now), "problem": nil]
+        box["routines.list"] = ["routines": [], "problem": nil]
+        _ = demoRoutines
+      } else {
+        mac["routines.list"] = ["routines": runWaits ? [sweepRoutine(now)] : [], "problem": nil]
+        box["routines.list"] = ["routines": [], "problem": nil]
+      }
       if runWaits { mac["sessions.requests#\(sweep.id)"] = sweep.requests(now) }
       for method in answerMethods {
         mac[method] = .null
@@ -110,16 +244,28 @@
         box["projects.noProject"] = ["pinnedAt": nil, "sessionSort": "activity", "sessionOrder": []]
         mac["projects.move"] = .null
         box["projects.move"] = .null
-        mac["bots.list"] = bots(now)
+        if treeOnly, case .object(let botPayload) = bots(now), case .array(let allBots)? = botPayload["bots"],
+          let firstBot = allBots.first
+        {
+          mac["bots.list"] = ["bots": .array([firstBot]), "requests": [], "channels": []]
+        } else {
+          mac["bots.list"] = bots(now)
+        }
       }
       box["tasks.list"] = []
       mac["tasks.get#\(taskId)"] = taskView(now)
       mac["git.pullRequest"] = readyPullRequest(now)
       mac["artifacts.list"] = [readyArtifact(now)]
-      mac["agentInbox.list"] = galleryAgentInbox(now, host: "mac")
-      box["agentInbox.list"] = galleryAgentInbox(now, host: "box")
+      mac["agentInbox.list"] = emptyInbox ? ["items": [], "muted": []] : galleryAgentInbox(now, host: "mac")
+      box["agentInbox.list"] = emptyInbox ? ["items": [], "muted": []] : galleryAgentInbox(now, host: "box")
       mac["agentInbox.markAllRead"] = ["count": 3]
       box["agentInbox.markAllRead"] = ["count": 1]
+      mac["agentInbox.mute"] = ["muted": []]
+      box["agentInbox.mute"] = ["muted": []]
+      mac["agentInbox.removeSender"] = ["removedIds": [], "undoUntil": .double(now + 10_000)]
+      box["agentInbox.removeSender"] = ["removedIds": [], "undoUntil": .double(now + 10_000)]
+      mac["agentInbox.restoreSender"] = ["items": []]
+      box["agentInbox.restoreSender"] = ["items": []]
       for session in macList {
         mac["sessions.requests#\(session.id)"] = session.requests(now)
         mac["sessions.outputs#\(session.id)"] = session.outputs(now)
@@ -128,18 +274,340 @@
         box["sessions.requests#\(session.id)"] = session.requests(now)
         box["sessions.outputs#\(session.id)"] = session.outputs(now)
       }
+      if gaps, case .array(let projects)? = box["projects.list"] {
+        box["projects.list"] = .array(projects + [["path": "/srv/unnamed"]])
+      }
+      let macChannel = FixtureChannel(answers: mac, offline: false)
       let macbook = HostModel(
         info: HostInfo(
           id: "gallery-macbook", name: hostNameOverride ?? "MacBook Pro", kind: .laptop, system: "macOS",
           version: "0.2.4"),
-        channel: FixtureChannel(answers: mac, offline: false))
+        channel: gaps ? BrokenListChannel(macChannel, breaks: "sessions.list") : macChannel)
       if overviewOnly { return [macbook] }
+      let boxChannel = FixtureChannel(answers: box, offline: false)
       return [
         macbook,
         HostModel(
           info: HostInfo(id: "gallery-box", name: "build-box", kind: .server, system: "Linux", version: "0.2.4"),
-          channel: FixtureChannel(answers: box, offline: false)),
+          channel: gaps ? BrokenListChannel(boxChannel, breaks: "agents.list") : boxChannel),
       ]
+    }
+
+    /// Three made-up computers exercising global, per-computer, and in-project pins for Bots,
+    /// projects, No project, sessions, and tasks, plus an offline computer whose pinned row stays
+    /// faded in Pinned.
+    private static func pinHosts() -> [HostModel] {
+      let now = Date.now.timeIntervalSince1970 * 1000
+      let base = ComputersGallery.answers()
+
+      func projectJSON(
+        _ path: String,
+        name: String,
+        order: Int,
+        pinnedAt: Double? = nil,
+        pinScope: String? = nil,
+        icon: JSONValue = .null
+      ) -> JSONValue {
+        [
+          "path": .string(path), "name": .string(name), "icon": icon, "folders": [.string(path)], "missing": false,
+          "lastOpenedAt": .double(now - Double(order) * 60_000),
+          "pinnedAt": pinnedAt.map(JSONValue.double) ?? .null,
+          "pinScope": pinScope.map(JSONValue.string) ?? .null,
+          "archivedAt": nil, "order": .int(order), "sessionSort": "activity", "sessionOrder": [],
+          "repositories": [["path": .string(path), "name": "root", "source": "root", "git": true]],
+        ]
+      }
+
+      func botJSON(
+        _ id: String,
+        _ name: String,
+        _ preset: String,
+        _ palette: String,
+        status: String,
+        active: Int = 0,
+        needs: Int = 0,
+        unread: Bool = false,
+        summary: String,
+        ageHours: Double
+      ) -> JSONValue {
+        [
+          "id": .string(id), "name": .string(name), "handle": .string(id), "description": .string(summary),
+          "avatar": ["kind": "preset", "preset": .string(preset), "palette": .string(palette)],
+          "agentId": "claude-code", "model": "claude-opus-4-7", "effort": nil, "targets": [],
+          "scope": ["level": "edit", "web": true],
+          "limits": [
+            "maxConcurrent": .null, "maxDaily": .null, "timeLimitMinutes": .null, "maxUnattendedRounds": .null,
+          ],
+          "paused": false, "mainSessionId": nil, "createdAt": .double(now - ageHours * 3_600_000),
+          "updatedAt": .double(now - 60_000), "roleMarkdown": "", "status": .string(status), "unread": .bool(unread),
+          "activeCount": .int(active), "needsYouCount": .int(needs), "pendingHostCount": 0,
+          "todayCount": 0, "memoryCount": 0, "lastActivityAt": .double(now - 60_000),
+        ]
+      }
+
+      func stubSession(
+        _ id: String,
+        title: String,
+        agent: String = "claude-code",
+        project: String?,
+        branch: String? = nil,
+        pinnedAt: Double? = nil,
+        pinScope: String? = nil,
+        minutes: Double,
+        running: Bool = false,
+        seen: Bool = false
+      ) -> JSONValue {
+        let at = running ? now - 10_000 : now - minutes * 60_000
+        return [
+          "id": .string(id), "agentId": .string(agent),
+          "projectPath": .string(project ?? "/Users/me/.kettu/scratch/\(id)"),
+          "scratch": .bool(project == nil), "title": .string(title),
+          "status": .string(running ? "running" : "closed"),
+          "attention": .string(running || seen ? "none" : "unread"),
+          "permissionCount": 0,
+          "createdAt": .double(at - 600_000), "updatedAt": .double(at),
+          "parentId": nil, "origin": "user", "bot": nil, "routine": nil, "task": nil,
+          "description": nil, "missing": false, "branch": branch.map(JSONValue.string) ?? .null,
+          "pr": nil, "prs": [], "cache": nil, "model": nil,
+          "pinnedAt": pinnedAt.map(JSONValue.double) ?? .null,
+          "pinScope": pinScope.map(JSONValue.string) ?? .null,
+          "archivedAt": nil, "acpSessionId": nil, "plan": nil,
+          "turnStartedAt": running ? .double(now - minutes * 60_000) : .null,
+          "activity": nil, "phase": nil,
+          "lastTurn": running ? .null : ["reason": "end_turn", "endedAt": .double(at)],
+        ]
+      }
+
+      func sessionSnapshot(_ id: String, title: String, project: String) -> JSONValue {
+        [
+          "session": [
+            "id": .string(id), "agentId": "claude-code", "projectPath": .string(project),
+            "acpSessionId": .string("acp-\(id)"), "status": "ready", "title": .string(title),
+            "config": [], "commands": [], "usage": nil, "error": nil, "turnStartedAt": nil,
+            "turnStartUsed": nil, "createdAt": .double(now - 3_600_000), "updatedAt": .double(now - 60_000),
+            "parentId": nil, "origin": "user", "subagent": nil, "routine": nil, "queue": [], "queuePaused": false,
+          ],
+          "entries": [
+            [
+              "kind": "user", "id": "u-1", "at": .double(now - 300_000),
+              "content": [["type": "text", "text": "Summarize the release changes for v2.3."]],
+            ],
+            [
+              "kind": "agent", "id": "a-1", "at": .double(now - 120_000),
+              "markdown": "Three highlights are ready for v2.3: three-tier pricing, faster search, and upload fixes.",
+            ],
+          ],
+          "seq": 2,
+          "hostNow": .double(now),
+        ]
+      }
+
+      func commonAnswers() -> [String: JSONValue] {
+        var ans = base
+        for method in answerMethods { ans[method] = .null }
+        ans["sessions.watch"] = .null
+        ans["sessions.unwatch"] = .null
+        ans["sessions.show"] = .null
+        ans["routines.list"] = ["routines": [], "problem": nil]
+        ans["tasks.list"] = []
+        ans["agentInbox.list"] = ["items": []]
+        ans["artifacts.list"] = []
+        return ans
+      }
+
+      // 1. MacBook Pro (macOS, connected, sidebarPins: true)
+      var mac = commonAnswers()
+      let macDocs = "/Users/me/Dev/docs-site"
+      let macDesign = "/Users/me/Dev/design-notes"
+      let macLanding = "/Users/me/Dev/landing-page"
+      let macMobile = "/Users/me/Dev/mobile-kit"
+      mac["projects.list"] = .array([
+        projectJSON(macDocs, name: "docs-site", order: 0, pinnedAt: now - 3_000_000, pinScope: "sidebar"),
+        projectJSON(macDesign, name: "design-notes", order: 1, pinnedAt: now - 4_000_000),
+        projectJSON(macLanding, name: "landing-page", order: 2),
+        projectJSON(macMobile, name: "mobile-kit", order: 3),
+      ])
+      mac["projects.noProject"] = [
+        "pinnedAt": nil, "sidebarPins": true, "sessionSort": "activity", "sessionOrder": [],
+      ]
+      mac["bots.list"] = [
+        "bots": [
+          botJSON(
+            "b-release", "Release helper", "fox", "fox", status: "idle",
+            summary: "Shipped v2.3.1", ageHours: 240),
+          botJSON(
+            "b-weekly", "Weekly report", "owl", "indigo", status: "idle", unread: true,
+            summary: "Week 51 draft is ready", ageHours: 160),
+        ],
+        "requests": [],
+        "channels": [],
+      ]
+      mac["bots.groups"] = [
+        "groups": [],
+        "members": [:],
+        "pins": [
+          "b-release": ["pinnedAt": .double(now - 5_000_000), "pinScope": "sidebar"],
+          "b-weekly": ["pinnedAt": .double(now - 3_000_000)],
+        ],
+      ]
+      mac["sessions.list"] = .array([
+        stubSession(
+          "s-notes", title: "Write v2.3 release notes", project: macDesign, branch: "docs/v2.3",
+          pinnedAt: now - 4_500_000, pinScope: "sidebar", minutes: 15),
+        stubSession(
+          "s-pricing", title: "Three-tier pricing page", agent: "codex", project: macLanding, branch: "feat/pricing",
+          pinnedAt: now - 3_600_000, pinScope: "project", minutes: 120, seen: true),
+        stubSession(
+          "s-paint", title: "Check homepage first paint", project: macLanding, branch: "perf/first-paint",
+          minutes: 4, running: true),
+        stubSession(
+          "s-passkey", title: "Passkey sign-in support", agent: "codex", project: macLanding, branch: "feat/passkey",
+          minutes: 20, seen: true),
+        stubSession(
+          "s-todos", title: "Sort this week's to-dos", agent: "codex", project: nil, minutes: 180, seen: true),
+      ])
+      mac["sessions.open#s-notes"] = sessionSnapshot("s-notes", title: "Write v2.3 release notes", project: macDesign)
+      mac["sessions.open#s-pricing"] = sessionSnapshot(
+        "s-pricing", title: "Three-tier pricing page", project: macLanding)
+
+      // 2. Workstation (Linux, connected, sidebarPins: true unless `-KettuHomePinLegacy YES`)
+      var work = commonAnswers()
+      let workApi = "/home/me/api-server"
+      let workInfra = "/home/me/infra"
+      work["projects.list"] = .array([
+        projectJSON(
+          workApi, name: "api-server", order: 0, pinnedAt: now - 3_500_000,
+          pinScope: pinLegacy ? nil : "sidebar"),
+        projectJSON(workInfra, name: "infra", order: 1),
+      ])
+      work["projects.noProject"] =
+        pinLegacy
+        ? ["pinnedAt": nil, "sessionSort": "activity", "sessionOrder": []]
+        : ["pinnedAt": nil, "sidebarPins": true, "sessionSort": "activity", "sessionOrder": []]
+      work["bots.list"] = [
+        "bots": [
+          botJSON(
+            "b-review", "Store review", "compass", "violet", status: "needs_you", needs: 1,
+            summary: "Confirm 3 screenshots", ageHours: 200),
+          botJSON(
+            "b-watch", "Night watch", "spark", "amber", status: "running", active: 2,
+            summary: "Checking CI and deps", ageHours: 120),
+        ],
+        "requests": [],
+        "channels": [],
+      ]
+      work["bots.groups"] = [
+        "groups": [],
+        "members": [:],
+        "pins": pinLegacy ? [:] : ["b-review": ["pinnedAt": .double(now - 4_000_000), "pinScope": "sidebar"]],
+      ]
+      work["sessions.list"] = .array([
+        stubSession(
+          "s-search", title: "Speed up search API", project: workApi, branch: "perf/search", minutes: 1_440,
+          seen: true),
+        stubSession(
+          "s-timeout", title: "Investigate occasional timeouts", agent: "codex", project: workApi,
+          minutes: 6, running: true),
+        stubSession(
+          "s-db", title: "Upgrade database driver", agent: "codex", project: workInfra, branch: "chore/db-driver",
+          pinnedAt: now - 2_500_000, pinScope: pinLegacy ? nil : "sidebar", minutes: 120, seen: true),
+        stubSession(
+          "s-metrics", title: "Audit relay metrics", project: workInfra, branch: "chore/metrics",
+          pinnedAt: now - 2_000_000, pinScope: nil, minutes: 90, seen: true),
+        stubSession(
+          "s-tls", title: "Auto-renew TLS certificates", agent: "codex", project: workInfra, branch: "ops/tls",
+          minutes: 240, seen: true),
+      ])
+      work["sessions.open#s-db"] = sessionSnapshot("s-db", title: "Upgrade database driver", project: workInfra)
+      work["sessions.open#s-tls"] = sessionSnapshot("s-tls", title: "Auto-renew TLS certificates", project: workInfra)
+
+      // 3. build-01 (Linux, offline after initial cache load, with a globally pinned session)
+      var build = commonAnswers()
+      let buildCi = "/srv/ci-images"
+      build["projects.list"] = .array([
+        projectJSON(buildCi, name: "ci-images", order: 0)
+      ])
+      build["projects.noProject"] = [
+        "pinnedAt": nil, "sidebarPins": true, "sessionSort": "activity", "sessionOrder": [],
+      ]
+      build["bots.list"] = [
+        "bots": [
+          botJSON(
+            "b-digest", "Log digest", "anvil", "slate", status: "idle",
+            summary: "No new errors last night", ageHours: 90)
+        ],
+        "requests": [],
+        "channels": [],
+      ]
+      build["bots.groups"] = ["groups": [], "members": [:], "pins": [:]]
+      build["sessions.list"] = .array([
+        stubSession(
+          "s-layers", title: "Trim container image layers", project: buildCi,
+          pinnedAt: now - 1_500_000, pinScope: "sidebar", minutes: 2_880, seen: true),
+        stubSession(
+          "s-cache", title: "Prune stale build cache", project: buildCi, minutes: 3_600, seen: true),
+      ])
+
+      return [
+        HostModel(
+          info: HostInfo(
+            id: "gallery-macbook", name: hostNameOverride ?? "MacBook Pro", kind: .laptop, system: "macOS",
+            version: "0.2.4"),
+          channel: FixtureChannel(answers: mac, offline: false)),
+        HostModel(
+          info: HostInfo(
+            id: "gallery-workstation", name: "Workstation", kind: .desktop, system: "Linux",
+            version: pinLegacy ? "0.2.0" : "0.2.4"),
+          channel: FixtureChannel(answers: work, offline: false)),
+        HostModel(
+          info: HostInfo(id: "gallery-build", name: "build-01", kind: .server, system: "Linux", version: "0.2.4"),
+          channel: FixtureChannel(answers: build, offline: true)),
+      ]
+    }
+
+    /// Real channels to addresses where nothing answers, so each try and Retry takes its rounds.
+    private static func awayHosts() -> [HostModel] {
+      let key = NoiseKeyPair()
+      return [("MacBook Pro", "darwin"), ("build-box", "linux")].map { name, platform in
+        let host = KnownHost(
+          name: name, publicKey: NoiseKeyPair().publicKey, addresses: [DirectAddress(host: "192.0.2.1", port: 9)],
+          platform: platform)
+        return HostModel(
+          info: host.info,
+          channel: RemoteChannel(
+            host: host, client: ClientInfo(version: "0.0.0", platform: "ios"), deviceKey: { key },
+            connect: { _ in
+              try await Task.kettuSleep(for: .seconds(2))
+              throw URLError(.cannotConnectToHost)
+            }))
+      }
+    }
+
+    /// One of its lists is no JSON until it is asked for again, which takes a moment.
+    private final class BrokenListChannel: HostChannel {
+      private let whole: FixtureChannel
+      private let method: String
+      private let asked = KettuMutex(false)
+
+      init(_ whole: FixtureChannel, breaks method: String) {
+        self.whole = whole
+        self.method = method
+      }
+
+      func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+        guard method == self.method else { return try await whole.request(method, params) }
+        let again = asked.withLock { asked in
+          defer { asked = true }
+          return asked
+        }
+        guard again else {
+          throw HostRequestError(code: "internal", message: "", reply: ReplyFailure(stage: .parse, code: "3840"))
+        }
+        try await Task.kettuSleep(for: .seconds(1.5))
+        return try await whole.request(method, params)
+      }
+
+      func messages() -> AsyncStream<ChannelMessage> { whole.messages() }
     }
 
     /// A session waiting on one request, asked `minutes` ago after its turn worked `turn` minutes;
@@ -157,6 +625,7 @@
       var pr: Int?
       var parent: String?
       var pinned = false
+      var pinScope: String?
       let minutes: Double
       var turn: Double = 1
       var running = false
@@ -225,6 +694,7 @@
           "bot": bot ?? .null, "routine": nil, "task": nil,
           "description": nil, "missing": false, "branch": branch.map(JSONValue.string) ?? .null, "pr": pullRequest,
           "prs": pulls, "cache": nil, "model": nil, "pinnedAt": pinned ? .double(at - 86_400_000) : .null,
+          "pinScope": pinned ? (pinScope.map(JSONValue.string) ?? .null) : .null,
           "archivedAt": nil, "acpSessionId": nil, "plan": plan,
           "turnStartedAt": run == .asks || run == .running ? .double(turnStarted(now)) : .null, "activity": nil,
           "phase": nil, "lastTurn": lastTurn,
@@ -395,6 +865,51 @@
       ]
     }
 
+    private static var treeSessions: [Session] {
+      [
+        // Pinned session with a running child sub-session (auto-expanded under top-level Pinned).
+        Session(
+          id: "t-pin-parent", title: "Release checklist v0.2", agent: "claude-code", project: tracker,
+          branch: "release/0.2", pinned: true, pinScope: "global", minutes: 8, seen: true),
+        Session(
+          id: "t-pin-child", title: "Verify TestFlight archive notes", agent: "codex", project: tracker,
+          parent: "t-pin-parent", minutes: 2, running: true),
+        // Project session with 2-level nested child sessions (auto-expanded because one runs & one waits).
+        Session(
+          id: "t-active-parent", title: "Refactor sync & offline cache", agent: "claude-code", project: tracker,
+          branch: "feat/sync-v2", minutes: 14, seen: true),
+        Session(
+          id: "t-active-c1", title: "Audit relay reconnect backoff", agent: "codex", project: tracker,
+          parent: "t-active-parent", minutes: 3, running: true),
+        Session(
+          id: "t-active-gc1", title: "Check jitter bounds on standby", agent: "gemini", project: tracker,
+          parent: "t-active-c1", minutes: 1, seen: true),
+        Session(
+          id: "t-active-c2", title: "Run migration smoke tests", agent: "claude-code", project: tracker,
+          parent: "t-active-parent", minutes: 2,
+          entry: [
+            "kind": "tool", "id": "t-tree-cmd", "title": "Run swift test --filter SyncCache", "toolKind": "execute",
+            "status": "pending", "content": [], "locations": [],
+            "permission": ["requestId": "r-tree-cmd", "options": permissionOptions, "risk": "safe"],
+            "permissionResult": nil, "rawInput": "swift test --filter SyncCache",
+          ]),
+        // Project session with 2 finished child sessions (folded by default, showing inline count toggle).
+        Session(
+          id: "t-folded-parent", title: "JSON flag for habits report", agent: "claude-code", project: tracker,
+          branch: "feat/report-json", pr: 214, minutes: 35, seen: true),
+        Session(
+          id: "t-folded-c1", title: "Review CLI flag edge cases", agent: "codex", project: tracker,
+          parent: "t-folded-parent", minutes: 28, seen: true),
+        Session(
+          id: "t-folded-c2", title: "Draft changelog entry", agent: "claude-code", project: tracker,
+          parent: "t-folded-parent", minutes: 22, seen: true),
+        // Plain session without children (should show no toggle).
+        Session(
+          id: "t-plain", title: "Fix dark mode hairline contrast", agent: "gemini", project: tracker,
+          minutes: 51, seen: true),
+      ]
+    }
+
     /// Dev's work session for its running request, waiting to upload the build.
     private static var botWork: Session {
       Session(
@@ -408,7 +923,8 @@
           "kind": "tool", "id": "t-bot-ship", "title": "Run fastlane beta", "toolKind": "execute",
           "status": "pending", "content": [], "locations": [],
           "permission": ["requestId": "r-bot-ship", "options": permissionOptions], "permissionResult": nil,
-          "rawInput": "fastlane beta", "description": "Uploads build 0.0.11 to TestFlight.",
+          "rawInput": "# Upload the build\nfastlane beta\nnode scripts/announce.mjs --channel beta",
+          "description": "Uploads build 0.0.11 to TestFlight.",
         ])
     }
 
@@ -489,7 +1005,8 @@
       "routines.answerChange",
       "sessions.answerProjectHooks", "sessions.answerMemory", "control.answerAsk", "computer.answerApp",
       "browser.answerOrigin", "computer.declineSetup", "sessions.setBotWorkVisibility", "sessions.archive",
-      "sessions.unarchive", "sessions.markUnread",
+      "sessions.unarchive", "sessions.markUnread", "sessions.pin", "projects.pin", "projects.move",
+      "projects.setPinnedOrder", "bots.pin",
     ]
 
     /// The finished session with a pull request, a document and two sub-sessions.
@@ -570,16 +1087,29 @@
     }
 
     /// The MacBook's projects in its order: the one without sessions has an icon of its own.
-    private static let macProjects: [(path: String, icon: JSONValue)] = [
-      (tracker, .null), ("/Users/me/Dev/habits-web", .null), ("/Users/me/Dev/notes-api", .null),
-      ("/Users/me/Dev/habits-docs", ["kind": "icon", "value": "rocket", "color": "orange"]),
-    ]
+    private static let macProjects: [(path: String, icon: JSONValue)] =
+      [
+        (tracker, .null), ("/Users/me/Dev/habits-web", .null), ("/Users/me/Dev/notes-api", .null),
+        ("/Users/me/Dev/habits-docs", ["kind": "icon", "value": "rocket", "color": "orange"]),
+      ] + many("/Users/me/Dev")
 
     /// build-box's projects in its order, one for each state of a project's row.
-    private static let boxProjects: [(path: String, icon: JSONValue)] = [
-      ("/home/me/notes-api", .null), ("/home/me/kettu-cloud", .null), ("/home/me/relay-node", .null),
-      ("/home/me/website", .null), ("/home/me/infra", .null), ("/home/me/scripts", .null),
-    ]
+    private static let boxProjects: [(path: String, icon: JSONValue)] =
+      [
+        ("/home/me/notes-api", .null), ("/home/me/kettu-cloud", .null), ("/home/me/relay-node", .null),
+        ("/home/me/website", .null), ("/home/me/infra", .null), ("/home/me/scripts", .null),
+      ] + many("/home/me")
+
+    /// Eighteen more projects on each computer with `-KettuGalleryMany YES`.
+    private static func many(_ folder: String) -> [(path: String, icon: JSONValue)] {
+      guard UserDefaults.standard.bool(forKey: "KettuGalleryMany") else { return [] }
+      return [
+        "recipes", "photo-sorter", "weather-widget", "budget", "reading-list", "garden-log", "trail-maps",
+        "chess-clock",
+        "language-cards", "home-sensors", "podcast-notes", "invoice-maker", "travel-journal", "sleep-stats",
+        "a-much-longer-project-name-that-does-not-fit-on-one-line", "music-practice", "bike-computer", "打卡小程序",
+      ].map { ("\(folder)/\($0)", .null) }
+    }
 
     private static func projects(_ list: [(path: String, icon: JSONValue)]) -> JSONValue {
       .array(
@@ -751,14 +1281,169 @@
       return .object(view)
     }
 
+    private static func librarySampleRoutines(_ now: Double) -> JSONValue {
+      let hour = 3_600_000.0
+      let day = 86_400_000.0
+      return [
+        [
+          "id": "r-lib-fail",
+          "name": "Sync job benchmark",
+          "prompt": "Run the nightly sync benchmark.",
+          "agentId": "claude-code",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": [
+            "kind": "schedule", "schedule": ["kind": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "16:00"],
+          ],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": true,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "on",
+          "nextRunAt": .double(now + 4 * hour),
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": [
+            "id": "run-fail-1", "routineId": "r-lib-fail", "trigger": "schedule", "scheduledFor": .double(now - hour),
+            "count": 1, "status": "failed", "reason": nil, "sessionId": "s-lib-fail",
+            "startedAt": .double(now - hour), "endedAt": .double(now - hour + 4_000), "workingMs": 4_000,
+            "stopReason": nil, "error": ["message": "pnpm bench exited with code 1"], "output": nil,
+            "usage": nil, "changedFiles": [], "seen": false,
+          ],
+          "unseen": ["failed": 3, "ended": 0],
+          "sessions": 12,
+        ],
+        [
+          "id": "r-lib-daily",
+          "name": "Dependency audit",
+          "prompt": "Check outdated packages.",
+          "agentId": "codex",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": [
+            "kind": "schedule", "schedule": ["kind": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "08:00"],
+          ],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": true,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "on",
+          "nextRunAt": .double(now + day),
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": nil,
+          "unseen": ["failed": 0, "ended": 0],
+          "sessions": 8,
+        ],
+        [
+          "id": "r-lib-weekly",
+          "name": "Weekly digest",
+          "prompt": "Summarize merged PRs.",
+          "agentId": "claude-code",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": ["kind": "schedule", "schedule": ["kind": "weekly", "days": [1], "time": "09:00"]],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": true,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "on",
+          "nextRunAt": .double(now + 3 * day),
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": nil,
+          "unseen": ["failed": 0, "ended": 0],
+          "sessions": 5,
+        ],
+        [
+          "id": "r-lib-off",
+          "name": "Docs link check",
+          "prompt": "Scan docs links.",
+          "agentId": "claude-code",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": [
+            "kind": "schedule", "schedule": ["kind": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "10:00"],
+          ],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": false,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "off",
+          "nextRunAt": nil,
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": nil,
+          "unseen": ["failed": 0, "ended": 0],
+          "sessions": 3,
+        ],
+      ]
+    }
+
     private static func galleryAgentInbox(_ now: Double, host: String) -> JSONValue {
       if host == "box" {
         return [
+          "muted": [],
           "items": [
+            [
+              "id": "msg-routine-todo",
+              "sessionId": "g-box-deps",
+              "routineId": "r-deps",
+              "sender": ["kind": "routine", "id": "r-deps"],
+              "agentId": "codex",
+              "agentName": "Codex",
+              "kind": "hand_off",
+              "renderKind": "question",
+              "title": "Rotate the staging API token",
+              "context":
+                "The token expires in two days and needs a fresh login. Save the updated secret in the keychain under the same key.",
+              "taskTitle": "Dependency audit",
+              "createdAt": .double(now - 35 * 60_000),
+              "updatedAt": .double(now - 35 * 60_000),
+              "unread": true,
+              "status": "open",
+              "link": [
+                "label": "Registry tokens",
+                "url": "https://npmjs.com",
+                "subtitle": "Access tokens",
+              ],
+              "facts": [
+                ["label": "Asked 2 times", "value": "First on Thursday"]
+              ],
+              "finished": [
+                "steps": 6,
+                "durationMs": 120_000,
+              ],
+            ],
+            [
+              "id": "msg-routine-todo-old",
+              "sessionId": "g-box-deps-prev",
+              "routineId": "r-deps",
+              "sender": ["kind": "routine", "id": "r-deps"],
+              "agentId": "codex",
+              "agentName": "Codex",
+              "kind": "report",
+              "renderKind": "question",
+              "title": "All packages are up to date",
+              "taskTitle": "Dependency audit",
+              "createdAt": .double(now - 72 * 3_600_000),
+              "updatedAt": .double(now - 72 * 3_600_000),
+              "unread": false,
+              "status": "done",
+            ],
             [
               "id": "msg-failed",
               "sessionId": "g-box-failed",
               "projectPath": "/srv/notes-api",
+              "sender": ["kind": "session", "id": "g-box-failed"],
               "agentId": "codex",
               "agentName": "Codex",
               "kind": "failed",
@@ -770,142 +1455,165 @@
               "updatedAt": .double(now - 18 * 60_000),
               "unread": true,
               "status": "open",
-              "options": [
-                [
-                  "id": "retry-alt", "title": "Start on port 8788", "summary": "Keeps the existing worker intact.",
-                  "recommended": true, "pros": ["No downtime for current preview"],
-                  "cons": ["Updates local preview URL"],
-                ],
-                ["id": "restart", "title": "Restart listener on 8787", "summary": "Stops the stale process first."],
+              "finished": [
+                "steps": 4,
+                "durationMs": 4_000,
               ],
             ],
-            [
-              "id": "msg-done-api",
-              "sessionId": "g-box-done",
-              "projectPath": "/srv/notes-api",
-              "agentId": "claude-code",
-              "agentName": "Claude Code",
-              "kind": "hand_off",
-              "renderKind": "question",
-              "title": "Rotate the staging API key",
-              "taskTitle": "notes-api deploy",
-              "createdAt": .double(now - 26 * 3_600_000),
-              "updatedAt": .double(now - 25 * 3_600_000),
-              "unread": false,
-              "status": "done",
-              "done": [
-                "answer": ["text": "Did it myself"],
-                "at": .double(now - 25 * 3_600_000),
-                "label": "Did it myself",
-              ],
-            ],
-          ]
+          ],
         ]
       }
       return [
+        "muted": [],
         "items": [
           [
             "id": "msg-report",
             "sessionId": "g-ready",
             "projectPath": "/Users/dev/habit-tracker",
-            "agentId": "claude-code",
-            "agentName": "Claude Code",
+            "sender": ["kind": "session", "id": "g-ready"],
+            "agentId": "codex",
+            "agentName": "Codex",
             "kind": "report",
-            "renderKind": "approval",
-            "title": "Merge pull request #208?",
-            "context": "All checks passed on the JSON flag branch. Ready to merge when you give the word.",
+            "renderKind": "question",
+            "title": "Added JSON output for the weekly report",
+            "context": "All tests pass and the output matches the schema without breaking existing callers.",
             "taskTitle": "JSON flag for habits report",
-            "createdAt": .double(now - 3 * 60_000),
-            "updatedAt": .double(now - 3 * 60_000),
+            "createdAt": .double(now - 5 * 60_000),
+            "updatedAt": .double(now - 5 * 60_000),
+            "unread": true,
+            "status": "open",
+            "suggestions": ["Merge it", "Show me the summary"],
+            "finished": [
+              "steps": 28,
+              "durationMs": 1_440_000,
+              "pullRequests": [
+                ["url": "https://github.com/example/habit-tracker/pull/208", "repo": "habit-tracker", "number": 208]
+              ],
+            ],
+          ],
+          [
+            "id": "msg-report-old",
+            "sessionId": "g-ready",
+            "projectPath": "/Users/dev/habit-tracker",
+            "sender": ["kind": "session", "id": "g-ready"],
+            "agentId": "codex",
+            "agentName": "Codex",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Drafted the schema changes. Should dates use UTC?",
+            "taskTitle": "JSON flag for habits report",
+            "createdAt": .double(now - 26 * 3_600_000),
+            "updatedAt": .double(now - 25 * 3_600_000),
             "unread": false,
+            "status": "done",
+            "done": [
+              "answer": ["text": "Use local timezone."],
+              "at": .double(now - 25 * 3_600_000),
+            ],
+          ],
+          [
+            "id": "msg-bot-scout",
+            "sessionId": "g-bot-scout",
+            "botId": "b-scout",
+            "sender": ["kind": "bot", "id": "b-scout"],
+            "agentId": "codex",
+            "agentName": "Scout",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Nightly sweep finished green across 412 tests",
+            "taskTitle": "Scout",
+            "createdAt": .double(now - 22 * 60_000),
+            "updatedAt": .double(now - 22 * 60_000),
+            "unread": true,
             "status": "open",
           ],
           [
-            "id": "msg-handoff",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/kettu-ios",
+            "id": "msg-routine-fail",
+            "sessionId": "g-sweep-run",
+            "routineId": "r-sweep",
+            "sender": ["kind": "routine", "id": "r-sweep"],
             "agentId": "claude-code",
             "agentName": "Claude Code",
-            "kind": "hand_off",
+            "kind": "failed",
             "renderKind": "question",
-            "title": "Submit build 30 for review",
-            "context":
-              "Build 30 with the scroll fix is on TestFlight and passed the smoke test. Submitting it for review needs you in App Store Connect; I can’t sign in there.",
-            "taskTitle": "Fix the composer scroll jump",
-            "createdAt": .double(now - 9 * 60_000),
-            "updatedAt": .double(now - 9 * 60_000),
+            "title": "Build signing session expired",
+            "context": "The last 3 scheduled checks did not run. Sign in again and the next check runs at 16:00.",
+            "taskTitle": "Release build check",
+            "createdAt": .double(now - 45 * 60_000),
+            "updatedAt": .double(now - 45 * 60_000),
             "unread": true,
             "status": "open",
             "link": [
-              "label": "Open App Store Connect",
-              "url": "https://appstoreconnect.apple.com",
-              "subtitle": "kettu-ios · Version 0.0.10 (30)",
+              "label": "Developer portal",
+              "url": "https://developer.apple.com",
+              "subtitle": "Sign in",
             ],
-            "suggestions": ["Done, it’s submitted", "Remind me tonight", "Hold this release"],
-          ],
-          [
-            "id": "msg-pick",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/kettu-ios",
-            "agentId": "codex",
-            "agentName": "Codex",
-            "kind": "default_chosen",
-            "renderKind": "pick",
-            "title": "Folder icons for the project list",
-            "context":
-              "I went with B so the list could keep moving. Pick another one and I will switch it in the next commit.",
-            "taskTitle": "Refresh the project icons",
-            "createdAt": .double(now - 12 * 60_000),
-            "updatedAt": .double(now - 12 * 60_000),
-            "unread": true,
-            "status": "open",
-            "options": [
-              ["id": "a", "title": "A", "summary": "Outline"],
-              ["id": "b", "title": "B", "summary": "Filled tab", "recommended": true],
-              ["id": "c", "title": "C", "summary": "Two-tone"],
+            "suggestions": ["I signed in, run it now", "Pause it for a week"],
+            "finished": [
+              "steps": 2,
+              "durationMs": 4_000,
             ],
           ],
           [
-            "id": "msg-done-merge",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/habit-tracker",
+            "id": "msg-routine-fail-old",
+            "sessionId": "g-sweep-run-prev",
+            "routineId": "r-sweep",
+            "sender": ["kind": "routine", "id": "r-sweep"],
             "agentId": "claude-code",
             "agentName": "Claude Code",
             "kind": "report",
-            "renderKind": "approval",
-            "title": "Merge pull request #205?",
-            "taskTitle": "Streak badge colors",
-            "createdAt": .double(now - 2 * 3_600_000),
-            "updatedAt": .double(now - 90 * 60_000),
+            "renderKind": "question",
+            "title": "Two builds verified with no warnings",
+            "taskTitle": "Release build check",
+            "createdAt": .double(now - 50 * 3_600_000),
+            "updatedAt": .double(now - 50 * 3_600_000),
             "unread": false,
             "status": "done",
-            "done": [
-              "answer": "approve",
-              "at": .double(now - 90 * 60_000),
-              "label": "Merged",
+          ],
+          [
+            "id": "msg-handoff",
+            "sessionId": "g-handoff-s",
+            "projectPath": "/Users/dev/kettu-ios",
+            "sender": ["kind": "session", "id": "g-handoff-s"],
+            "agentId": "claude-code",
+            "agentName": "Claude Code",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Renamed 14 settings keys with backwards compatibility",
+            "context": "The previous keys stay readable until the next minor release.",
+            "taskTitle": "Clean up settings keys",
+            "createdAt": .double(now - 95 * 60_000),
+            "updatedAt": .double(now - 95 * 60_000),
+            "unread": true,
+            "status": "open",
+            "suggestions": ["Merge it", "Which keys changed?"],
+            "finished": [
+              "steps": 19,
+              "durationMs": 960_000,
             ],
           ],
           [
-            "id": "msg-done-default",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/habit-tracker",
-            "agentId": "codex",
-            "agentName": "Codex",
-            "kind": "default_chosen",
-            "renderKind": "pick",
-            "title": "Chart colors for the weekly view",
-            "taskTitle": "Weekly habit grid view",
-            "createdAt": .double(now - 22 * 3_600_000),
-            "updatedAt": .double(now - 20 * 3_600_000),
+            "id": "msg-pick",
+            "sessionId": "g-pick-s",
+            "projectPath": "/Users/dev/kettu-ios",
+            "sender": ["kind": "session", "id": "g-pick-s"],
+            "agentId": "claude-code",
+            "agentName": "Claude Code",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Rate limits stayed well below 60 requests a minute",
+            "context": "No account came close last week. Peak traffic was 22 requests per minute.",
+            "taskTitle": "Rate limits per account",
+            "createdAt": .double(now - 30 * 3_600_000),
+            "updatedAt": .double(now - 30 * 3_600_000),
             "unread": false,
             "status": "done",
-            "done": [
-              "answer": ["option": "b"],
-              "at": .double(now - 20 * 3_600_000),
-              "label": "Kept the default",
+            "finished": [
+              "steps": 33,
+              "durationMs": 1_620_000,
             ],
           ],
-        ]
+        ],
       ]
     }
 

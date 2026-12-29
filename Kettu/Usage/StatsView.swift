@@ -158,7 +158,7 @@ extension UsageFocus {
     UsageFocus(
       agentId: id, name: name,
       tier: hosts.lazy.flatMap(\.agents).first { $0.id == id }?.account?.planTier, card: nil,
-      places: Dictionary(uniqueKeysWithValues: hosts.map { ($0.id, [id]) }))
+      places: Dictionary(hosts.map { ($0.id, [id]) }, uniquingKeysWith: { first, _ in first }))
   }
 
   /// The agents signed in to one account.
@@ -448,7 +448,7 @@ struct UsageFigureGrid: View {
       repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
     LazyVGrid(columns: columns, spacing: 8) {
       ForEach(UsageMetric.allCases, id: \.self) { figure($0) }
-      cache
+      observingProperties([tokenUnitChanges]) { cache }
     }
     .padding(.bottom, 8)
     .kettuSensoryFeedback(.selection, trigger: metric)
@@ -464,12 +464,14 @@ struct UsageFigureGrid: View {
       // Lifting the finger that read a bar is not a tap on the card.
       if bar == nil { choose(its) }
     } label: {
-      UsageFigureBox(icon: icon(its), name: name(its), on: on, change: figure?.change) {
-        value((bar?.value ?? figure?.value).map { UsageWords.value($0, kind) } ?? "–")
-        Spacer(minLength: 6)
-        UsageSpark(values: bars.map(\.value), current: board.current, height: 34, read: read[its])
-        (bar.map { Text(verbatim: UsageWords.bar($0, board.calendar)) } ?? line(its)).tracking(-0.19).modifier(
-          FigureLine())
+      observingProperties([tokenUnitChanges]) {
+        UsageFigureBox(icon: icon(its), name: name(its), on: on, change: figure?.change) {
+          value((bar?.value ?? figure?.value).map { UsageWords.value($0, kind) } ?? "–")
+          Spacer(minLength: 6)
+          UsageSpark(values: bars.map(\.value), current: board.current, height: 34, read: read[its])
+          (bar.map { Text(verbatim: UsageWords.bar($0, board.calendar)) } ?? line(its)).tracking(-0.19).modifier(
+            FigureLine())
+        }
       }
     }
     .buttonStyle(.plain)
@@ -511,12 +513,12 @@ struct UsageFigureGrid: View {
     let requests = board.figures[.requests]?.value ?? 0
     switch metric {
     case .tokens:
-      let each = Text.figure(UsageFormat.figure(tokens / units))
+      let each = Text.figure(UsageFormat.tokenFigure(tokens / units))
       return board.hourly
         ? Text("\(each) an hour") : Text("\(each) a day · \(board.activeDays)/\(board.dayCount) days")
     case .requests:
       let each = Text.figure(UsageFormat.figure(requests / units))
-      let size = Text.figure(UsageFormat.figure(requests > 0 ? tokens / requests : 0))
+      let size = Text.figure(UsageFormat.tokenFigure(requests > 0 ? tokens / requests : 0))
       return board.hourly ? Text("\(each) an hour · \(size) each") : Text("\(each) a day · \(size) each")
     case .cost:
       guard let cost = board.parts.cost, requests > 0 else { return Text("No prices known") }
@@ -558,10 +560,10 @@ struct UsageFigureGrid: View {
       UsageMixBar(values: kinds.map(Double.init)).padding(.top, 7)
       HStack(spacing: 4) {
         dot(0)
-        Text("\(Text.figure(UsageFormat.figure(Double(parts.cacheRead)))) read").tracking(-0.19)
+        Text("\(Text.figure(UsageFormat.tokenFigure(Double(parts.cacheRead)))) read").tracking(-0.19)
         if parts.cacheWrite > 0 {
           dot(1).padding(.leading, 5)
-          Text("\(Text.figure(UsageFormat.figure(Double(parts.cacheWrite)))) write").tracking(-0.19)
+          Text("\(Text.figure(UsageFormat.tokenFigure(Double(parts.cacheWrite)))) write").tracking(-0.19)
         }
       }
       .modifier(FigureLine())

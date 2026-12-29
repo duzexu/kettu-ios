@@ -140,8 +140,8 @@ struct StarCard: View {
           )
         } else {
           // Before styled Text runs, let only the suffix inherit the gradient.
-          Text(
-            "\(Text("If you like Kettu, ").foregroundColor(Palette.ink))\(Text("give it a star.").fontWeight(.medium))"
+          Text.kettuJoined(
+            Text("If you like Kettu, ").foregroundColor(Palette.ink), Text("give it a star.").fontWeight(.medium)
           )
           .foregroundStyle(StarInk.warm)
         }

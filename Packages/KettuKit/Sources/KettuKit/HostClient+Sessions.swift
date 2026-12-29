@@ -392,6 +392,11 @@ extension HostClient {
     try await send("sessions.cancelContinue", ["sessionId": .string(sessionId)])
   }
 
+  /// Schedules automatic continuation once a stopped session's quota resets (`sessions.planContinue`).
+  public func planContinue(_ sessionId: String) async throws {
+    try await send("sessions.planContinue", ["sessionId": .string(sessionId)])
+  }
+
   /// Reads `lastTurn.continuesAt` for a rate-limited session directly from `sessions.list` JSON.
   public func sessionContinuesAt(_ sessionId: String) async throws -> Double? {
     let raw = try await channel.request("sessions.list", .null)
@@ -407,10 +412,22 @@ extension HostClient {
     try await call("sessions.delegateAgents", ["sessionId": .string(sessionId)])
   }
 
+  /// Sends the latest turn's message again, attachments and all, where that turn ended with an
+  /// empty reply; `entryId` is its `turn_end`. `requestId` is as in `prompt`. Older hosts throw
+  /// `unknown_method`.
+  public func retryEmpty(_ sessionId: String, entryId: String, language: String, requestId: String) async throws {
+    try await send(
+      "sessions.retryEmpty",
+      [
+        "sessionId": .string(sessionId), "entryId": .string(entryId), "language": .string(language),
+        "requestId": .string(requestId),
+      ])
+  }
+
   /// Spawns a delegated child session under `sessionId` on the same host (`sessions.delegate`).
   public func delegate(
     _ sessionId: String, agentId: String, content: [UserContent], mode: String? = nil,
-    title: String? = nil, language: String? = nil
+    title: String? = nil, language: String? = nil, requestId: String? = nil
   ) async throws -> SessionSummary {
     var params: JSONObject = [
       "sessionId": .string(sessionId),
@@ -420,6 +437,7 @@ extension HostClient {
     if let mode { params["mode"] = .string(mode) }
     if let title { params["title"] = .string(title) }
     if let language { params["language"] = .string(language) }
+    if let requestId { params["requestId"] = .string(requestId) }
     return try await call("sessions.delegate", .object(params))
   }
 

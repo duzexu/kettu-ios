@@ -56,7 +56,7 @@ struct ModeChipLabel: View {
     HStack(spacing: 5) {
       Image(icon: ModeIcon.icon(raw, name: mode.valueName))
         .font(Typography.icon(17))
-      if !compact { Text(verbatim: label).font(Typography.scaled(15, relativeTo: .subheadline)).fixedSize() }
+      if !compact { Text(verbatim: label).font(Typography.scaled(15, relativeTo: .subheadline)).kettuFitLabel() }
     }
     .foregroundStyle(full ? Palette.dangerStrong : Palette.ink)
   }

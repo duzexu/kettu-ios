@@ -76,7 +76,9 @@ struct ArtifactMenuItems: View {
           }
         }
       }
-      exports
+      observingReads {
+        if !ArtifactThumbnails.shared.isUnknown(hostId: host.id, artifact) { exports }
+      }
     }
     Section {
       if let select {
@@ -225,7 +227,9 @@ nonisolated struct ArtifactPDF: KettuFileExport {
   /// The page in a locked-down web view inside the window, under the app's views, then printed.
   @MainActor private func render() async throws -> Data {
     let handler = ArtifactSchemeHandler(client: client, artifactId: id)
-    guard let configuration = await ArtifactWeb.configuration(handler),
+    // One with no page to print would come out as an empty sheet.
+    guard try await !handler.content(version).isUnknown,
+      let configuration = await ArtifactWeb.configuration(handler),
       let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
     else { throw ArtifactFiles.failure }
     let guardian = ArtifactWebGuard(origin: handler.origin)
@@ -254,7 +258,12 @@ nonisolated struct ArtifactPDF: KettuFileExport {
     } else {
       try? await Task.sleep(nanoseconds: 500_000_000)
     }
-    return try await view.pdf()
+    #if targetEnvironment(simulator)
+      // Avoid the missing Swift overlay on the iOS 18.4 simulator.
+      return try await view.__createPDF(with: WKPDFConfiguration())
+    #else
+      return try await view.pdf()
+    #endif
   }
 }
 

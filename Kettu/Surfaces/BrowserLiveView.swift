@@ -1104,17 +1104,20 @@ private struct BrowserAllTabsSheet: View {
   @ViewBuilder private func tabMeta(_ tab: SessionBrowserTab, control: SessionBrowserTab.Control) -> some View {
     let address = tab.shortAddress ?? ""
     if control == .agent {
-      Text(
-        "\(Text(verbatim: address).kettuTextColor(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint))\(Text("\(agentName) is using it").kettuTextColor(Palette.att))"
-      )
+      Text.kettuJoined(
+        Text(verbatim: address).kettuTextColor(Palette.ink3),
+        address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint),
+        Text("\(agentName) is using it").kettuTextColor(Palette.att))
     } else if tab.released {
-      Text(
-        "\(Text(verbatim: address).kettuTextColor(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint))\(Text("Released to save memory").kettuTextColor(Palette.ink3))"
-      )
+      Text.kettuJoined(
+        Text(verbatim: address).kettuTextColor(Palette.ink3),
+        address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint),
+        Text("Released to save memory").kettuTextColor(Palette.ink3))
     } else if tab.by == .user && tab.allowed {
-      Text(
-        "\(Text(verbatim: address).kettuTextColor(Palette.ink3))\(address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint))\(Text("\(agentName) can use it").kettuTextColor(Palette.ink3))"
-      )
+      Text.kettuJoined(
+        Text(verbatim: address).kettuTextColor(Palette.ink3),
+        address.isEmpty ? Text(verbatim: "") : Text(verbatim: " · ").kettuTextColor(Palette.faint),
+        Text("\(agentName) can use it").kettuTextColor(Palette.ink3))
     } else {
       Text(verbatim: address).foregroundStyle(Palette.ink3)
     }

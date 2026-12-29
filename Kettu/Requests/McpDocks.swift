@@ -137,7 +137,7 @@ struct ProjectSettingsDock: View {
     var out = parts[0]
     for (index, part) in parts.enumerated().dropFirst() {
       let joint = index == parts.count - 1 ? String(localized: " and ") : ", "
-      out = Text("\(out)\(Text(verbatim: joint))\(part)")
+      out = Text.kettuJoined(out, Text(verbatim: joint), part)
     }
     return out
   }
@@ -309,6 +309,7 @@ struct McpTargetWords: View {
 /// What the dock shows above its answers, scrolling past 300 points so the answers stay at the
 /// thumb with the keyboard down.
 struct DockScroll<Content: View>: View {
+  var limit: CGFloat = 300
   @ViewBuilder var content: Content
   @State private var height: CGFloat = 0
 
@@ -316,6 +317,6 @@ struct DockScroll<Content: View>: View {
     FittingScrollView {
       content.kettuGeometry(for: CGFloat.self, of: \.size.height) { height = $0 }
     }
-    .frame(height: height > 0 ? min(height, 300) : nil)
+    .frame(height: height > 0 ? min(height, limit) : nil)
   }
 }

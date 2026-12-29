@@ -13,6 +13,10 @@ struct UsageTrendCard: View {
   private var trend: UsageBoard.Trend { board.trend }
 
   var body: some View {
+    observingProperties([tokenUnitChanges]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
     let plot = UsagePlot(trend, hidden: hidden)
     let bar = picked.flatMap { trend.bars.indices.contains($0) ? trend.bars[$0] : nil }
     UsageCard(title: Text(verbatim: title)) {
@@ -46,27 +50,30 @@ struct UsageTrendCard: View {
       repeating: GridItem(.flexible(), spacing: 22), count: typeSize >= .xxxLarge ? 1 : 2)
     return LazyVGrid(columns: columns, spacing: 0) {
       ForEach(Array(trend.series.enumerated()), id: \.element.id) { index, series in
-        let off = hidden.contains(series.id)
-        let value = bar?.values[index] ?? trend.bars.reduce(0) { $0 + $1.values[index] }
-        Button {
-          toggle(series.id)
-        } label: {
-          HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 3).fill(Palette.usageAgent(series.color)).frame(width: 9, height: 9)
-              .padding(.trailing, 7)
-            Text(verbatim: series.name).tracking(-0.14).lineLimit(1)
-            Spacer(minLength: 6)
-            Text(verbatim: UsageWords.value(value, trend.kind)).tracking(-0.14).fontWeight(.medium).strikethrough(off)
-              .foregroundStyle(Palette.ink).lineLimit(1).layoutPriority(1)
+        observingProperties([tokenUnitChanges]) {
+          let off = hidden.contains(series.id)
+          let value = bar?.values[index] ?? trend.bars.reduce(0) { $0 + $1.values[index] }
+          let shownValue = UsageWords.value(value, trend.kind)
+          Button {
+            toggle(series.id)
+          } label: {
+            HStack(spacing: 0) {
+              RoundedRectangle(cornerRadius: 3).fill(Palette.usageAgent(series.color)).frame(width: 9, height: 9)
+                .padding(.trailing, 7)
+              Text(verbatim: series.name).tracking(-0.14).lineLimit(1)
+              Spacer(minLength: 6)
+              Text(verbatim: shownValue).tracking(-0.14).fontWeight(.medium).strikethrough(off)
+                .foregroundStyle(Palette.ink).lineLimit(1).layoutPriority(1)
+            }
+            .frame(minHeight: 32)
+            .opacity(off ? 0.4 : 1)
+            .contentShape(Rectangle().inset(by: -3))
           }
-          .frame(minHeight: 32)
-          .opacity(off ? 0.4 : 1)
-          .contentShape(Rectangle().inset(by: -3))
+          .buttonStyle(.plain)
+          .accessibilityValue(Text(verbatim: shownValue))
+          .accessibilityAddTraits(off ? [] : .isSelected)
+          .accessibilityHint(off ? Text("Shows it in the chart") : Text("Hides it in the chart"))
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(Text(verbatim: UsageWords.value(value, trend.kind)))
-        .accessibilityAddTraits(off ? [] : .isSelected)
-        .accessibilityHint(off ? Text("Shows it in the chart") : Text("Hides it in the chart"))
       }
       if let average = plot.average {
         HStack(spacing: 7) {
@@ -304,7 +311,13 @@ struct UsagePlotView: View {
   private var gutter: CGFloat { 36 * max(1, text / 11) }
 
   var body: some View {
-    Canvas { context, size in draw(context, size) }
+    observingProperties([tokenUnitChanges]) { observedContent }
+  }
+
+  @ViewBuilder private var observedContent: some View {
+    // Read here rather than while drawing, so a change of unit redraws the axis.
+    let unit = TokenUnitStore.shared.unit
+    Canvas { context, size in draw(context, size, unit) }
       .frame(height: tall + text + 13)
       .kettuGeometry(for: CGFloat.self) {
         $0.size.width
@@ -319,7 +332,7 @@ struct UsagePlotView: View {
       }
   }
 
-  private func draw(_ context: GraphicsContext, _ size: CGSize) {
+  private func draw(_ context: GraphicsContext, _ size: CGSize, _ unit: TokenUnit) {
     let trend = plot.trend
     let bars = trend.bars
     guard !bars.isEmpty, size.width > gutter else { return }
@@ -343,7 +356,13 @@ struct UsagePlotView: View {
       line.move(to: CGPoint(x: gutter, y: y(value)))
       line.addLine(to: CGPoint(x: size.width, y: y(value)))
       context.stroke(line, with: .color(part == 0 ? Palette.line : Palette.lineSubtle), lineWidth: 1)
-      let name = part == 0 ? "0" : trend.kind == .cost ? UsageFormat.usdShort(value) : UsageFormat.figure(value)
+      let name =
+        part == 0
+        ? "0"
+        : trend.kind == .cost
+          ? UsageFormat.usdShort(value)
+          : trend.kind == .tokens
+            ? unit.text(value, followingLanguage: UsageFormat.figure) : UsageFormat.figure(value)
       context.draw(label(name), at: CGPoint(x: gutter - 7, y: y(value)), anchor: .trailing)
     }
 

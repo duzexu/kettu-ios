@@ -72,10 +72,16 @@ struct GeneralSettingsPage: View {
 
   @ViewBuilder private func lightModel(_ model: HostSettings.LightModel) -> some View {
     Section {
+      let badge = Text("Default").font(Typography.tag).kettuTextColor(Palette.ink3)
+      // Keep both placeholders in the translation without two adjacent Text runs on iOS 15.
+      let title: Text =
+        if #available(iOS 16.0, *) {
+          Text("Pick a small model \(Text(verbatim: " "))\(badge)")
+        } else {
+          Text("Pick a small model \(" ")\(badge)")
+        }
       RadioRow(
-        title: Text(
-          "Pick a small model \(Text(verbatim: " "))\(Text("Default").font(Typography.tag).kettuTextColor(Palette.ink3))"
-        ),
+        title: title,
         note: Text("A small model of the task’s agent, such as Haiku for Claude Code."), on: model == .small
       ) { set(.small) }
       RadioRow(
@@ -137,14 +143,12 @@ struct GeneralSettingsPage: View {
         Text("Model").foregroundStyle(Palette.ink)
         Spacer()
         PopButton(items: {
-          models(pinned.agentId).map { choice in
-            .row(choice.name, on: choice.value == pinned.model) {
-              set(.pinned(agentId: pinned.agentId, model: choice.value))
-            }
+          host.modelItems(of: pinned.agentId, on: pinned.model) {
+            set(.pinned(agentId: pinned.agentId, model: $0))
           }
         }) {
-          MenuValue(
-            text: Text(verbatim: models(pinned.agentId).first { $0.value == pinned.model }?.name ?? pinned.model))
+          MenuValue(text: Text(verbatim: host.modelTitle(pinned.model, agentId: pinned.agentId).words))
+            .truncationMode(.head)
         }
       }
       .frame(minHeight: 42)

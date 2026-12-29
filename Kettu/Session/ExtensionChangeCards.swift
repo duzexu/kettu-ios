@@ -263,6 +263,7 @@ struct ExtensionChangeDock: View {
 struct ExtensionChangeLine: View {
   let entry: ExtensionChangeEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @EnvironmentObject private var app: AppModel
   @State private var open = false
   @State private var undoing = false
@@ -279,7 +280,7 @@ struct ExtensionChangeLine: View {
           .accessibilityHidden(true)
         if entry.items.count > 1 {
           Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            openInPlace { open.toggle() }
           } label: {
             HStack(spacing: 7) {
               words.lineLimit(1)
@@ -368,17 +369,19 @@ struct ExtensionChangeLine: View {
     let notes = Text(verbatim: notesText.map { " · \($0)" }.joined())
     if let install = entry.install {
       let name = Text(verbatim: install.title).fontWeight(.medium).kettuTextColor(Palette.threadText)
-      if undone { return Text("\(Text("Took \(name) off again"))\(notes)") }
-      return stands ? Text("\(Text("Installed \(name)"))\(notes)") : Text("\(Text("Didn’t install \(name)"))\(notes)")
+      if undone { return Text.kettuJoined(Text("Took \(name) off again"), notes) }
+      return stands
+        ? Text.kettuJoined(Text("Installed \(name)"), notes) : Text.kettuJoined(Text("Didn’t install \(name)"), notes)
     }
     if entry.items.count == 1, let item = entry.items.first {
-      if undone { return Text("\(Text("Undid: \(row(item))"))\(notes)") }
-      return stands ? Text("\(switched(item))\(notes)") : Text("\(Text("Didn’t change: \(row(item))"))\(notes)")
+      if undone { return Text.kettuJoined(Text("Undid: \(row(item))"), notes) }
+      return stands
+        ? Text.kettuJoined(switched(item), notes) : Text.kettuJoined(Text("Didn’t change: \(row(item))"), notes)
     }
     let count = String(counted: "^[\(entry.items.count) extension](inflect: true)")
-    if undone { return Text("\(Text("Undid the change to \(count)"))\(notes)") }
+    if undone { return Text.kettuJoined(Text("Undid the change to \(count)"), notes) }
     return stands
-      ? Text("\(Text("\(count) changed"))\(notes)") : Text("\(Text("Didn’t change \(count)"))\(notes)")
+      ? Text.kettuJoined(Text("\(count) changed"), notes) : Text.kettuJoined(Text("Didn’t change \(count)"), notes)
   }
 
   private func switched(_ item: ExtensionChangeEntry.Switch) -> Text {

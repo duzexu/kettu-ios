@@ -267,6 +267,18 @@ extension View {
   }
 }
 
+extension View {
+  /// Keep this label whole before its neighbors. On iOS 15 the sizing copy is already fixed.
+  /// Fixing the live label too would widen the row before it could choose a narrower candidate.
+  @ViewBuilder func kettuFitLabel() -> some View {
+    if #available(iOS 16.0, *) {
+      fixedSize()
+    } else {
+      layoutPriority(1)
+    }
+  }
+}
+
 /// A two-candidate horizontal ViewThatFits. Use for rows with no appearance or focus callbacks.
 /// The sizing copy only measures the first candidate. It never receives input or accessibility focus.
 struct KettuHorizontalFit<Wide: View, Narrow: View>: View {

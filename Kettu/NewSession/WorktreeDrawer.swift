@@ -210,8 +210,9 @@ struct WorktreeDrawer: View {
       let named = choice.namedBranch(host: place.host, project: place.project)
       let invalid = if case .named(let name) = named { !BranchName.isValid(name) } else { false }
       let around = invalid ? Palette.dangerStrong : Palette.ink3
-      Text(
-        "\(Text(verbatim: frame.before).kettuTextColor(around))\(Text(verbatim: slug))\(Text(verbatim: frame.after).kettuTextColor(around))"
+      Text.kettuJoined(
+        Text(verbatim: frame.before).kettuTextColor(around), Text(verbatim: slug),
+        Text(verbatim: frame.after).kettuTextColor(around)
       )
       .font(Typography.mono(14, relativeTo: .callout))
       .foregroundStyle(invalid ? Palette.dangerStrong : Palette.ink)

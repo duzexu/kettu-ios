@@ -85,6 +85,7 @@ struct WhatNeedsMeIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Check what needs you in Kettu"))
     let snapshot = Glance.sessions() ?? SessionsSnapshot()
     let dialog: IntentDialog =
       switch snapshot.needs {
@@ -139,12 +140,13 @@ struct CheckPlanLimitsIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Check plan limits in Kettu"))
     let now = Date.now
     let snapshot = Glance.usage() ?? UsageSnapshot()
     let leading = snapshot.leading(nil, now: now)
     let dialog: IntentDialog
     if let first = leading.first, let tight = first.allLimits.tightest(now: now.timeIntervalSince1970 * 1000) {
-      let name = SiriSnippetFormat.accountTitle(first)
+      let name = SiriSnippetFormat.spokenTitle(first)
       let window = SiriSnippetFormat.windowLabel(tight.limit)
       if tight.reached {
         dialog = IntentDialog("\(name) has reached its \(window) limit.")
@@ -156,7 +158,7 @@ struct CheckPlanLimitsIntent: AppIntent {
     }
     let lines = leading.compactMap { account in
       account.allLimits.tightest(now: now.timeIntervalSince1970 * 1000).map {
-        "\(SiriSnippetFormat.accountTitle(account)): \($0.reached ? 100 : $0.percent)%"
+        "\(SiriSnippetFormat.spokenTitle(account)): \($0.reached ? 100 : $0.percent)%"
       }
     }
     return .result(value: lines, dialog: dialog, view: PlanLimitsSnippetView(snapshot: snapshot, now: now))

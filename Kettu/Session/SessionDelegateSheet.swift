@@ -224,8 +224,9 @@ struct SessionDelegateSheet: View {
         .font(Typography.scaled(15, relativeTo: .callout))
         .foregroundStyle(Palette.ink)
       Spacer(minLength: 8)
-      PopButton(items: {
-        [
+      PickButton(
+        title: Text("Target project"), prompt: Text("Search projects"),
+        items: [
           .row(String(localized: "No project"), icon: .chat, on: selectedProjectPath == nil) {
             selectedProjectPath = nil
           }
@@ -235,7 +236,7 @@ struct SessionDelegateSheet: View {
               selectedProjectPath = project.path
             }
           }
-      }) {
+      ) {
         HStack(spacing: 5) {
           ProjectFolderMark(size: 14)
           Text(verbatim: projectName)
@@ -357,16 +358,20 @@ struct SessionDelegateSheet: View {
       do {
         let created: SessionSummary
         if sameHost {
-          created = try await model.host.client.delegate(
-            model.id, agentId: selectedAgentId, content: content, title: title)
+          let client = model.host.client
+          let agentId = selectedAgentId
+          created = try await SendOnce.shared(
+            from: "delegate", on: model.host.id, to: model.id, sent: [agentId, title, promptText], client: client,
+            untilAnswered: true,
+            send: {
+              try await client.delegate(model.id, agentId: agentId, content: content, title: title, requestId: $0)
+            })
         } else {
           let worktree: NewWorktree? =
             (separateWorktree && selectedProjectPath != nil) ? NewWorktree(base: "HEAD", branch: nil) : nil
-          created = try await targetHost.client.createSession(
-            agentId: selectedAgentId,
-            projectPath: selectedProjectPath,
-            prompt: content,
-            worktree: worktree)
+          created = try await SendOnce.shared.startSession(
+            from: model.id, on: targetHost.id, agentId: selectedAgentId, projectPath: selectedProjectPath,
+            prompt: content, worktree: worktree, client: targetHost.client)
           if model.host.state.isConnected {
             let record = RemoteDelegationRecord(
               sessionId: model.id,
@@ -389,7 +394,7 @@ struct SessionDelegateSheet: View {
         putAway()
         opened(SessionRef(hostId: targetHost.id, sessionId: created.id))
       } catch {
-        errorText = targetHost.words(for: error)
+        errorText = targetHost.words(forSend: error)
       }
     }
   }

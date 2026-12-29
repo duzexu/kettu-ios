@@ -14,6 +14,7 @@ struct AgentsPage: View {
   @State private var failure: String?
   /// The order shown while a move is being saved.
   @State private var moved: [String]?
+  @State private var dragging: String?
 
   private var admin: HostAdminModel { host.admin }
 
@@ -21,7 +22,7 @@ struct AgentsPage: View {
     observingProperties(
       [
         admin.$settings, host.$agentOptions, host.$agentProviders, host.$agents, host.$info, host.$providers,
-        host.$state,
+        host.$state, host.$readingLists, host.$gaps,
       ]
     ) { observedContent }
   }
@@ -30,23 +31,41 @@ struct AgentsPage: View {
     let groups = groups
     Form {
       Section {
-        if groups.isEmpty {
+        if let missing = host.missing(of: [.agents]) {
+          SetRow(Text("Couldn't load \(missing)"), lead: .icon(.alert)) {
+            Button("Retry") { host.retry() }.buttonStyle(.secondary(.small)).disabled(host.readingLists)
+          }
+        } else if groups.isEmpty {
           SetRow(
             Text("No agents yet"), note: Text("Install a harness on \(host.displayName) and its agent shows here."),
             lead: .icon(.robot))
         }
         ForEach(groups) { group in
           row(group)
-            .modifier(
-              AgentReorder(id: group.id) { dropped in
-                guard let id = dropped.first else { return false }
-                return move(id, to: group.id, in: groups)
+            .opacity(dragging == group.id ? 0.55 : 1)
+            .background {
+              ListDragReorder(
+                scope: "agents.\(host.id)",
+                id: group.id,
+                enabled: groups.count > 1 && admin.settings != nil,
+                onDragging: { active in
+                  withAnimation(.snappy(duration: 0.2)) {
+                    if active {
+                      dragging = group.id
+                    } else if dragging == group.id {
+                      dragging = nil
+                    }
+                  }
+                }
+              ) { source in
+                _ = move(source, to: group.id, in: groups)
               }
-            )
+            }
             .contextMenu { menu(group, in: groups) }
         }
       } header: {
-        SetHead(Text("On this computer"), count: groups.count)
+        SetHead(
+          Text("On this computer"), count: groups.isEmpty && host.missing(of: [.agents]) != nil ? nil : groups.count)
       } footer: {
         if groups.count > 1, admin.settings?.agentOrder != nil {
           FormFootnoteMark { Text("Hold and drag to set the order they appear in.") }
@@ -54,7 +73,9 @@ struct AgentsPage: View {
       }
       if let settings = admin.settings {
         newSessions(settings)
-        planRunsOut(settings.general)
+        if !settings.supportsAtLimit {
+          planRunsOut(settings.general)
+        }
         StartedSessionsSection(host: host)
         WorkflowSettingsSection(host: host)
       } else {
@@ -175,7 +196,7 @@ struct AgentsPage: View {
       if let model = settings.general.lightModel {
         SetMenu(
           Text("Model for lightweight tasks"), note: Text("Titles, summaries, commit messages"),
-          value: Text(verbatim: lightName(model))
+          value: Text(verbatim: lightName(model)), cut: .head
         ) { lightItems(model) }
       }
       if let commands {
@@ -193,7 +214,7 @@ struct AgentsPage: View {
     switch model {
     case .small: String(localized: "A small one")
     case .session: String(localized: "The session's")
-    case .pinned(let agentId, let model): models(agentId).first { $0.value == model }?.name ?? model
+    case .pinned(let agentId, let model): host.modelTitle(model, agentId: agentId).words
     case .other(let mode): mode
     }
   }
@@ -209,11 +230,7 @@ struct AgentsPage: View {
       let chosen: String? = if case .pinned(agent.agentId, let model) = model { model } else { nil }
       var item = PopItem.more(
         agent.name,
-        models(agent.agentId).map { choice in
-          .row(choice.name, on: choice.value == chosen) {
-            setLight(.pinned(agentId: agent.agentId, model: choice.value))
-          }
-        })
+        host.modelItems(of: agent.agentId, on: chosen) { setLight(.pinned(agentId: agent.agentId, model: $0)) })
       item.art = AnyView(AgentMark(agent.agentId, size: 19))
       items.append(item)
     }
@@ -367,7 +384,10 @@ private struct StartedSessionsSection: View {
             ]
           }
         }
-        if let idle { release(idle) }
+        if let idle {
+          release(idle)
+          idleCompaction(idle)
+        }
       } header: {
         Text("Sessions agents start")
       } footer: {
@@ -412,6 +432,42 @@ private struct StartedSessionsSection: View {
           PopItem.row(count?.formatted() ?? String(localized: "No limit"), on: idle.limit == count) {
             set(idle) { $0.limit = count }
           }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func idleCompaction(_ idle: HostSettings.IdleSessions) -> some View {
+    if let compact = idle.compact {
+      SetSwitch(
+        Text("Compact context while idle"),
+        note: Text(
+          "Supported on Claude Code (1-hour caches by default; 5-minute caches are skipped unless enabled below). Antigravity\u{2019}s threshold compaction is set on its own agent page and unaffected."
+        ),
+        on: Binding(get: { compact }, set: { apply(HostSettingsPatch().idleCompact($0)) }))
+      if compact {
+        if let minPercent = idle.compactMinPercent {
+          SetMenu(Text("Minimum context usage"), value: Text(verbatim: "\(minPercent)%")) {
+            HostSettings.IdleSessions.compactMinPercents.map { percent in
+              PopItem.row("\(percent)%", on: minPercent == percent) {
+                apply(HostSettingsPatch().idleCompactMinPercent(percent))
+              }
+            }
+          }
+        }
+        if let leadMinutes = idle.compactLeadMinutes {
+          SetMenu(Text("Compact before cache expires"), value: Text(verbatim: Self.minutes(leadMinutes))) {
+            HostSettings.IdleSessions.compactLeadMinutesOptions.map { minutes in
+              PopItem.row(Self.minutes(minutes), on: leadMinutes == minutes) {
+                apply(HostSettingsPatch().idleCompactLeadMinutes(minutes))
+              }
+            }
+          }
+        }
+        if let shortCache = idle.compactShortCache {
+          SetSwitch(
+            Text("Include 5-minute short caches"),
+            on: Binding(get: { shortCache }, set: { apply(HostSettingsPatch().idleCompactShortCache($0)) }))
         }
       }
     }
@@ -927,28 +983,6 @@ struct AddAgentPage: View {
       } catch {
         failure = error.localizedDescription
       }
-    }
-  }
-}
-
-private struct AgentReorder: ViewModifier {
-  let id: String
-  let accept: ([String]) -> Bool
-
-  func body(content: Content) -> some View {
-    if #available(iOS 16.0, *) {
-      content.draggable(id).dropDestination(for: String.self) { items, _ in accept(items) }
-    } else {
-      content
-        .onDrag { NSItemProvider(object: id as NSString) }
-        .onDrop(of: [.plainText], isTargeted: nil) { providers in
-          guard let first = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return false }
-          _ = first.loadObject(ofClass: NSString.self) { value, _ in
-            guard let text = value as? String else { return }
-            DispatchQueue.main.async { _ = accept([text]) }
-          }
-          return true
-        }
     }
   }
 }

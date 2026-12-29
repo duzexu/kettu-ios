@@ -8,6 +8,10 @@
 
 | 要做什么 | 搜原 API | 先查这里 |
 |---|---|---|
+| 行、组头及电脑标签拖排 | `UIDragInteraction`、`UIDropInteraction`、`UICollectionReusableView` | [跨页选择与拖排](#跨页选择与拖排) · `ListDragReorder`、`DirectDragReorder` |
+| 短菜单、长列表搜索及分栏跳转 | `PopButton`、`NavigationLink(value:)` | [跨页选择与拖排](#跨页选择与拖排) · `PickButton`、`RouteRow` |
+| 会话原位展开 | `Layout`、`geometryGroup` | [跨页选择与拖排](#跨页选择与拖排) · `GlideLayout`、`LegacyGlideLayout` |
+| 主机时差、令牌计数刷新 | `ObservationRegistrar`、`Observable` | [变化通知与观察](#变化通知与观察) · `measuredChanges`、`tokenUnitChanges` |
 | 会话顶部渐变与导航栏阴影 | `toolbarBackground`、`UINavigationBarAppearance` | [导航与栏位](#导航与栏位) · `TopBarGround`、`LegacyBackStyle` |
 | 市场搜索与分段栏的间距 | `Form`、`contentMargins` | [弹层与列表间距](#弹层与列表间距) · `marketTopMargin`、`marketSearchInset` |
 | 主标签栏、独立新建会话按钮、圆形返回图标 | `TabRole`、`backButtonDisplayMode` | [导航与栏位](#导航与栏位) · `RootTabs`、`LegacyBackStyle` |
@@ -25,7 +29,7 @@
 | 按路由值进入电脑、项目或 Bot 子页 | `NavigationLink(value:)` | [导航与栏位](#导航与栏位) · `KettuRouteLink` |
 | 标签和值、设置行与辅助字号换行 | `LabeledContent`、`Layout`、`AnyLayout` | [表单与卡片](#表单与卡片) · `KettuLabeledContent`、`SetRow`、`KettuAdaptiveStack` |
 | 相册单选、多选及视频导入 | `PhotosPicker`、`PhotosPickerItem` | [输入与系统呈现](#输入与系统呈现) · `kettuPhotosPicker`、`KettuPhotosPicker`、`KettuPhotoItem` |
-| 预留行高、回车发送 | `reservesSpace`、`submitLabel(.send)` | [输入与系统呈现](#输入与系统呈现) · `kettuReservedLines`、`KettuSendField` |
+| 预留行高、回车发送 | `reservesSpace`、`submitLabel(.send)` | [输入与系统呈现](#输入与系统呈现) · `kettuReservedLines`、`InboxReplyFooter` |
 | 本地化文案与插值 | `LocalizedStringResource` | [输入与系统呈现](#输入与系统呈现) · `KettuTextResource` |
 | 自动增高输入框、输入行数范围 | `TextField(axis: .vertical)`、`lineLimit` | [输入与系统呈现](#输入与系统呈现) · `KettuMultilineField` |
 | 网格、跨行标签对齐 | `Grid`、`GridRow` | [换行与自适应布局](#换行与自适应布局) · `KettuGrid`、`KettuGridRow`、`kettuGridColumn` |
@@ -56,7 +60,7 @@
 | 回顶、移动到坐标、贴底、短内容对齐 | `ScrollPosition`、`defaultScrollAnchor` | [滚动监听与定位](#滚动监听与定位) · `kettuScrollAnchors` |
 | 显示设置分组、通栏、脚注、卡片分隔线 | `ContainerValues`、`Group(sections:)`、`Group(subviews:)` | [表单与卡片](#表单与卡片) · `formPage`、`LegacyCardRows` |
 | 引导底部操作、收缩页头、开关、混色 | `labelsVisibility`、`sensoryFeedback`、`Color.mix` | [页头与基础控件](#页头与基础控件) · `StartPage`、`SoftSwitch`、`kettuMix` |
-| 行内文字保持 Text、图标、受保护配色 | `Text.foregroundStyle`、`ImageResource`、`UITraitDefinition` | [文字与图标](#文字与图标) · `kettuTextColor`、`kettuPrimaryText`、`Image(icon:)` |
+| 相邻文字拼接、行内配色与图标 | `Text` 插值、`Text.foregroundStyle`、`ImageResource`、`UITraitDefinition` | [文字与图标](#文字与图标) · `Text.kettuJoined`、`kettuTextColor`、`kettuPrimaryText`、`Image(icon:)` |
 | 空状态、搜索无结果、重试与恢复 | `ContentUnavailableView`、`.search(text:)` | [空状态](#空状态) · `KettuUnavailableView` |
 | 受保护区域的按钮、背景和主题刷新 | `UITraitBridgedEnvironmentKey`、`traitOverrides` | [主题与保护区域](#主题与保护区域) · `kettuPalette`、`kettuThemeStore` |
 | 设备画面、隐藏输入框 | `sampleBufferRenderer`、`inlinePredictionType` | [场景专用实现](#场景专用实现) · `DeviceDecoder`、`DeviceKeyboardField` |
@@ -84,6 +88,7 @@
 | 使用自定义顶栏的主标签容器 | [`.kettuTabRootNavigationBarHidden()`](../../Kettu/Common/CompatibilityNavigation.swift) | 只在 `RootTabs` 外层调用一次。15 的 `NavigationView` 内由 `LegacyBar` 在根页显示与布局时确认系统栏隐藏，退出时恢复。16 起沿用常规隐藏修饰器。各标签继续用 `.tabTopBar()` | [主标签](../../Kettu/Main/RootTabs.swift)、[顶栏](../../Kettu/Main/TabTopBar.swift) |
 | 悬浮主标签栏和新建会话 | [`RootTabs.floatingTabs`](../../Kettu/Main/RootTabs.swift)、[`.kettuReplacedTabBar()`](../../Kettu/Common/CompatibilityNavigation.swift) | 仅 15 的主标签页用。保留 `TabView`，在各页的 `safeAreaInset` 内给四个标签和独立新建按钮留位。复用 `TabIcon`、`kettuGlass` 及原选择回调。分栏已有 `SideTabs` 时不加底栏。16 起保留原系统标签栏 | [主标签根页](../../Kettu/Main/RootTabs.swift)、[请求栏](../../Kettu/Requests/RequestBar.swift) |
 | 二级页的圆形返回图标 | [`LegacyBackStyle`](../../Kettu/Common/CompatibilityNavigation.swift) | 15 的 `KettuPathStack` 和 `KettuNavigationStack` 在当前栈设置 `.minimal` 和返回指示图，透明栏沿用同一图标。普通页面直接用原导航入口，不额外添加返回按钮。已有自定义按钮仍由页面控制 | [主栈](../../Kettu/Main/RootTabs.swift)、[收缩页头](../../Kettu/Common/ShrinkingHead.swift)、[带角标的返回键](../../Kettu/Session/SessionBar.swift) |
+| 待处理数返回角标 | [SessionBackButton](../../Kettu/Session/SessionBar.swift) | 15 导航栏会丢弃零宽的角标，叠层使用文字固有宽度，按钮仍占 44 点。16 起保留原零宽定位。计数为零时隐藏角标，超过 99 显示 `99+`，辅助功能仍读完整数值 | [会话](../../Kettu/Session/SessionScreen.swift)、[项目](../../Kettu/Projects/ProjectPage.swift)、[分栏](../../Kettu/Main/SplitMain.swift) |
 | 单个条件按钮或中间标题 | [Compat](../../Kettu/Common/Compat.swift) 的 `.kettuToolbarItem(placement: .topBarTrailing) { if canEdit { … } }` | 15 在 `ToolbarItemGroup` 内判断，16 起按条件生成原工具栏项。保留原 placement、按钮、禁用与可访问性修饰 | [Bot 记忆](../../Kettu/Bots/BotMemoryView.swift)、[分栏](../../Kettu/Main/SplitMain.swift) |
 | 右上角单个图标 | [Compat](../../Kettu/Common/Compat.swift) 的 `KettuTrailingIcon { … }` 或 `.kettuTrailingIcon { if visible { … } }` | 前者放在原 `toolbar` 内，后者用于有条件的单项。15 给原按钮加圆形底和图标样式，常规高度下为 44 点，紧凑高度下为 32 点。文字操作仍用原入口。16 起保留原样式 | [市场](../../Kettu/Marketplace/MarketplaceView.swift)、[模型服务商](../../Kettu/Hosts/ModelProvidersPage.swift) |
 | 同组图标和菜单 | 原按钮接 `.kettuBarIcon()` | 原有 `ToolbarItemGroup`、确认栏中的勾号等各自接入。原生 `Menu` 在 15 仅给标签加 `LegacyBarIconLabel`。保留原可见条件、禁用和辅助标签 | [项目](../../Kettu/Projects/ProjectPage.swift)、[浏览器](../../Kettu/Surfaces/BrowserLiveView.swift) |
@@ -102,6 +107,14 @@ KettuPathStack(path: Binding(get: { app.paths[.home] ?? [] }, set: { app.paths[.
   RootTabs()
 } destination: { RouteView(route: $0) }
 ```
+
+## 跨页选择与拖排
+
+- [RouteRow](../../Kettu/Common/ListParts.swift) 在分栏列表用原 `app.openInPlace`，普通列表按箭头需求复用 `KettuRouteLink` 或 `RowLink`。对照[电脑](../../Kettu/Hosts/ComputerPage.swift)和[全部电脑](../../Kettu/Hosts/AllComputers.swift)。[根标签](../../Kettu/Main/RootTabs.swift)与侧栏都按首页、收件箱、资料库、电脑排序，角标在构造延迟标签前读原模型。
+- [PickButton](../../Kettu/Common/PickButton.swift) 只统计可选行。六项以内沿用 [PopButton](../../Kettu/Common/PopMenu.swift)，更多时保留抽屉搜索、初次滚到已选项、收键盘和空状态。15 用 `LegacyPopPlace` 定位菜单，16 起用原 `Layout`。核对 [Git](../../Kettu/Changes/GitSheets.swift)、[项目](../../Kettu/Projects/ProjectPage.swift)和[委派](../../Kettu/Session/SessionDelegateSheet.swift)的关闭与回调顺序。
+- [ListDragReorder](../../Kettu/Common/DragReorder.swift) 挂在最近的列表行或组头。15 同时识别表格单元和组头，保留原拖动范围、目标、180 毫秒防抖和结束回调。对照[代理](../../Kettu/Hosts/AgentsPages.swift)、[额度规则](../../Kettu/Hosts/AtLimitPage.swift)和首页。`DirectDragReorder` 用于[电脑标签](../../Kettu/Hosts/ComputersTab.swift)及[选择器](../../Kettu/Main/ComputerPicker.swift)，15 只提供当前位置能执行的辅助操作。
+- [首页 Bot 行](../../Kettu/Home/HomeBotRow.swift)有未读内容时为右滑操作让出手势。18 起使用原手势，旧版复用 [LegacyUsageGesture](../../Kettu/Usage/UsageParts.swift)，图表仍允许左右滑动。
+- [原位展开](../../Kettu/Session/OpenInPlace.swift) 在 16 起沿用 `GlideLayout`，17 起用 `geometryGroup`。15 的 `LegacyGlideLayout` 量取单份内容的自然高度，沿用 `RowHeight.at`、`GlideClip` 与原动效。连点、立即重排、减弱动态和底部锚点要在[会话列表容器](../../Kettu/Session/ThreadListScroller.swift)内验证。
 
 ## 滚动容器与测量
 
@@ -189,7 +202,7 @@ KettuFlow(.market, spacing: 5) {
 | 原布局 | 样式与间距 | 选用依据与调用 |
 |---|---|---|
 | `WrapLayout` | 默认 `.wrap`，指定 `spacing` 和 `lineSpacing` | 按最宽一行收拢。[工作流步骤](../../Kettu/Workflows/WorkflowParts.swift)为 5 和 7，[存储图例](../../Kettu/Hosts/StoragePage.swift)为 14 和 6。省略行距时使用横间距 |
-| `BotChipFlow` | `.bot`，横纵同距 | 填满可用宽度，过长的按钮由原内容折行。[Bot 请求](../../Kettu/Bots/BotTasksView.swift)保留回答顺序和禁用条件 |
+| `BotChipFlow` | `.bot`，横纵同距 | 填满可用宽度，过长的按钮由原内容折行。[Bot 请求](../../Kettu/Bots/BotTasksView.swift)和[额度操作](../../Kettu/Session/RateLimitCard.swift)在每个可见按钮上应用 `kettuFlowItem()`，包含有条件显示的查看详情与切换代理按钮。保留顺序和禁用条件 |
 | `MarketFlow` | `.market`，横纵同距 | 填满可用宽度，标签按自然宽度排布。[市场标签](../../Kettu/Marketplace/MarketItemPage.swift)与[主题选项](../../Kettu/Marketplace/MarketThemes.swift) |
 | `InboxFlowChips` | `.inbox`，横纵可分别设置 | [收件箱建议](../../Kettu/Overview/InboxDetailPage.swift)使用容器宽，未指定宽度时取原 340 点 |
 | `UsageWrap` | `.filters`，行间为 0 | [用量筛选](../../Kettu/Usage/StatsView.swift)按模型、项目的实际显示条件传入完整 UsageChip |
@@ -209,6 +222,8 @@ KettuFlow(.market, spacing: 5) {
 
 [CompatibilityLayout](../../Kettu/Common/CompatibilityLayout.swift) 中的 `KettuHorizontalFit` 处理两项，`KettuHorizontalChoices` 适合一组按优先级排列、由同一闭包生成的行。底层 [LegacyHorizontalChoices](../../Kettu/Theme/Typography.swift) 也供系统卡片预览使用。16 起交给 `ViewThatFits`。15 按提议宽度取首个能完整容纳的候选，否则交给 `fallback`。空数组也走 `fallback`。
 
+在会话输入栏，[模式文字](../../Kettu/Session/ComposerMenus.swift)和[来源与模型名](../../Kettu/Session/ModelTitle.swift)用 `kettuFitLabel()`。15 由隐藏副本以理想宽度测量，显示中的标签优先分配空间，仍可随父行收窄。给显示项也加 `fixedSize()` 会撑宽父行，让选择器误以为能放下完整标签。16 起保留原有固定尺寸与原生选择顺序。只在这类有独立测量副本、需要给紧凑候选让位的标签上使用。
+
 以下取自 [McpPath](../../Kettu/Marketplace/McpParts.swift)。外层保留原等宽字体、单行限制和无障碍标签。
 
 ```swift
@@ -226,7 +241,7 @@ KettuHorizontalChoices(choices: Self.forms(shortened)) { form in
 | 测量时应排除动画和位置登记 | 只在 15 分支使用 `LegacyHorizontalChoices(count:measure:content:)`。`measure` 接收索引，`content` 接收可选索引。没有合适候选时传 `nil` | [作品状态](../../Kettu/Artifacts/ArtifactViewer.swift) 仅按标题加 15 点测宽，[电脑状态](../../Kettu/Hosts/ComputerPage.swift) 按原 7 点标记宽度占位。点阵、连接脉冲和圆心登记只在可见内容中运行 |
 | 单元格文字与操作区 | [公式](../../Kettu/Session/ReplyBlocks.swift)、[Bot 新增位置](../../Kettu/Bots/BotAccessPages.swift) 共用 `KettuHorizontalFit` | 保留公式的横滚备选和原始辅助标签。权限栏只切换排法，开关选项、选择数量和添加回调仍在原页面 |
 | 各角半径不同的形状 | [`KettuUnevenRoundedRectangle`](../../Kettu/Theme/VectorShape.swift) 接受四角半径，未指定时为 0。见[评论钉](../../Kettu/Artifacts/ArtifactSheets.swift)、[作品卡片](../../Kettu/Artifacts/ArtifactCard.swift)和[工作流图](../../Kettu/Marketplace/MarketWorkflowFlow.swift) | 16 起使用原生连续圆角路径，15 按各角半径缩放系统连续圆角路径，支持 `strokeBorder`。四角分别参与 SwiftUI 插值，见[队列卡片](../../Kettu/Composer/ComposerQueue.swift)。动画效果待运行核对 |
-| 界面展示的主机名 | [URL.kettuDisplayHost](../../Kettu/Common/CompatibilityModifiers.swift) 只用于显示文字 | 16 起 `host()`，15 读取 `URLComponents.percentEncodedHost`。打开和校验保留原 URL。路径缩写走 [InstalledList.homeShort](../../Kettu/Marketplace/MarketInstalled.swift)，复制仍传原路径 |
+| 界面展示的主机名 | [URL.kettuDisplayHost](../../Kettu/Common/CompatibilityModifiers.swift) 只用于显示文字 | 16 起 `host()`，15 读取 `URLComponents.percentEncodedHost`。打开和校验保留原 URL。[画廊](../../Kettu/Session/ReplyGalleryCard.swift)的域名和路径文字分别用 `kettuHost(percentEncoded: false)` 和 `kettuPath(percentEncoded: false)`。网页准入由原 `webURL(for:)` 单独判断，保留主机不存在和空主机的区别。路径缩写走 [InstalledList.homeShort](../../Kettu/Marketplace/MarketInstalled.swift)，复制仍传原路径 |
 
 ### 用量与文档布局
 
@@ -258,7 +273,7 @@ KettuHorizontalChoices(choices: Self.forms(shortened)) { form in
 | 标签与值 | `KettuLabeledContent("Name", value: name)`、`KettuLabeledContent { value } label: { title }` | 本地化标题、动态字符串和自绘内容分开传。16 起原控件。15 在 `deskForm` 内复用 `FormValueRow`，标题优先，最小间隔 12 点，值为 15 点次色单行。表单外用环境字体。见[存储](../../Kettu/Hosts/StoragePage.swift)和[中继](../../Kettu/Hosts/OwnRelayDiscoveryView.swift) |
 | 产品名与设备名分组标题 | `Text("…").kettuFormHeading()` | 在分组的 header 内使用。15 复用原表单标题的字色、字号和大小写。16 起交给已有表单。见[添加电脑](../../Kettu/Hosts/AddComputerPage.swift)、[个人设置](../../Kettu/Settings/YouView.swift) |
 | 设置行带菜单、开关或值 | [SetRow](../../Kettu/Hosts/SetRow.swift) 及原 `SetLink`、`SetMenu`、`SetSwitch` | 保留原标签、尾部控件与动作。16 起原 Layout，15 在原控件上测量。两支共用 `SetRowWidths`。辅助字号且尾部宽于行宽四分之一时换到文字下方 |
-| 横排或纵排同一内容 | [KettuAdaptiveStack](../../Kettu/Theme/Typography.swift)`(vertical: below, alignment: .center, rowSpacing: 5, columnSpacing: 3) { … }` | `vertical` 使用原条件，竖排默认前缘对齐。横排取 rowSpacing，竖排取 columnSpacing。16 起 AnyLayout，15 使用单个 HStack 或 VStack。见[用量卡](../../Kettu/Surfaces/Cards/LimitCards.swift)、[任务行](../../Kettu/Routines/RoutineStrip.swift) |
+| 横排或纵排同一内容 | [KettuAdaptiveStack](../../Kettu/Theme/Typography.swift)`(vertical: below, alignment: .center, rowSpacing: 5, columnSpacing: 3) { … }`。横排默认居中，[子会话](../../Kettu/Session/SubSessionsPage.swift) 使用 `rowAlignment: .firstTextBaseline` | `vertical` 使用原条件，竖排默认前缘对齐。横排取 rowSpacing，竖排取 columnSpacing。16 起 AnyLayout，15 使用单个 HStack 或 VStack。见[用量卡](../../Kettu/Surfaces/Cards/LimitCards.swift)、[任务行](../../Kettu/Routines/RoutineStrip.swift) |
 | 仅套用表单样式 | `.deskForm(.regular, wideIcons: false)` | 默认可写 `.deskForm()`。`FormDensity` 的 `.regular`、`.compact` 对应最小行高 50、46 点。宽图标列为 30 点。见[电脑列表](../../Kettu/Hosts/ComputersTab.swift) |
 | 带标题的表单 | `.formPage(title)`、`.formPage(title, subtitle: subtitle)`、`.formPage(title, computer: host)`、`.formPage(title) { subtitleView }` | 标题为 `Text`，支持 `density:` 和 `wideIcons:`。已包含 `deskForm`。见[连接页](../../Kettu/Network/ConnectionPage.swift)、[个人设置](../../Kettu/Settings/YouView.swift) |
 | 原页有大图标与名称，滚动后移入顶栏 | `.heroPage(name) { mark }` | 原大标题继续留在内容区，复用已有的滚动阈值和减弱动态效果分支。见[代理页](../../Kettu/Hosts/AgentPage.swift) |
@@ -291,6 +306,10 @@ KettuHorizontalChoices(choices: Self.forms(shortened)) { form in
 | [动态颜色混合](../../Kettu/Theme/Palette.swift) | `color.kettuMix(with: other, by: fraction)`，原来用 `.device` 时加 `deviceRGB: true` | 18 起 `Color.mix`，15–17 依据同一外观解析动态颜色并插值，默认感知色彩空间。保留比例与透明度 | [引导插画](../../Kettu/Welcome/OnboardingStage.swift)、[卡片圆点](../../Kettu/Surfaces/Cards/SurfaceParts.swift)、[终端按键](../../Kettu/Terminal/KeyBar.swift) |
 
 ## 文字与图标
+
+**相邻的文字片段**　iOS 15.5 上，连续插入两个 `Text` 时，画面和辅助功能标签都可能把第二段显示为 `1`，即使该段为空。对按固定顺序紧邻的两段或三段，使用 [Text.kettuJoined](../../Kettu/Common/Compat.swift)。15 用 `Text + Text` 保留单个文本的基线、换行和各段样式，16 起仍用原插值。见[用量数字与单位](../../Kettu/Usage/UsageTiles.swift)、[Star 提示](../../Kettu/Star/StarViews.swift)和[浏览器状态](../../Kettu/Surfaces/BrowserLiveView.swift)。归并长文本时保持原平衡归并顺序。
+
+**保留整句翻译**　带本地化前缀时保留原键和参数位置。[设置变更](../../Kettu/Session/RecordLines.swift)和[小模型选项](../../Kettu/Hosts/GeneralSettingsPage.swift)在 15 只把原来无样式的 `Text(verbatim:)` 参数传成字符串，保留另一段的字重和颜色。16 起保持两个 `Text`。已有分隔符的用量脚注仍使用整句插值。
 
 | 原需求 | 复用入口 | 版本与适用范围 |
 |---|---|---|
@@ -327,6 +346,8 @@ KettuHorizontalChoices(choices: Self.forms(shortened)) { form in
 | 分享扩展 | 继续用原目标已有空状态 | [ShareView](../../KettuShare/ShareView.swift)，主应用的 KitParts 不属于该扩展 |
 
 ## 变化通知与观察
+
+**跨页读值**　主机时差用 [HostClock](../../Packages/KettuKit/Sources/KettuKit/HostClock.swift) 的 `measuredChanges` 补固定订阅，见[项目行](../../Kettu/Projects/ProjectRows.swift)。在稍后构造的行或标签上用 `observingReads`，见[最近删除](../../Kettu/Artifacts/RecentlyDeletedView.swift)。[外观设置](../../Kettu/Settings/AppearanceView.swift)的 `tokenUnitChanges` 只在 15–16 订阅原设置绑定的界面变化，见[用量](../../Kettu/Usage/StatsView.swift)和[会话上下文](../../Kettu/Session/ContextSheet.swift)。保留原存储读取及组件刷新。17 起沿用原生观察。跨目标卡片在主应用的[预览入口](../../Kettu/Surfaces/CardGallery.swift)订阅。
 
 **按读取时机选位置**　从 [PropertyObservation](../../Kettu/Common/PropertyObservation.swift) 查入口。15–16 订阅实际读取的属性，17 起由 SwiftUI 观察。对照原页面区分同步读取、延迟构建的行和稍后执行的绑定。
 
@@ -411,7 +432,7 @@ observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLoc
 
 **终端重命名**　[主机与项目](../../Kettu/Terminal/TerminalPage.swift) 和 [会话工作台](../../Kettu/Terminal/SurfacesPage.swift) 共用 [kettuNameAlert](../../Kettu/Common/PlainText.swift)。传入原 `isPresented`、`$newName`、占位词和确认闭包，`verbatimInput: false` 保持默认键盘行为。原页面未要求的文件名校验不要带入。15 使用 `TextAlert`，确认先提交再关闭，取消只关闭。16 起使用 SwiftUI 输入框。
 
-**终端按键与窗口**　长按重复见 [KeyBar](../../Kettu/Terminal/KeyBar.swift) 的 `KettuRepeatingButton`。需要保留每个标签的滚动记录时，对照 [TerminalHolder](../../Kettu/Terminal/TerminalScreen.swift) 复用 UIKit 视图，在切换与卸载时处理首响应者。高度按键盘指南和整行计算。
+**终端按键与窗口**　长按重复见 [KeyBar](../../Kettu/Terminal/KeyBar.swift) 的 `KettuRepeatingButton`。键盘已覆盖底部安全区，按键栏从 16.4 起将宿主的 `safeAreaRegions` 置空，之前在同一行内容使用 `ignoresSafeArea()`。核对终端末行与按键栏边界。需要保留每个标签的滚动记录时，对照 [TerminalHolder](../../Kettu/Terminal/TerminalScreen.swift) 复用 UIKit 视图，在切换与卸载时处理首响应者。高度按键盘指南和整行计算。
 
 **底部输入与安全区**　[任务页](../../Kettu/Tasks/TaskScreen.swift)让流程图和时间线共用同一个 [KeyboardInsetObserver](../../Kettu/Common/KeyboardSafeBottomInset.swift)。锚点放在页面背景，流程图用 `KeyboardInsetSpacer`，时间线用内含间距的 `KeyboardSafeBottomBar`。由原观察器处理窗口、模态覆盖和键盘关闭。15 的多行输入通过 `KettuMultilineField` 传入原绑定、提示及行数，具体见[操作栏](../../Kettu/Tasks/TaskDock.swift)和[评论](../../Kettu/Tasks/TaskDocumentScreen.swift)。
 
@@ -420,7 +441,9 @@ observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLoc
 - 16 起走 `UITextViewDelegate.textView(_:editMenuForTextIn:suggestedActions:)`。15 仅在当前覆盖层成为第一响应者时由 `LegacyReplySelection` 附加系统菜单项，失焦或离窗移除自己加入的项。系统决定菜单顺序和图标呈现。页面无需另挂菜单。
 - 15 的选择层使用 TextKit 1，选中时下层段落仅绘制原代码背景和引用线，覆盖层负责文字。复用 `CodeGroundFragment.drawGround`。16 起继续由 TextKit 2 片段绘制。链接长按和文字选区分开，见[会话链接预览](#场景专用实现)。
 
-**会话长回复与行内高亮**　15 没有 `UIViewRepresentable.sizeThatFits`。[AgentMessage](../../Kettu/Session/EntryViews.swift) 只把会话可用列宽 `threadReplyWidth` 传给 [MarkdownText](../../Kettu/Session/MarkdownText.swift) 的整列连续正文，供 `ReplyTextView.intrinsicContentSize` 首次测高。嵌套卡片和表格按各自容器测量。15 的 `locationForCharacter(at:)` 已含悬挂缩进，绘制底色时只计一次。段落上下间距取原富文本的段前距和行距。思考详情等混排文本保留平衡归并顺序，15 用 `Text + Text` 拼接。检查[文本视图](../../Kettu/Session/ReplyText.swift)的首帧和切换思考详情后的行高与底色对齐，分别在静止和滚动时验证。
+**会话长回复与行内高亮**　15 没有 `UIViewRepresentable.sizeThatFits`。[AgentMessage](../../Kettu/Session/EntryViews.swift) 只把会话可用列宽 `threadReplyWidth` 传给 [MarkdownText](../../Kettu/Session/MarkdownText.swift) 的整列连续正文，供 `ReplyTextView.intrinsicContentSize` 首次测高。布局后按 TextKit 实际绘制宽度测高。实际宽度与估算或上次布局不同时，通知列表重新测量，避免多折出的一行盖住下一条工具摘要。嵌套卡片和表格按各自容器测量。
+
+15 的 `locationForCharacter(at:)` 已含悬挂缩进，绘制底色时只计一次。段落上下间距取原富文本的段前距和行距。思考详情等混排文本保留平衡归并顺序，15 用 `Text + Text` 拼接。检查[文本视图](../../Kettu/Session/ReplyText.swift)的首帧和切换思考详情后的行高与底色对齐，分别在静止和滚动时验证。
 
 **会话输入与可选文本**　[PlainTextEditor](../../Kettu/Common/PlainText.swift) 复用 `PlainTextView.measure`，16 起接收 SwiftUI 宽度提案。15 通过 `KeyTextView.intrinsicContentSize` 回传高度，编辑时刷新测量，使用 `fixedSize(horizontal: false, vertical: true)` 让输入框按实际宽度换行、按测量高度显示。调用处只传原有行数范围。两条路径共用行数限制、组合输入协作和光标滚动。标签位置和断行复用 [ComposerChipFragment.drawChips](../../Kettu/Common/ComposerChips.swift) 与 `mayBreak`。长回复沿用 [ReplyTextView](../../Kettu/Session/ReplyText.swift) 的自然尺寸和基线。
 
@@ -430,7 +453,7 @@ observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLoc
 
 | 入口 | 传参及回调 |
 |---|---|
-| [会话附件](../../Kettu/Session/AttachmentTray.swift) | `.kettuPhotosPicker(isPresented:selection:maxSelectionCount:matching:preferredItemEncoding:)`。沿用剩余容量、图片和视频、`.compatible`。按返回顺序处理，图片读 Data，视频在文件回调内先调用 `stageTransferredVideo`，再由原入口完成命名和清理 |
+| [会话附件](../../Kettu/Session/AttachmentTray.swift) | `.kettuPhotosPicker(isPresented:selection:maxSelectionCount:matching:preferredItemEncoding:)`。沿用剩余容量、图片和视频、`.compatible`。按返回顺序处理，图片通过 `PickedImageTransfer` 在提供器回调内调用 `readTransferredImage` 检查原大小上限，视频在文件回调内先调用 `stageTransferredVideo`，再由原入口完成命名和清理 |
 | [Bot 头像](../../Kettu/Bots/BotAvatarPicker.swift) | `.kettuPhotosPicker(isPresented:selection:matching:)` 绑定可选单项，仅选图片，回到原 `uploadPhoto` |
 | [反馈截图](../../Kettu/Report/PhoneReportPage.swift) | `KettuPhotosPicker(selection: $pickedItems, maxSelectionCount: Self.maxScreenshots - screenshots.count, matching: .images) { AddScreenshotLabel() }`，沿用原 `loadScreenshots` |
 
@@ -440,7 +463,7 @@ observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLoc
 
 **普通多行输入**　[KettuMultilineField](../../Kettu/Common/PlainText.swift) 接收原 `Text` 标题、文字绑定、可选 `prompt` 和行数，例如 `KettuMultilineField(Text("Summary"), text: $subject, lines: 1...3)`。只设下限可用 `lines: 8...`。省略行数沿用默认增长。键盘类型、焦点、禁用及边距继续放在原调用处。16 起使用系统 `TextField`。15 通过原绑定接入 `TextEditor`，按原字体、行距与末尾空行测高，达到上限后内部滚动。格式化字段的 `vertical: false` 保留单行。见 [Git 表单](../../Kettu/Changes/GitSheets.swift)、[请求参数](../../Kettu/Session/ElicitationCards.swift)和[例行任务](../../Kettu/Routines/NewRoutinePage.swift)。
 
-**带发送键的多行输入**　[收件箱](../../Kettu/Overview/InboxDetailPage.swift) 使用 [`KettuSendField`](../../Kettu/Common/PlainText.swift)，保留 1–4 行、原可发送条件与按钮动作。16 起使用 `TextField` 和 `onSubmit`，15 复用多行测高、`KeyTextView` 和 `ReturnKeyPolicy`，区分回车、组合输入和粘贴。提及与命令仍由原 `PlainTextEditor` 处理。
+**收件箱回复**　[InboxReplyFooter](../../Kettu/Overview/InboxDetailPage.swift) 直接使用单行 `TextField`。保留原焦点、发送键、去除首尾空白和可发送条件。16 起使用原字距，15 保留系统字距。提及与命令仍由原 `PlainTextEditor` 处理。
 
 **分享扩展备注**　该目标没有编入主应用的输入文件。[ShareView](../../KettuShare/ShareView.swift) 内部的 `ShareNoteEditor` 仅供 15 的备注呈现，绑定原 `model.note`，按 1–6 行增长，表单拖动时收键盘。16 起保留系统输入。
 
@@ -450,8 +473,9 @@ observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLoc
 | [键盘与底部托盘](../../Kettu/Common/KeyboardSafeBottomInset.swift) | `KeyboardSafeBottomBar(observer: keyboard) { … }` 配同一实例的 `KeyboardInsetAnchor(observer: keyboard)` | 17 起沿用 `usesBottomSafeArea = false`，较早系统沿用原安全区计算。托盘读底部下沉量，`KeyboardInsetSpacer` 读键盘高度和显隐。只有依赖显隐的外层布局订阅 `keyboard.$isVisible`，不要重复加高度 | [新建会话](../../Kettu/NewSession/NewSessionView.swift)、[会话页](../../Kettu/Session/SessionScreen.swift)、[Bot 聊天](../../Kettu/Bots/BotChatView.swift) |
 | [带原草稿的名称弹窗](../../Kettu/Common/PlainText.swift) | `.kettuNameAlert("Rename", isPresented: $shown, text: $draft, placeholder: "Name", confirm: "Rename", disabled: invalid, action: rename)` | 16 起 SwiftUI 直接呈现输入框。15 复用 `TextAlert`，初值与逐次编辑回传同一绑定，按原条件控制主按钮。确认先取原目标，取消只关闭。会话标题用 `verbatimInput: false` 保留键盘默认设置。可选 `alternative` 只传原第二动作 | [文件重命名](../../Kettu/Files/FilesPage.swift)、[新建文件夹](../../Kettu/Projects/HostFolderBrowser.swift)、[会话标题](../../Kettu/Home/HomeMenu.swift)、[仓库可见性](../../Kettu/Changes/ChangesPage.swift) |
 | [单输入框弹窗](../../Kettu/Common/PlainText.swift) | `.background(TextAlert(…))` | UIKit 的 `UIAlertController`。配对页 16 起保留原生 `alert` 加 `TextField`，15 使用此入口。布尔值负责呈现，`text` 给初值，确认回调接收最终输入 | [扫码页](../../Kettu/Pairing/ScannerView.swift) |
-| [二维码取景](../../Kettu/Pairing/QRScanner.swift) | `QRScanner(scans: model.scans) { model.read($0) }` | 16 起走 VisionKit，15 走 AVFoundation。沿用 `CameraAccess.request()` 和原 `checking`、`ready`、`denied`、`unsupported` 分支，仅在 `ready` 呈现。沿用原重扫计数和结果回调 | [扫码页](../../Kettu/Pairing/ScannerView.swift) |
+| [二维码取景](../../Kettu/Pairing/QRScanner.swift) | `QRScanner(scans: model.scans, paused: !model.takesCodes) { model.read($0) }` | 16 起走 VisionKit，15 走 AVFoundation。沿用 `CameraAccess.request()` 和原 `checking`、`ready`、`denied`、`unsupported` 分支，仅在 `ready` 呈现。由原模型决定能否识别。配对处理中或本地网络说明遮挡时暂停，恢复时沿用原重扫计数和结果回调。15 同时检查取景页可见性，忽略暂停期间到达的识别结果 | [扫码页](../../Kettu/Pairing/ScannerView.swift) |
 | [网页登录呈现](../../Kettu/Account/KettuWebAuthenticationSession.swift) | `@Environment(\.kettuWebAuthenticationSession) private var webAuthenticationSession` | 17.4 起原 `callback:` 重载，16.4–17.3 用 `callbackURLScheme:`，15–16.3 用 `ASWebAuthenticationSession`。欢迎页沿用 `await app.account.signIn(using: webAuthenticationSession)`，保留原取消与结果处理 | [欢迎页](../../Kettu/Welcome/WelcomeView.swift)、[配对](../../Kettu/Pairing/PairingSteps.swift)、[账号](../../Kettu/Settings/AccountView.swift) |
+| 网页绘制与 PDF | [BlockRenderer](../../Kettu/Session/BlockRenderer.swift) 和[作品导出](../../Kettu/Artifacts/ArtifactActions.swift) | 模拟器编译时使用 `WKWebView` 的公开 Objective-C 接口。Swift 对 `NS_REFINED_FOR_SWIFT` 的导入名带双下划线。保留原脚本、参数、隔离域、回调、超时和 PDF 默认配置。设备沿用 Swift 接口 | [评论钉](../../Kettu/Artifacts/ArtifactWeb.swift)、[缩略图](../../Kettu/Artifacts/ArtifactThumbnails.swift)。[生成式界面](../../Kettu/Session/GenUiHtmlView.swift)原有的双参数调用无需替换 |
 | [单 URL 或纯文本分享](../../Kettu/Files/QuickLookPreview.swift) | `KettuShareLink(item: url) { label }` 或 `KettuShareLink(item: markdown) { label }` | 16 起原 ShareLink，15 用 ActivityShareSheet。文件和网络地址传 URL，纯文本传 String。保留原按钮。带主题、预览或按需导出的调用见[系统分享](#系统分享) | [添加电脑](../../Kettu/Hosts/AddComputerPage.swift)、[会话导出](../../Kettu/Session/SessionExportSheet.swift)、[安装步骤](../../Kettu/Welcome/OnboardingSteps.swift) |
 | [缩略图与媒体查看器](../../Kettu/Media/MediaItem.swift) | 源视图 `.mediaZoomSource(item)`，目标 `.mediaZoomTransition(target, in: mediaZoom)` | 18 起 `matchedTransitionSource` 与 `navigationTransition(.zoom)`，15–17 沿用系统默认呈现。保留同一命名空间、原条目与索引 | [缩略图](../../Kettu/Session/ThreadMedia.swift)、[呈现与环境传递](../../Kettu/Session/SessionScreen.swift) |
 
@@ -480,7 +504,11 @@ observingProperties([model.$step, model.$scans, model.$notACode, model.$showsLoc
 | 由下载完成回调主动弹出 | `.sheet(item: $sharingFile) { ActivityShareSheet(url: $0.url) }` | 沿用原 `SharedFileItem`、准备进度、关闭与清理顺序。保留原回调 |
 | 长按菜单 | `.kettuShareMenu { menuShare in … }`，在内部将同一个 `menuShare` 传给文件链接 | [文件树](../../Kettu/Files/FilesPage.swift)与[作品卡片](../../Kettu/Artifacts/ArtifactsView.swift)。15 由原行持有弹窗，系统长按预览抬起原行。16 起保留原自定义预览与原生分享。查看器自绘菜单保留其自身动作 |
 
-iOS 15 使用 `UIActivityViewController`。`LegacyShareButton` 和 `LegacyShareMenu` 通过 `SharePresentation` 呈现，常规宽度锚定原触发区域，紧凑宽度支持中等和完整高度。[文件预览](../../Kettu/Files/FilePreview.swift)已通过 `.sheet(item:)` 呈现，沿用原弹层。预览图和名称只作为元数据。文件使用 `NSItemProvider.registerFileRepresentation`，系统取消时通过 `Progress` 取消该次请求。16 起继续用 `ShareLink` 与 `FileRepresentation`。不要在创建行、打开菜单或生成预览标题时读文件。
+iOS 15 使用 `UIActivityViewController`。`LegacyShareButton` 和 `LegacyShareMenu` 通过 `SharePresentation` 呈现，常规宽度锚定原触发区域，紧凑宽度支持中等和完整高度。[文件预览](../../Kettu/Files/FilePreview.swift)已通过 `.sheet(item:)` 呈现，沿用原弹层。预览图和名称只作为元数据。16 起继续用 `ShareLink` 与 `FileRepresentation`。
+
+按需文件在 15 使用 [ExportActivityItem](../../Kettu/Files/QuickLookPreview.swift)。占位项只声明原内容类型。系统选定操作后，`UIActivityItemProvider` 异步调用原 `file()`，把本次导出独立生成的临时文件 URL 交给系统。保留实际文件名和扩展名，禁止用预览标题拼接文件名或传入源文件、共享缓存。取消通过 `Progress` 传给生成任务，失败通过原类型的 `NSItemProvider` 回传错误。不要在创建行、打开菜单或生成预览标题时读文件。
+
+在 15.5 上，“存储到文件”可能在文件表示的临时副本失效后才使用 URL，标记和打印还需要拿到实际文件。核验时分别检查位置选择器、标记正文和打印预览。已有下载 URL 仍直接分享，[交付文件和已发附件](../../Kettu/Files/DeliveredFileSheet.swift)使用 `keeping:` 持有原临时副本至分享结束。
 
 ## 场景专用实现
 
@@ -501,6 +529,7 @@ iOS 15 使用 `UIActivityViewController`。`LegacyShareButton` 和 `LegacyShareM
 | 用量图表可复用 `.usageScrub { point, tapped in … }` | [UsageParts](../../Kettu/Usage/UsageParts.swift) → [趋势图](../../Kettu/Usage/UsageTrend.swift)、[活动图](../../Kettu/Usage/UsageActivity.swift) | 回传局部坐标与是否点按。横拖同上，点按走 `usageTap`，详见[用量与文档布局](#用量与文档布局)。配额长按 `quotaHold` 限于 [QuotaView](../../Kettu/Usage/QuotaView.swift) |
 | 用量脚注与 MCP 动作布局 | [UsageFoot](../../Kettu/Usage/UsageParts.swift)、[McpParts](../../Kettu/Marketplace/McpParts.swift) | 18 起保留 `Group(subviews:)`。用量脚注在 16–17 借助私有 `UsageFootLine` 与 `Layout` 排版，15 见[实测布局](#用量与文档布局)。MCP 早期分支将上边距放到动作上，检查空动作时的间距 |
 | 应用内本地网络说明 | [localNetworkNote](../../Kettu/KettuApp.swift) → [LocalNetworkNoteView](../../Kettu/Welcome/LocalNetworkNoteView.swift) | `.localNetworkNote(isPresented: binding) { … }` 复用原 `fullScreenCover` 和 `StartPage`。根视图与[扫码页](../../Kettu/Pairing/ScannerView.swift)各用原绑定和继续回调。引导中的网络步骤另走原路由 |
+| 外部 Bot 密钥 `ExternalKeyField` | [ExternalSignIn](../../Kettu/Bots/ExternalSignIn.swift) | 16 起使用原 `PasteButton`。15 只用类型可用态控制按钮，点按后将原文本交给同一粘贴回调，保留去除首尾空白及原提交动作 |
 | 配对私有 `PairingCodeAlert`、`PairingPasteButton` | [ScannerView](../../Kettu/Pairing/ScannerView.swift) | 16 起原生输入弹框和 `PasteButton`。15 输入复用 `TextAlert`，粘贴按钮用 `hasStrings` 和通知更新可用态，仅点按时读剪贴板文本 |
 | 主标签页容器 `RootTabs` | [RootTabs](../../Kettu/Main/RootTabs.swift) | 18 起使用 `Tab` 和 `TabRole`。16–17 用 `tabItem` 和 `tag`。15 保留 `TabView` 并隐藏系统栏，手机布局在每个根页的 `safeAreaInset` 放置 `floatingTabs`。共用页面、图标和选择绑定，保留新建会话触发与回选时序 |
 | 标签根页上方的浮层 | [AboveTabBar](../../Kettu/Main/AboveTabBar.swift)、[MainView](../../Kettu/Main/MainView.swift) | 窗口 `.measuresWindowBottom(bars)`，根页 `.measuresTabBar(section)`，外层 `.kettuBottomBars(bars)` 注入同一实例，提示用 `.aboveTabBar(otherwise:)`。17 起按类型注入，早期订阅原测量值。保留原弹簧参数和偏移 |
@@ -513,7 +542,7 @@ iOS 15 使用 `UIActivityViewController`。`LegacyShareButton` 和 `LegacyShareM
 | 无参数小组件 | [plainConfiguration](../../KettuWidgets/HomeWidgets.swift) | 仅供 `bots`、`projects`、`usage`。实际交付使用 `AppIntentConfiguration` 和 `GlanceProvider<PlainIntent>`。源码中保留的低版本 `StaticConfiguration` 不改变整个扩展最低 17.0 的限制 |
 | 主屏和锁屏小组件的背景 | [CardRoot](../../KettuWidgets/HomeWidgets.swift) | [九个入口](../../KettuWidgets/KettuWidgets.swift)共用 `CardRoot(date: entry.date) { … } ground: { … }`。17 起系统托管背景。15 全彩主屏和 16 原背景仅为视图分支，15–16 不提供此扩展 |
 | 主屏与锁屏的尺寸及圆形背景 | [CardFamilies 与 RoundCardGround](../../KettuWidgets/HomeWidgets.swift) | `botAndSessions`、`project`、`limits` 按原顺序列出尺寸。锁屏尺寸及圆形底图的 API 从 16 起可用。锁屏新建会话仅有圆形，复用项目选项，随扩展从 17 起提供 |
-| 小组件与实时活动布局 | [ControlWidgets](../../KettuWidgets/ControlWidgets.swift)、[IslandWidth](../../Kettu/Surfaces/Cards/LiveCards.swift) | `ControlWidget` 仅限 18 起。灵动岛窄宽度读取需要编译器 6.4 及 iOS 27 起，其他情况传 `false` 给同一内容闭包。分别核对扩展注册和设备能力 |
+| 小组件与实时活动布局 | [ControlWidgets](../../KettuWidgets/ControlWidgets.swift)、[IslandWidth](../../Kettu/Surfaces/Cards/LiveCards.swift) | `ControlWidget` 仅限 18 起。灵动岛窄宽度读取需要编译器 6.4 及 iOS 27 起，16 起用 `ViewThatFits` 按原顺序选取宽度，15 的应用内预览用 `LegacyHorizontalChoices` 测量同一组内容。实际活动界面随扩展从 17 起提供 |
 | 锁屏与灵动岛的活动展示 | [注册](../../KettuWidgets/KettuWidgets.swift)、[活动视图](../../KettuWidgets/WaitingRequestsActivity.swift) | 等待请求和跟进活动的注册声明要求 16.1，包含它们的扩展要求 17.0。文件内 `context.kettuIsStale` 在 16.2 起读原过期标记，16.1 使用系统最近提供的内容。仅供该文件视图使用，不用于更改数据、订阅或推送 |
 
 ## 原版已有封装
@@ -536,7 +565,7 @@ iOS 15 使用 `UIActivityViewController`。`LegacyShareButton` 和 `LegacyShareM
 ```sh
 rg -n 'onScrollGeometryChange|kettuScrollGeometry|滚动监听' docs/ios15/controls.md
 rg -n -g '*.swift' 'onScrollGeometryChange|kettuScrollGeometry' Kettu KettuShare KettuWidgets KettuNotifications Packages/KettuKit/Sources
-git show bb63ef219774d865e82a7a50d9783f9ffbe4ebce:Kettu/Main/TabTopBar.swift
+git show 008c534f594f128212d1530e74d4014db71881e2:Kettu/Main/TabTopBar.swift
 git ls-files --others --exclude-standard -- '*.swift'
 ```
 

@@ -46,6 +46,9 @@ public enum ChannelMessage: Sendable {
   /// the terminals it had created or attached there stream no more. The next terminal request
   /// opens a new port.
   case terminalsRestarted([String])
+  /// The place of the answer to a request made with this mark: every event before it was sent
+  /// before the host answered, every event after it was sent later.
+  case answered(UUID)
   /// How the channel reaches the host: said before each connected state with the route the
   /// connection took, and after a round that reached it by no route, once what it says changes.
   case reach(HostReach)
@@ -78,6 +81,8 @@ public struct HostRequestError: Error, Hashable, Sendable, LocalizedError {
   public var retryAfterMs: Int?
   /// What a check found, with the file it is in, where the host passes the Marketplace's on.
   public var problems: [MarketPublishEntry.Problem]
+  /// Where the answer could not be read, when the host did answer.
+  public var reply: ReplyFailure?
 
   public init(
     code: String,
@@ -87,7 +92,8 @@ public struct HostRequestError: Error, Hashable, Sendable, LocalizedError {
     officialRelayRestricted: Bool = false,
     p2pReason: P2pFailureReason? = nil,
     retryAfterMs: Int? = nil,
-    problems: [MarketPublishEntry.Problem] = []
+    problems: [MarketPublishEntry.Problem] = [],
+    reply: ReplyFailure? = nil
   ) {
     self.code = code
     self.message = message
@@ -100,7 +106,11 @@ public struct HostRequestError: Error, Hashable, Sendable, LocalizedError {
     self.p2pReason = p2pReason
     self.retryAfterMs = retryAfterMs
     self.problems = problems
+    self.reply = reply
   }
+
+  /// The connection went before the answer came. The channel says so as a change of state too.
+  public var isConnectionLost: Bool { reply == nil && (code == "offline" || code == "host_restarted") }
 
   public var errorDescription: String? { message }
 
@@ -150,6 +160,9 @@ public struct HostRequestError: Error, Hashable, Sendable, LocalizedError {
   /// A request answered first, here or on another device; its entry's update shows the answer.
   public var answeredAlready: Bool { code == "not_found" && reason == "already_answered" }
 
+  /// Whether the host refused an answer because the request was already answered or withdrawn.
+  public var isRequestGone: Bool { code == "not_found" || answeredAlready || reason == "already_answered" }
+
   /// The host is older than the method, which it does not know.
   public var unknownMethod: Bool { code == "unknown_method" }
 
@@ -194,6 +207,10 @@ public protocol HostChannel: Sendable {
   /// ArrayBuffer. Cancelling the task gives up the byte streams: an upload not yet read, or a
   /// result's, which then throws `CancellationError`.
   func request(_ method: String, _ params: JSONValue) async throws -> JSONValue
+  /// Sends one request as `request(_:_:)` does, and says the place of its answer among the
+  /// messages as `ChannelMessage.answered(mark)`, before the result returns. `marked` is false when
+  /// this channel does not say it. A request that fails has no such message.
+  func request(_ method: String, _ params: JSONValue, mark: UUID) async throws -> (result: JSONValue, marked: Bool)
   /// Sends requests in the order given, none waiting for the answer to the one before, so the
   /// host takes them in that order; the results come back in the same order.
   func requests(_ calls: [(method: String, params: JSONValue)]) async -> [Result<JSONValue, any Error>]
@@ -202,6 +219,12 @@ public protocol HostChannel: Sendable {
 }
 
 extension HostChannel {
+  public func request(_ method: String, _ params: JSONValue, mark: UUID) async throws
+    -> (result: JSONValue, marked: Bool)
+  {
+    (try await request(method, params), false)
+  }
+
   public func requests(_ calls: [(method: String, params: JSONValue)]) async -> [Result<JSONValue, any Error>] {
     var results: [Result<JSONValue, any Error>] = []
     for call in calls {

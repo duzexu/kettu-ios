@@ -610,7 +610,7 @@ struct ComputerSections: View {
 
   @ViewBuilder private var away: some View {
     Section {
-      KettuRouteLink(value: AppRoute.hostSessions(host.id, filter: .all)) {
+      RouteRow(route: .hostSessions(host.id, filter: .all)) {
         KettuLabeledContent {
           count(host.visibleSessions.count)
         } label: {
@@ -653,7 +653,7 @@ struct ComputerSections: View {
   private func row<Value: View>(
     _ title: LocalizedStringKey, _ icon: ImageResource, to route: AppRoute, @ViewBuilder value: () -> Value
   ) -> some View {
-    KettuRouteLink(value: route) {
+    RouteRow(route: route) {
       KettuLabeledContent {
         value().monospacedDigit()
       } label: {
@@ -682,11 +682,7 @@ private struct ComputerAgentRow: View {
   @ViewBuilder private var observedContent: some View {
     let signIn = host.requiresOfficialSignIn(agent)
     let route = AppRoute.manage(host.id, .agent(agent.id))
-    if signIn {
-      RowLink(value: route) { row(signIn: true) }
-    } else {
-      KettuRouteLink(value: route) { row(signIn: false) }
-    }
+    RouteRow(route: route, chevron: !signIn) { row(signIn: signIn) }
   }
 
   private func row(signIn: Bool) -> some View {

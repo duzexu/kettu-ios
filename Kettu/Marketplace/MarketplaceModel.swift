@@ -166,7 +166,8 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
         $keys, $connections, $status, $search, $searching,
         $busy, $connecting, $toast, $query, $space,
         $discoverFilter, $skillFilesCache, $skillUpdates, $keptRead, $communityPages,
-        $communityInstalled, $listings, $listingFlows, $account, $accountLoaded,
+        $communityInstalled, $listings, $listingFlows, $accountState, $pluginChannelQueues, $pluginToolAgentQueues,
+        $openToolAgentsDrawers,
         $published, $publishedError, $added, $addedForComputer,
       ].compactMap { $0 })
   }
@@ -185,6 +186,13 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
   @KettuTracked private(set) var searching = false
   /// What is being installed or changed, by item id.
   @KettuTracked var busy: Set<String> = []
+  /// Per-channel queued edits for installed plugins, keyed by plugin id and channel id.
+  @KettuTracked var pluginChannelQueues: [String: PluginSwitchQueue<[String]>] = [:]
+  /// Per-plugin queued edits for tool-agent assignment, keyed by plugin id.
+  @KettuTracked var pluginToolAgentQueues: [String: PluginSwitchQueue<MarketAgents>] = [:]
+  /// Plugins whose tool-agent assignment drawer is currently open.
+  @KettuTracked var openToolAgentsDrawers: Set<String> = []
+  var pluginTurns: [String: Task<Void, Never>] = [:]
   @KettuTracked var connecting: ConnectFlow? = nil
   /// The latest change, for the page's toast.
   @KettuTracked var toast: MarketToast? = nil
@@ -219,10 +227,17 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
   @KettuTracked var listings: [String: ListingRead] = [:]
   /// Workflow listings' flows as their current versions' files read, by listing id.
   @KettuTracked var listingFlows: [String: ListingFlow] = [:]
+  /// State of the host's Marketplace account check (`market.account`).
+  @KettuTracked var accountState = MarketAccountLoadState()
   /// The computer's Kettu account; nil while it is signed out or its services are off.
-  @KettuTracked var account: MarketAccount? = nil
+  var account: MarketAccount? {
+    get { accountState.account }
+    set { accountState.account = newValue }
+  }
   /// 是否已完成一次账号状态检查，避免未登录时在 Published 持续转圈。
-  @KettuTracked var accountLoaded = false
+  var accountLoaded: Bool { accountState.loaded }
+  /// Last failure from checking the host's Kettu account, if any.
+  var accountError: String? { accountState.error }
   @KettuTracked var published: MarketPublished? = nil
   @KettuTracked var publishedError: String? = nil
   /// A server added by hand and what its sign-in check found, for the sheet that follows Add.
@@ -486,6 +501,16 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
 
   /// Toggles a built-in Kettu skill by name and updates the host settings and local snapshot.
   func setBuiltInSkill(name: String, on: Bool) async {
+    do {
+      try await host.saves.run("market/builtin-skills") { [self] in
+        try await saveBuiltInSkill(name: name, on: on)
+      }
+    } catch {
+      show(String(localized: "Couldn't change \(name): \(error.localizedDescription)"), ok: false)
+    }
+  }
+
+  private func saveBuiltInSkill(name: String, on: Bool) async throws {
     var off: Set<String>
     if let keptOff = kept?.disabledBuiltinSkills {
       off = Set(keptOff)
@@ -493,19 +518,15 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
       off = Set((skills?.builtIn ?? []).filter { !$0.isEnabled }.map(\.name))
     }
     if on { off.remove(name) } else { off.insert(name) }
-    do {
-      let updated = try await host.client.setDisabledBuiltinSkills(off.sorted())
-      kept = updated
-      let resolvedOff = Set(updated.disabledBuiltinSkills ?? [])
-      if var currentSkills = skills, var builtIn = currentSkills.builtIn {
-        for idx in builtIn.indices {
-          builtIn[idx].enabled = !resolvedOff.contains(builtIn[idx].name)
-        }
-        currentSkills.builtIn = builtIn
-        skills = currentSkills
+    let updated = try await host.client.setDisabledBuiltinSkills(off.sorted())
+    kept = updated
+    let resolvedOff = Set(updated.disabledBuiltinSkills ?? [])
+    if var currentSkills = skills, var builtIn = currentSkills.builtIn {
+      for idx in builtIn.indices {
+        builtIn[idx].enabled = !resolvedOff.contains(builtIn[idx].name)
       }
-    } catch {
-      show(String(localized: "Couldn't change \(name): \(error.localizedDescription)"), ok: false)
+      currentSkills.builtIn = builtIn
+      skills = currentSkills
     }
   }
 
@@ -581,7 +602,7 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
         updatedCount += 1
       } else if skillUpdates[skill.id]?.hasUpdate == true {
         if let reloaded = try? await host.client.reloadSkill(skill.id) {
-          try? await saveSkills((kept?.skills ?? []).map { $0.id == reloaded.id ? reloaded : $0 })
+          try? await editSkills { $0.map { $0.id == reloaded.id ? reloaded : $0 } }
           updatedCount += 1
         }
       }
@@ -653,12 +674,30 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
 
   // MARK: Servers
 
-  func saveServers(_ servers: [MarketServer]) async throws {
-    kept = try await host.client.setMarketServers(servers)
+  /// Changes the servers Kettu keeps, built on the list the change before it left.
+  func editServers(_ edit: @escaping @MainActor ([MarketServer]) -> [MarketServer]) async throws {
+    try await host.saves.run("market/servers") { [self] in
+      kept = try await host.client.setMarketServers(edit(kept?.mcp ?? []))
+    }
   }
 
-  func saveSkills(_ skills: [MarketSkill]) async throws {
-    kept = try await host.client.setMarketSkills(skills)
+  /// Changes the skills Kettu keeps, built on the list the change before it left.
+  func editSkills(_ edit: @escaping @MainActor ([MarketSkill]) -> [MarketSkill]) async throws {
+    try await host.saves.run("market/skills") { [self] in
+      kept = try await host.client.setMarketSkills(edit(kept?.skills ?? []))
+    }
+  }
+
+  /// Sends some servers to change or remove by id, after the server changes before it.
+  private func editByID(
+    put: @escaping @MainActor ([MarketServer]) -> [MarketServer], remove: [String] = []
+  ) async throws {
+    try await host.saves.run("market/servers") { [self] in
+      let servers = (kept?.mcp ?? []).filter { !remove.contains($0.id) }
+      let changed = put(servers)
+      let next = servers.map { server in changed.first { $0.id == server.id } ?? server }
+      kept = try await host.client.editMarketServers(put: changed, remove: remove, kept: next)
+    }
   }
 
   func show(
@@ -701,12 +740,15 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
     guard !busy.contains(server.id) else { return false }
     busy.insert(server.id)
     defer { busy.remove(server.id) }
-    let others = (kept?.mcp ?? []).filter { $0.id != server.id }
-    let entry = MarketServer(
-      id: server.id, name: MarketServer.name(for: server.id, kept: others), title: server.title,
-      source: Self.source(of: server.id), version: server.version, spec: server.spec, agents: agents, on: true)
     do {
-      try await saveServers(others + [entry])
+      try await editServers { list in
+        let others = list.filter { $0.id != server.id }
+        return others + [
+          MarketServer(
+            id: server.id, name: MarketServer.name(for: server.id, kept: others), title: server.title,
+            source: Self.source(of: server.id), version: server.version, spec: server.spec, agents: agents, on: true)
+        ]
+      }
     } catch {
       show(String(localized: "Couldn't install \(server.title): \(error.localizedDescription)"), ok: false)
       return false
@@ -764,24 +806,30 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
     }
   }
 
-  func changeServer(_ id: String, _ change: (inout MarketServer) -> Void) async {
-    guard var servers = kept?.mcp, let index = servers.firstIndex(where: { $0.id == id }) else { return }
-    change(&servers[index])
+  func changeServer(_ id: String, _ change: @escaping @MainActor (inout MarketServer) -> Void) async {
+    guard let title = keptServer(id)?.title else { return }
     do {
       // By id, so a change made at the same time on the computer or another device is kept.
-      kept = try await host.client.editMarketServers(put: [servers[index]], kept: servers)
+      try await editByID(put: { servers in
+        guard var server = servers.first(where: { $0.id == id }) else { return [] }
+        change(&server)
+        return [server]
+      })
     } catch {
-      show(String(localized: "Couldn't change \(servers[index].title): \(error.localizedDescription)"), ok: false)
+      show(String(localized: "Couldn't change \(title): \(error.localizedDescription)"), ok: false)
     }
   }
 
   /// 仅更新单个 MCP 服务器的 `terminal` 开关字段并无损保留其余字段；若旧版宿主（< v0.1.57）拒绝该字段，提示升级且不破坏配置。
   @discardableResult
   func setServerTerminal(_ id: String, on: Bool) async -> Bool {
-    guard var servers = kept?.mcp, let index = servers.firstIndex(where: { $0.id == id }) else { return false }
-    servers[index].terminal = on
+    guard let title = keptServer(id)?.title else { return false }
     do {
-      kept = try await host.client.editMarketServers(put: [servers[index]], kept: servers)
+      try await editByID(put: { servers in
+        guard var server = servers.first(where: { $0.id == id }) else { return [] }
+        server.terminal = on
+        return [server]
+      })
       return true
     } catch let error as HostRequestError where error.rejectsMarketServerTerminal {
       show(
@@ -789,15 +837,14 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
         ok: false)
       return false
     } catch {
-      show(String(localized: "Couldn't change \(servers[index].title): \(error.localizedDescription)"), ok: false)
+      show(String(localized: "Couldn't change \(title): \(error.localizedDescription)"), ok: false)
       return false
     }
   }
 
   func uninstallServer(_ server: MarketServer) async {
     do {
-      kept = try await host.client.editMarketServers(
-        remove: [server.id], kept: (kept?.mcp ?? []).filter { $0.id != server.id })
+      try await editByID(put: { _ in [] }, remove: [server.id])
       show(String(localized: "\(server.title) uninstalled."))
     } catch {
       show(String(localized: "Couldn't change \(server.title): \(error.localizedDescription)"), ok: false)
@@ -820,14 +867,15 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
     connecting = ConnectFlow(serverId: id, title: title, fresh: false, showReady: showReady, phase: .starting)
     if let server, keptServer(id) == nil {
       connecting?.fresh = true
-      let others = (kept?.mcp ?? []).filter { $0.id != id }
       do {
-        try await saveServers(
-          others + [
+        try await editServers { list in
+          let others = list.filter { $0.id != id }
+          return others + [
             MarketServer(
               id: id, name: MarketServer.name(for: id, kept: others), title: title, source: Self.source(of: id),
               version: server.version, spec: server.spec, agents: agents, on: true)
-          ])
+          ]
+        }
       } catch {
         connecting = ConnectFlow(
           serverId: id, title: title, fresh: false, showReady: showReady, phase: .failed(error.localizedDescription))
@@ -886,7 +934,7 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
   }
 
   private func dropFresh(_ id: String) async {
-    try? await saveServers((kept?.mcp ?? []).filter { $0.id != id })
+    try? await editServers { $0.filter { $0.id != id } }
   }
 
   /// 通知宿主机重新在本地浏览器中打开进行中的 OAuth 授权页；无头宿主或旧版宿主优雅降级为复制链接。
@@ -938,7 +986,8 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
       var skill = try await host.client.addSkill(source)
       skill.agents = agents
       skill.on = true
-      try await saveSkills((kept?.skills ?? []).filter { $0.id != skill.id } + [skill])
+      let added = skill
+      try await editSkills { $0.filter { $0.id != added.id } + [added] }
       ready(MarketText.title(skill.name), agents, onChange: onChange)
       return true
     } catch {
@@ -947,21 +996,22 @@ final class MarketplaceModel: @preconcurrency ObservableObject {
     }
   }
 
-  func changeSkill(_ id: String, _ change: (inout MarketSkill) -> Void) async {
-    guard var skills = kept?.skills, let index = skills.firstIndex(where: { $0.id == id }) else { return }
-    change(&skills[index])
+  func changeSkill(_ id: String, _ change: @escaping @MainActor (inout MarketSkill) -> Void) async {
+    guard let name = kept?.skills.first(where: { $0.id == id })?.name else { return }
     do {
-      try await saveSkills(skills)
+      try await editSkills { skills in
+        var skills = skills
+        if let index = skills.firstIndex(where: { $0.id == id }) { change(&skills[index]) }
+        return skills
+      }
     } catch {
-      show(
-        String(localized: "Couldn't change \(MarketText.title(skills[index].name)): \(error.localizedDescription)"),
-        ok: false)
+      show(String(localized: "Couldn't change \(MarketText.title(name)): \(error.localizedDescription)"), ok: false)
     }
   }
 
   func removeSkill(_ skill: MarketSkill) async {
     do {
-      try await saveSkills((kept?.skills ?? []).filter { $0.id != skill.id })
+      try await editSkills { $0.filter { $0.id != skill.id } }
       show(String(localized: "\(MarketText.title(skill.name)) removed."))
     } catch {
       show(

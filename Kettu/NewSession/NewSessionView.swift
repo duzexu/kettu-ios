@@ -13,7 +13,7 @@ struct NewSessionTarget: Identifiable, Hashable {
   /// What was shared to Kettu for this session: the first message, and pictures and files that go
   /// with it once its host is connected.
   var draft = ""
-  var files: [SharedFile] = []
+  var shareId: UUID?
 
   static func == (a: NewSessionTarget, b: NewSessionTarget) -> Bool { a.id == b.id }
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -26,8 +26,6 @@ struct NewSessionView: View {
   let target: NewSessionTarget
   @EnvironmentObject private var app: AppModel
   @Environment(\.horizontalSizeClass) private var sizeClass
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.kettuProtectedSurface) private var protectedSurface
   @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
 
   @State private var prompt = ""
@@ -41,6 +39,9 @@ struct NewSessionView: View {
   @State private var roleModel: String?
   @State private var roleEffort: String?
   @State private var values: [String: ConfigValue] = [:]
+  /// Every option the user picked, kept once the prepared session has it and `values` lets it go:
+  /// a start with the same ones is the same start.
+  @State private var picks: [String: ConfigValue] = [:]
   /// Explicit provider selection for this new session draft (nil uses the agent's default).
   @State private var draftProvider: SessionProviderArg? = nil
   /// What the host's prepared session was opened for; its options show while that is still shown.
@@ -52,13 +53,15 @@ struct NewSessionView: View {
   @State private var focused = false
   @State private var pageHeight: CGFloat = 0
   @State private var openingHeight: CGFloat = 0
+  @State private var scrolled = false
   @State private var composerHeight: CGFloat = 0
   @State private var keyboard = KeyboardInsetObserver()
   /// The pictures and files for the first message, added on the host they were picked for.
   @State private var drafts: DraftAttachments?
+  /// A New session share waiting while another computer still holds unsent attachments here.
+  @State private var deferredShare: (id: UUID, hostId: String, draft: String)?
   /// Whether the box is kept on this device as New session's draft.
   @State private var keeping = Keeping.notYet
-  @State private var sharedAdded = false
   @State private var choosingPhotos = false
   @State private var takingPhoto = false
   @State private var choosingFiles = false
@@ -110,6 +113,11 @@ struct NewSessionView: View {
   private var agent: String? { agents.contains { $0.id == agentId } ? agentId : agents.first?.id }
   /// The draft's attachments while their host is the one the session starts on.
   private var attachments: DraftAttachments? { drafts?.host === host ? drafts : nil }
+  /// The computer still holding what was attached, while the page shows another one.
+  private var holder: HostModel? {
+    guard let drafts, !drafts.isEmpty, drafts.host !== place else { return nil }
+    return drafts.host
+  }
   private var isEmpty: Bool { prompt.isEmpty && (drafts?.isEmpty ?? true) }
   /// The computer, agent and folder the session would start with.
   private var startKey: String { "\(host?.id ?? "")\n\(agent ?? "")\n\(project ?? "")" }
@@ -120,11 +128,15 @@ struct NewSessionView: View {
   }
   /// The agent's options at the values picked here.
   private var options: [ConfigOption] {
-    let known = place?.agentOptions.first { $0.agentId == agent }
-    if let config = preparedSession?.prepared?.config {
-      return config.showing(picks: values, levels: known?.levels ?? [:], noLevels: known?.noLevels ?? [])
+    guard let place, let agent else { return [] }
+    let provider = effectiveProviderArg(for: agent, on: place)?.view
+    guard let config = preparedSession?.prepared?.config else {
+      return place.startOptions(of: agent, picks: values, provider: provider)
     }
-    return known?.startConfig(picks: values) ?? []
+    let known = place.agentOptions.first { $0.agentId == agent }
+    let shown = config.showing(picks: values, levels: known?.levels ?? [:], noLevels: known?.noLevels ?? [])
+    return place.served(
+      shown, by: provider, agentId: agent, picks: values, reportedOn: preparedSession?.provider)
   }
   private var mode: ConfigOption? { options.first { $0.category == .mode } }
 
@@ -176,7 +188,9 @@ struct NewSessionView: View {
   }
 
   /// The chosen computer has no agent to start with, so the install guide shows.
-  private var noAgent: Bool { host?.loaded == true && agents.isEmpty }
+  private var noAgent: Bool { host?.known.contains(.agents) == true && agents.isEmpty && !agentsMissing }
+  /// Its agents could not be read, so whether it has one is not known.
+  private var agentsMissing: Bool { agents.isEmpty && host?.gaps[.agents] != nil }
 
   // MARK: Slash commands & @ Mentions
 
@@ -220,11 +234,13 @@ struct NewSessionView: View {
 
   var body: some View {
     observingProperties(
-      WorktreeChoice.shared.choiceChanges + [drafts?.$items, drafts?.$surfaces, keyboard.$isVisible]
+      WorktreeChoice.shared.choiceChanges + [
+        drafts?.$items, drafts?.$surfaces, drafts?.$overflows, keyboard.$isVisible,
+      ]
         + app.allHosts.flatMap { [$0.$info, $0.$state, $0.$account, $0.$refusedAccount] }
         + [
           host?.$projects, host?.$agents, host?.$prepared, host?.$agentOptions, host?.$summaries,
-          host?.$providers, host?.$agentProviders, host?.$loaded, host?.$features,
+          host?.$providers, host?.$agentProviders, host?.$known, host?.$features,
         ]
         + [host?.$star, host?.$closing]
     ) { observingReads { sessionPage } }
@@ -232,7 +248,7 @@ struct NewSessionView: View {
 
   private var sessionPage: some View {
     follow(page)
-      .navigationTitle(title)
+      .kettuNavigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .alert(
         workflow == nil ? "Couldn't start the session" : "Couldn't start the task",
@@ -256,7 +272,9 @@ struct NewSessionView: View {
         if let host { KettuNavigationStack { WorktreeSettingsPage(host: host, project: item) }.kettuSheet() }
       }
       .onAppear(perform: opened)
+      .onDisappear(perform: releaseDeferredShare)
       .kettuOnChange(of: hosts.map(\.id)) { settle() }
+      .kettuOnChange(of: paired.map(\.id)) { dropRemoved() }
   }
 
   private var title: Text {
@@ -276,6 +294,14 @@ struct NewSessionView: View {
         .frame(maxWidth: .infinity)
     }
     .kettuScrollAnchors(alignment: wide ? .bottom : .top)
+    // The keyboard moves the insets by a hair as it comes up, which the system takes for a scroll and
+    // then blurs the greeting at the page's top.
+    .kettuScrollGeometry(for: Bool.self) {
+      $0.contentOffset.y + $0.contentInsets.top > 1
+    } action: { _, now in
+      scrolled = now
+    }
+    .kettuScrollEdgeTopHidden(!scrolled)
     .kettuFittingKeyboardDismissal(immediately: true)
     .kettuScrollPhase { oldPhase, phase in
       if oldPhase != .interacting && phase == .interacting { keyboard.dismissKeyboard() }
@@ -292,7 +318,7 @@ struct NewSessionView: View {
             }
             composer
           }
-          .frame(maxWidth: wide ? 806 : .infinity)
+          .frame(maxWidth: wide ? 760 : .infinity)
           .frame(maxWidth: .infinity)
           .kettuGeometry(for: CGFloat.self) {
             GeometrySafety.nonNegativeFinite($0.size.height)
@@ -303,12 +329,13 @@ struct NewSessionView: View {
         }
       }
     }
-    .ignoresSafeArea(.keyboard, edges: .bottom)
+    // Measure inside the page that ignores the keyboard.
     .kettuGeometry(for: CGFloat.self) {
       GeometrySafety.nonNegativeFinite($0.size.height)
     } action: { height in
       if GeometrySafety.valueChangedMeaningfully(from: pageHeight, to: height) { pageHeight = height }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
     .background { KeyboardInsetAnchor(observer: keyboard).ignoresSafeArea() }
     .animation(.easeOut(duration: 0.2), value: isEmpty)
     .animation(.easeOut(duration: 0.2), value: workflow?.entry.id)
@@ -329,7 +356,7 @@ struct NewSessionView: View {
         TaskSteps(
           entry: workflow.entry, workflow: workflow.workflow, host: host, taskPins: taskPins, first: firstPick,
           notes: taskNotes, choose: { picking = $0 })
-      } else if isEmpty || wide || host == nil || noAgent {
+      } else if isEmpty || wide || host == nil || noAgent || agentsMissing {
         // A wide page keeps the greeting's room, so the composer stays where it is.
         Group {
           NewSessionHero()
@@ -346,6 +373,8 @@ struct NewSessionView: View {
         .accessibilityHidden(!isEmpty)
         if host == nil {
           AwayComputers(hosts: place.map { hosts.isEmpty ? paired : [$0] } ?? [])
+        } else if agentsMissing, let notice = host.flatMap({ ListGapNotice($0, of: [.agents]) }) {
+          notice
         } else if let host, noAgent {
           AgentGuide(host: host) { app.open($0) }
         } else {
@@ -359,7 +388,7 @@ struct NewSessionView: View {
   /// What the page keeps up to date while it is open.
   private func follow(_ page: some View) -> some View {
     follow2(page)
-      .kettuOnChange(of: host?.id, initial: true) { followHost() }
+      .kettuOnChange(of: place?.id, initial: true) { followHost() }
       .task(id: "\(host?.id ?? "")/\(project ?? "")") { await readBranch() }
       .task(id: startKey) { await followPrepared() }
       .task(id: host?.id) { await library?.follow() }
@@ -401,7 +430,10 @@ struct NewSessionView: View {
         attachments?.keepMentions(in: prompt)
         keepDraft()
       }
-      .kettuOnChange(of: drafts?.saved.items) { keepDraft() }
+      .kettuOnChange(of: drafts?.saved.items) {
+        keepDraft()
+        finishUploadedShares()
+      }
       .task(id: attachments.map(ObjectIdentifier.init)) { await attachments?.confirmRestored() }
       .kettuOnChange(of: covered) { _, covered in
         guard !covered else { return }
@@ -439,13 +471,25 @@ struct NewSessionView: View {
   private func opened() {
     guard !ready else { return }
     ready = true
-    if target.draft.isEmpty, target.files.isEmpty {
+    // A share joins the draft left here before, so neither is lost.
+    if target.draft.isEmpty || target.shareId != nil {
       restoreDraft()
       keeping = .on
-    } else {
-      prompt = target.draft
     }
     settle()
+    if let id = target.shareId,
+      !PendingSharePlanner.canTakeNewSessionShare(shareHostId: target.hostId, holderHostId: holder?.id),
+      let shareHost = target.hostId
+    {
+      // Another computer holds unsent attachments here: keep this share intact until those go.
+      deferredShare = (id: id, hostId: shareHost, draft: target.draft)
+    } else {
+      if !target.draft.isEmpty {
+        prompt = prompt.isEmpty ? target.draft : prompt + "\n\n" + target.draft
+      }
+      if let id = target.shareId { takeOver(share: id) }
+    }
+    followHost()
     if UIDevice.current.userInterfaceIdiom == .phone, Self.hasRoomForKeyboard { focused = true }
   }
 
@@ -472,12 +516,15 @@ struct NewSessionView: View {
   }
 
   /// Takes another computer: the same agent when it has one, else its first. What was attached
-  /// stays on the computer it was added on.
+  /// on the computer the page leaves goes; what another one still holds stays there.
   private func switchHost(to next: HostModel) {
     let harness = agent.map(AgentMark.harness)
-    drafts?.removeAll()
-    drafts = nil
+    if holder == nil {
+      drafts?.removeAll()
+      drafts = nil
+    }
     values = [:]
+    picks = [:]
     draftProvider = nil
     role = nil
     roleModel = nil
@@ -492,9 +539,46 @@ struct NewSessionView: View {
     }
   }
 
+  private func goBack(to owner: HostModel) {
+    releaseDeferredShare()
+    switchHost(to: owner)
+    let last = app.lastSessionPlace
+    projectPath = last?.host.id == owner.id ? last?.projectPath : nil
+    noProject = false
+  }
+
+  private func removeHeld() {
+    drafts?.removeAll()
+    drafts = nil
+    followHost()
+  }
+
+  /// A computer this device no longer pairs with takes what it held with it.
+  private func dropRemoved() {
+    guard drafts?.host?.wasRemoved ?? true else { return }
+    drafts = nil
+    followHost()
+  }
+
+  private func applyDeferredShareIfReady() {
+    guard let deferred = deferredShare, deferred.hostId == place?.id else { return }
+    deferredShare = nil
+    if !deferred.draft.isEmpty {
+      prompt = prompt.isEmpty ? deferred.draft : prompt + "\n\n" + deferred.draft
+    }
+    takeOver(share: deferred.id)
+  }
+
+  private func releaseDeferredShare() {
+    guard let deferred = deferredShare else { return }
+    deferredShare = nil
+    app.deferShare(deferred.id)
+  }
+
   private func choose(agent id: String, values chosen: [String: ConfigValue] = [:]) {
     agentId = id
     values = chosen
+    picks = chosen
     draftProvider = nil
     role = nil
     roleModel = nil
@@ -502,8 +586,6 @@ struct NewSessionView: View {
   }
 
   // MARK: The composer
-
-  private var keyboardUp: Bool { keyboard.isVisible }
 
   /// The commands or files matching the word at the caret, right over the composer.
   @ViewBuilder private var suggestions: some View {
@@ -528,37 +610,43 @@ struct NewSessionView: View {
         prompt = text
         moveCaret = at
       }
-      .padding(.horizontal, 10)
+      .padding(.horizontal, 8)
       .padding(.bottom, 8)
     }
   }
 
+  /// The same box as in a session. Its row stays while the keyboard is up, because it holds the
+  /// project and working copy still to pick.
   private var composer: some View {
-    let radii = Palette.radii(dark: colorScheme == .dark, protected: protectedSurface)
-    let inner = RoundedRectangle(
-      cornerRadius: radii.hasCustomRadius ? radii.composerCard : 21, style: .continuous)
-    let outer = RoundedRectangle(
-      cornerRadius: radii.hasCustomRadius ? radii.composerTray : 25, style: .continuous)
-    return VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 0) {
-        if let attachments, AttachmentTray.shows(attachments) {
-          AttachmentTray(attachments: attachments).padding(.horizontal, 12).padding(.top, 6)
+    ComposerTray {
+      VStack(alignment: .leading, spacing: 10) {
+        if let holder {
+          heldNotice(holder).padding(.horizontal, 8)
+        } else if let drafts, AttachmentTray.shows(drafts) {
+          AttachmentTray(attachments: drafts).padding(.horizontal, 8)
         }
-        field
+        field.padding(.horizontal, 8)
         controls
       }
-      .background {
-        inner.fill(Palette.composerCard)
-        ThemeBackgroundLayer(region: .composer).clipShape(inner)
-      }
-      .overlay(inner.strokeBorder(Palette.line, lineWidth: 0.5))
+    } row: {
       tray
     }
-    .padding([.horizontal, .top], 4)
-    .kettuGlass(in: outer, tint: Palette.composerTrayTint, fallback: .tray)
-    .padding(.horizontal, 10)
-    .padding(.bottom, keyboardUp ? 8 : 0)
+    .typing($focused)
     .keyboardAway(while: choosingAgent || choosingProject || choosingWorktree, focused: $focused)
+  }
+
+  private func heldNotice(_ owner: HostModel) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("What you attached is still on \(owner.displayName). Send it from there, or remove it.")
+        .font(Typography.facts)
+        .foregroundStyle(Palette.warning)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 8) {
+        Button("Switch to \(owner.displayName)") { goBack(to: owner) }.buttonStyle(.secondary(.small))
+        Button("Remove", action: removeHeld).buttonStyle(.quiet(.small))
+      }
+      .lineLimit(1)
+    }
   }
 
   private var field: some View {
@@ -566,7 +654,7 @@ struct NewSessionView: View {
     let matches = slashMatches
     return PlainTextEditor(
       placeholder: workflow == nil ? "Describe a task…" : "What should it build?", text: $prompt,
-      lines: pageHeight > 0 && pageHeight < 720 ? 1...4 : 1...7, isFocused: $focused,
+      lines: pageHeight > 0 && pageHeight < 720 ? 1...4 : 2...6, isFocused: $focused,
       onKey: { key in
         let slash = activeSlash
         let matches = slashMatches
@@ -599,35 +687,28 @@ struct NewSessionView: View {
     .kettuOnChange(of: SlashTriggerInput(text: prompt, caret: caret)) { _, input in
       syncSlashPopover(text: input.text, caret: input.caret)
     }
-    .padding(.horizontal, 14)
-    .padding(.top, 12)
-    .padding(.bottom, 6)
   }
 
   /// Plus, the mode, the agent and model, and Send; a workflow stands in place of the mode and model.
   private var controls: some View {
-    HStack(spacing: 0) {
-      PopButton(items: { plusItems }) {
-        Image(icon: .plus).font(Typography.icon(19)).frame(width: 36, height: 36).contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .disabled(host == nil)
-      .accessibilityLabel("Add")
+    HStack(spacing: 6) {
+      PopButton(items: { plusItems }) { PlusLabel() }
+        .buttonStyle(.plain)
+        .disabled(host == nil)
+        .accessibilityLabel("Add")
       if workflow == nil, let mode {
         ModeButton(mode: mode) { ModeMenu.items(mode) { pick(mode.id, .string($0)) } }.layoutPriority(1)
       }
-      Spacer(minLength: 8)
+      Spacer(minLength: 0)
       if let workflow {
         PopButton(items: { workflowItems }) {
           HStack(spacing: 5) {
             Image(icon: .flow).font(Typography.icon(16))
             Text(verbatim: workflow.entry.shownName).fontWeight(.medium).lineLimit(1)
-            Image(icon: .chevronDown).font(Typography.icon(11)).foregroundStyle(Palette.faint)
+            Image(icon: .chevronDown).font(Typography.icon(14)).foregroundStyle(Palette.threadFaint)
           }
-          .frame(minHeight: 36)
-          .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ComposerChipStyle(inset: 10))
         .layoutPriority(2)
       } else if let agent, let place {
         agentButton(agent, on: place)
@@ -636,53 +717,37 @@ struct NewSessionView: View {
       }
       Button(action: start) {
         if starting {
-          ProgressView().frame(width: 32, height: 32)
+          ProgressView().frame(width: 34, height: 34)
         } else {
-          Image(icon: .arrowUp).font(Typography.icon(17, .semibold))
-            .foregroundStyle(canStart ? Color.white : Palette.faint)
-            .frame(width: 32, height: 32)
-            .background(canStart ? Palette.control : Palette.selected, in: Circle())
-            .contentShape(Circle().inset(by: -6))
+          SendFace(face: canStart ? .send : .idle)
         }
       }
       .buttonStyle(.plain)
       .disabled(!canStart)
-      .padding(.leading, 10)
-      .padding(.trailing, 2)
       .accessibilityLabel(workflow == nil ? "Start session" : "Start task")
     }
     .font(Typography.scaled(15, relativeTo: .subheadline))
     .foregroundStyle(Palette.ink)
-    .padding(.horizontal, 5)
-    .padding(.bottom, 5)
   }
 
   private func agentButton(_ agent: String, on place: HostModel) -> some View {
     let provider = effectiveProviderArg(for: agent, on: place)?.view
-    let providerName = providerName(for: provider, on: place)
-    let providerModel = providerModelName(for: provider, on: place)
-    let hideOfficial = provider == nil && place.isOfficialDisabled(for: agent)
+    let chip = ModelChipLabel(
+      host: place, agentId: agent, options: options, provider: provider, role: role?.title,
+      hideOfficialModel: provider == nil && place.isOfficialDisabled(for: agent))
     return Button {
       choosingAgent = true
     } label: {
-      ModelChipLabel(
-        agentId: agent, options: options, fallback: place.agentName(agent), role: role?.title,
-        providerName: providerName, modelOverride: providerModel, hideOfficialModel: hideOfficial
-      )
-      .frame(minHeight: 36)
-      .contentShape(Rectangle())
+      chip
     }
-    .buttonStyle(.plain)
+    .buttonStyle(ComposerChipStyle(open: choosingAgent, inset: 10))
     .layoutPriority(2)
-    .accessibilityLabel(
-      ComposerOptions.modelLabel(
-        options, fallback: place.agentName(agent), providerName: providerName, modelOverride: providerModel,
-        hideOfficialModel: hideOfficial)
-    )
+    .accessibilityLabel(chip.words)
     .drawer(isPresented: $choosingAgent) {
       observingReads {
         AgentPanel(
-          host: place, agentId: agent, options: options, activeProvider: provider, baseProvider: provider, set: pick,
+          host: place, agentId: agent, options: options, activeProvider: provider, baseProvider: provider,
+          set: { pick($0, $1) },
           pickProvider: { pickProvider($0, agent: agent, host: place) },
           choose: { picked, chosen, selection in
             choose(agent: picked, values: chosen)
@@ -694,8 +759,8 @@ struct NewSessionView: View {
   }
 
   /// Where it works: the project with its computer is one choice, the working copy the other.
-  private var tray: some View {
-    HStack(spacing: 0) {
+  @ViewBuilder private var tray: some View {
+    Group {
       if let place {
         Button {
           choosingProject = true
@@ -703,27 +768,26 @@ struct NewSessionView: View {
           HStack(spacing: 6) {
             projectMark(on: place)
             Text(verbatim: project.map(place.projectName) ?? String(localized: "No project"))
-              .foregroundStyle(Palette.ink)
               .lineLimit(1)
               .layoutPriority(1)
             if paired.count > 1 {
               HStack(spacing: 4) {
-                HostIcon(place.info, size: 12, relativeTo: .footnote)
+                HostIcon(place.info, size: 14, relativeTo: .footnote)
                 Text(verbatim: place.displayName).lineLimit(1)
               }
-              .foregroundStyle(Palette.ink3)
-              .padding(.leading, 2)
+              .padding(.leading, 4)
             }
-            Image(icon: .chevronDown).font(Typography.icon(10)).foregroundStyle(Palette.faint)
+            Image(icon: .chevronDown).font(Typography.icon(11)).foregroundStyle(Palette.faint)
           }
-          .frame(minHeight: 36)
+          .frame(minHeight: 34)
           .contentShape(Rectangle())
         }
         .disabled(hosts.isEmpty)
         .accessibilityHint("Chooses the project and the computer")
         .drawer(isPresented: $choosingProject) {
           ProjectDrawer(
-            hosts: paired, selectedHost: place.id, selectedPath: project, hasAttachments: !(drafts?.isEmpty ?? true),
+            hosts: paired, selectedHost: place.id, selectedPath: project,
+            hasAttachments: holder == nil && drafts?.isEmpty == false,
             pick: { choose(project: $1, on: $0) },
             openFolder: { host in next = { openingFolder = host } },
             importSessions: chosenProject.map { chosen in { next = { importingProject = chosen } } })
@@ -732,7 +796,7 @@ struct NewSessionView: View {
         Button {
           app.pairing = PairingStart()
         } label: {
-          Label("Add a computer", image: .plus).foregroundStyle(Palette.control).frame(minHeight: 36)
+          Label("Add a computer", image: .plus).foregroundStyle(Palette.control).frame(minHeight: 34)
             .contentShape(Rectangle())
         }
       }
@@ -753,8 +817,6 @@ struct NewSessionView: View {
       }
     }
     .buttonStyle(.plain)
-    .font(Typography.scaled(13, relativeTo: .footnote))
-    .padding(.horizontal, 11)
     .opacity(host == nil && place != nil ? 0.5 : 1)
   }
 
@@ -763,12 +825,12 @@ struct NewSessionView: View {
       if worktree, picks, worktreeHold == .invalid || worktreeHold == .failed {
         Image(icon: .alert).font(Typography.icon(14)).foregroundStyle(Palette.danger)
       } else {
-        Image(icon: .branch).font(Typography.icon(14)).foregroundStyle(Palette.ink2)
+        Image(icon: .branch).font(Typography.icon(14))
       }
-      Text(worktree ? "Worktree" : "Local").foregroundStyle(Palette.ink).fixedSize()
-      if picks { Image(icon: .chevronDown).font(Typography.icon(10)).foregroundStyle(Palette.faint) }
+      Text(worktree ? "Worktree" : "Local").fixedSize()
+      if picks { Image(icon: .chevronDown).font(Typography.icon(11)).foregroundStyle(Palette.faint) }
     }
-    .frame(minHeight: 36)
+    .frame(minHeight: 34)
     .contentShape(Rectangle())
   }
 
@@ -778,7 +840,7 @@ struct NewSessionView: View {
     if let project {
       let known = place.projects.first { $0.path == project }
       ProjectIconMark(
-        icon: known?.icon, size: 16, fallback: .folder(repo: known?.isRepository ?? (gitBase != nil)),
+        icon: known?.icon, size: 15, fallback: .folder(repo: known?.isRepository ?? (gitBase != nil)),
         relativeTo: .footnote)
     } else {
       Image(icon: .dashed).font(Typography.icon(15)).foregroundStyle(Palette.ink2)
@@ -873,16 +935,6 @@ struct NewSessionView: View {
       return draftProvider
     }
     return host.defaultProviderView(for: agent).map(SessionProviderArg.provider)
-  }
-
-  private func providerName(for view: SessionProviderView?, on host: HostModel) -> String? {
-    view.map { host.provider(id: $0.providerId)?.name ?? $0.providerId }
-  }
-
-  private func providerModelName(for view: SessionProviderView?, on host: HostModel) -> String? {
-    guard let view else { return nil }
-    let entry = host.provider(id: view.providerId)?.models.first { $0.id == view.model }
-    return AgentProviderRouting.displayModelName(modelId: view.model, modelName: entry?.name)
   }
 
   private func pickProvider(_ selection: ModelMenuProviderSelection, agent: String, host: HostModel) {
@@ -1059,6 +1111,7 @@ struct NewSessionView: View {
       if found.id != agent {
         agentId = found.id
         values = [:]
+        picks = [:]
         draftProvider = nil
       }
     }
@@ -1066,7 +1119,8 @@ struct NewSessionView: View {
   }
 
   private func applyRoleSuggests() {
-    guard role != nil, !options.isEmpty else { return }
+    // A provider's level shows before the agent's own options are known.
+    guard role != nil, options.contains(where: { $0.category != .thoughtLevel }) else { return }
     if let wanted = roleModel {
       roleModel = nil
       if let host, let agent, host.isOfficialDisabled(for: agent) {
@@ -1074,7 +1128,7 @@ struct NewSessionView: View {
       } else if let model = options.first(where: { $0.category == .model }),
         let value = RoleSuggests.choice(wanted, in: model)
       {
-        pick(model.id, .string(value))
+        pick(model.id, .string(value), byUser: false)
         return
       }
     }
@@ -1083,12 +1137,14 @@ struct NewSessionView: View {
       if let effort = options.first(where: { $0.category == .thoughtLevel && !$0.isBoolean }),
         let value = RoleSuggests.choice(wanted, in: effort)
       {
-        pick(effort.id, .string(value))
+        pick(effort.id, .string(value), byUser: false)
       }
     }
   }
 
-  private func pick(_ id: String, _ value: ConfigValue) {
+  /// `byUser` is false for what a role suggests, which can come at any time after the role was picked.
+  private func pick(_ id: String, _ value: ConfigValue, byUser: Bool = true) {
+    if byUser { picks[id] = value }
     let isModel = options.first(where: { $0.id == id })?.category == .model
     values[id] = value
     if isModel,
@@ -1102,11 +1158,27 @@ struct NewSessionView: View {
   }
 
   private func set(_ id: String, _ value: ConfigValue, on sessionId: String, host: HostModel) {
-    setting.append(
-      Task {
-        try? await host.client.setConfigOption(sessionId, optionId: id, value: value)
-        if values[id] == value, preparedSession?.id == sessionId { values[id] = nil }
-      })
+    let sending = Task {
+      do {
+        try await host.client.setConfigOption(sessionId, optionId: id, value: value)
+        return true
+      } catch { return false }
+    }
+    setting.append(Task { _ = await sending.value })
+    Task {
+      // The prepared session with the value most often comes before the answer, but can wait behind
+      // it on the relay; until it is here the pick stays, or the old value would show in between.
+      if await sending.value {
+        for _ in 0..<30 where !holds(id, value, sessionId) { try? await Task.kettuSleep(for: .milliseconds(100)) }
+      }
+      if values[id] == value, preparedSession?.id == sessionId { values[id] = nil }
+    }
+  }
+
+  /// Whether the prepared session shows the option at the value.
+  private func holds(_ id: String, _ value: ConfigValue, _ sessionId: String) -> Bool {
+    guard let session = preparedSession, session.id == sessionId else { return true }
+    return session.prepared?.config.first { $0.id == id }?.value == value
   }
 
   // MARK: Start
@@ -1130,7 +1202,7 @@ struct NewSessionView: View {
   }
 
   private var canStart: Bool {
-    guard !starting, host != nil, agent != nil else { return false }
+    guard !starting, holder == nil, host != nil, agent != nil else { return false }
     let hasText = !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let attached = attachments.map { !$0.isEmpty } ?? false
     if workflow != nil { return hasText && !attached && !firstOff }
@@ -1142,18 +1214,36 @@ struct NewSessionView: View {
     return WorktreeChoice.shared.hold(host: host.id, project: project)
   }
 
+  /// Saves a share's text in New session's draft, after which the share does not open again; its
+  /// files stay with it until the draft holds them.
+  private func takeOver(share id: UUID) {
+    keepDraft()
+    Task {
+      await app.draftStore.flushAndWait()
+      PendingShareStore.appGroup?.markOpened(id, textPlaced: true)
+    }
+  }
+
   private func restoreDraft() {
     guard let saved = app.draftStore.newSessionDraft() else { return }
     prompt = saved.draft.text
     guard !saved.draft.items.isEmpty, let owner = saved.hostId.flatMap(app.host) else { return }
     let restored = DraftAttachments(host: owner, kept: true)
     restored.restore(saved.draft)
-    if let other = target.hostId, other != owner.id {
-      restored.removeAll()
-      return
-    }
     drafts = restored
-    hostId = owner.id
+    // Asked for on another computer, the page shows that one and the attachments wait on theirs.
+    hostId = target.hostId ?? owner.id
+    restored.addNewSessionShares(opening: owner.id == target.hostId ? target.shareId : nil)
+  }
+
+  /// The local copies of uploaded shares go once the draft holding them is on disk.
+  private func finishUploadedShares() {
+    guard let drafts, !drafts.uploadedShares.isEmpty else { return }
+    let uploaded = drafts.uploadedShares
+    Task {
+      await app.draftStore.flushAndWait()
+      drafts.finishShares(uploaded)
+    }
   }
 
   private func keepDraft() {
@@ -1170,13 +1260,11 @@ struct NewSessionView: View {
   }
 
   private func followHost() {
-    guard let host, drafts?.host !== host, drafts?.isEmpty ?? true || drafts?.host == nil else { return }
-    let made = DraftAttachments(host: host, kept: true)
+    guard ready, let place, drafts?.host !== place, drafts?.isEmpty ?? true || drafts?.host == nil else { return }
+    let made = DraftAttachments(host: place, kept: true)
     drafts = made
-    if !sharedAdded && host.id == target.hostId && !target.files.isEmpty {
-      sharedAdded = true
-      made.addShared(target.files)
-    }
+    made.addNewSessionShares(opening: place.id == target.hostId ? target.shareId : nil)
+    applyDeferredShareIfReady()
   }
 
   private func start() {
@@ -1192,6 +1280,9 @@ struct NewSessionView: View {
     let content: [UserContent] = (text.isEmpty ? [] : [.text(text)]) + (attachments?.content ?? [])
     let config = options
     let waiting = setting
+    let picked = SessionStart.Picks(
+      options: picks, provider: draftProvider,
+      base: projectPath.flatMap { WorktreeChoice.shared.base(host: host.id, project: $0) })
     let worktree = projectPath.flatMap { path in
       gitStatus == nil || worktreePlace != nil
         ? WorktreeChoice.shared.request(host: host.id, project: path, current: worktreePlace?.current) : nil
@@ -1201,9 +1292,11 @@ struct NewSessionView: View {
       for task in waiting { await task.value }
       do {
         let providerArg = effectiveProviderArg(for: agent, on: host)
-        let summary = try await host.client.createSession(
-          agentId: agent, projectPath: projectPath, options: options.startValues(picks: values), prompt: content,
-          preparedId: preparedSession?.id, worktree: worktree, role: role?.ref, provider: providerArg)
+        let summary = try await SendOnce.shared.startSession(
+          SessionStart(
+            agentId: agent, projectPath: projectPath, prompt: content, options: options.startValues(picks: values),
+            preparedId: preparedSession?.id, worktree: worktree, role: role?.ref, provider: providerArg, picks: picked),
+          on: host.id, client: host.client)
         if worktree != nil { WorktreeChoice.shared.slug = nil }
         keeping = .sent
         app.draftStore.saveNewSession(SessionDraft(text: ""), on: nil)
@@ -1254,6 +1347,7 @@ struct NewSessionView: View {
     guard firstOff, let capable = agents.first(where: { StepAgents.canDoSteps($0.id) }) else { return }
     agentId = capable.id
     values = [:]
+    picks = [:]
     draftProvider = nil
   }
 
@@ -1264,6 +1358,7 @@ struct NewSessionView: View {
         agentId = pick.agentId
         draftProvider = nil
         values = StepPicks.values(pick, on: host)
+        picks = values
       } else {
         for (id, value) in StepPicks.values(pick, on: host) { self.pick(id, value) }
       }
@@ -1320,11 +1415,6 @@ extension AppModel {
     guard let (host, summary) = latest else { return nil }
     return (host, summary.scratch ? nil : summary.projectPath, summary.agentId)
   }
-}
-
-extension Palette {
-  /// What tints the composer's glass, so its white card stands out of it.
-  fileprivate static let composerTrayTint = Color(light: 0x808080, 0.09, dark: 0xFFFFFF, 0.04)
 }
 
 /// The computers that are away, in place of the latest sessions: since when, and that what is
@@ -1432,6 +1522,6 @@ private struct SlashRows: View {
   private func name(_ name: String) -> Text {
     let matched = name.lowercased().hasPrefix(query.lowercased()) ? query.count : 0
     let typed = Text(verbatim: "/" + name.prefix(matched)).kettuTextColor(Palette.control)
-    return Text("\(typed)\(Text(verbatim: String(name.dropFirst(matched))).kettuTextColor(Palette.ink))")
+    return Text.kettuJoined(typed, Text(verbatim: String(name.dropFirst(matched))).kettuTextColor(Palette.ink))
   }
 }

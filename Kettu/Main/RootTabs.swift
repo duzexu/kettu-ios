@@ -1,11 +1,10 @@
 import KettuKit
 import SwiftUI
 
-/// Home, Library, Routines and Computers as icons without names, with New session as the separate
+/// Home, Inbox, Library and Computers as icons without names, with New session as the separate
 /// round button, and what waits for you over them. The same tabs fill an iPhone and stand as the
-/// list beside the page where there is room. A tab carries a dot at most, orange when something
-/// there waits for you and red when something failed, never a count: the bar over the tabs says
-/// what waits.
+/// list beside the page where there is room. Only the Inbox tab carries a dot: orange when a
+/// hand-off waits for you, else blue when something is unread, never a count.
 struct RootTabs: View {
   private enum Choice: Hashable {
     case section(AppSection)
@@ -21,7 +20,7 @@ struct RootTabs: View {
 
   var body: some View {
     // The chosen tab is ink on the selected gray; the pages keep the blue tint.
-    observingProperties([app.requests.digestChanges]) { tabs }
+    observingReads { tabs(mark: app.tabMark(.inbox)) }
       .tint(Palette.ink)
       .kettuTabRootNavigationBarHidden()
       .kettuTabBarMinimizeOnScrollDown()
@@ -46,7 +45,7 @@ struct RootTabs: View {
   }
 
   // Tab and TabRole require iOS 18. Both containers use the same pages, icons and selection.
-  @ViewBuilder private var tabs: some View {
+  @ViewBuilder private func tabs(mark: TabMark?) -> some View {
     if #available(iOS 18.0, *) {
       TabView(selection: $tab) {
         Tab(value: Choice.section(.home)) {
@@ -54,15 +53,15 @@ struct RootTabs: View {
         } label: {
           homeIcon
         }
+        Tab(value: Choice.section(.inbox)) {
+          inboxPage
+        } label: {
+          inboxIcon(mark)
+        }
         Tab(value: Choice.section(.library)) {
           libraryPage
         } label: {
           libraryIcon
-        }
-        Tab(value: Choice.section(.routines)) {
-          routinesPage
-        } label: {
-          routinesIcon
         }
         Tab(value: Choice.section(.computers)) {
           computersPage
@@ -78,8 +77,8 @@ struct RootTabs: View {
     } else {
       TabView(selection: legacySelection) {
         homePage.tabItem { homeIcon }.tag(Choice.section(.home))
+        inboxPage.tabItem { inboxIcon(mark) }.tag(Choice.section(.inbox))
         libraryPage.tabItem { libraryIcon }.tag(Choice.section(.library))
-        routinesPage.tabItem { routinesIcon }.tag(Choice.section(.routines))
         computersPage.tabItem { computersIcon }.tag(Choice.section(.computers))
         if #available(iOS 16.0, *) {
           Color.clear.tabItem { newSessionIcon }.tag(Choice.newSession)
@@ -99,8 +98,8 @@ struct RootTabs: View {
     HStack(spacing: 8) {
       HStack(spacing: 0) {
         sectionButton(.home) { homeIcon }
+        sectionButton(.inbox) { observingReads { inboxIcon(app.tabMark(.inbox)) } }
         sectionButton(.library) { libraryIcon }
-        sectionButton(.routines) { routinesIcon }
         sectionButton(.computers) { computersIcon }
       }
       .padding(4)
@@ -135,14 +134,14 @@ struct RootTabs: View {
   }
 
   private var homePage: some View { root(.home) { StandingPage { HomeView() }.equatable() } }
+  private var inboxPage: some View { root(.inbox) { StandingPage { InboxView() }.equatable() } }
   private var libraryPage: some View { root(.library) { StandingPage { LibraryView() }.equatable() } }
-  private var routinesPage: some View { root(.routines) { StandingPage { RoutinesView(root: true) }.equatable() } }
   private var computersPage: some View { root(.computers) { StandingPage { ComputersTab() }.equatable() } }
 
   private var homeIcon: some View { TabIcon.view(.home, "Home", scheme: scheme) }
-  private var libraryIcon: some View { TabIcon.view(.library, "Library", mark: app.tabMark(.library), scheme: scheme) }
-  private var routinesIcon: some View {
-    TabIcon.view(.routines, "Routines", mark: app.tabMark(.routines), scheme: scheme)
+  private var libraryIcon: some View { TabIcon.view(.library, "Library", scheme: scheme) }
+  private func inboxIcon(_ mark: TabMark?) -> some View {
+    TabIcon.view(.inbox, "Inbox", mark: mark, scheme: scheme)
   }
   private var computersIcon: some View { TabIcon.view(.laptop, "Computers", scheme: scheme) }
   private var newSessionIcon: some View { TabIcon.view(.newSession, "New session", scheme: scheme) }
@@ -153,7 +152,7 @@ struct RootTabs: View {
   /// iOS 26.1+ tab root lists.
   @ViewBuilder
   private func root<Content: View>(_ section: AppSection, @ViewBuilder _ content: () -> Content) -> some View {
-    let page = content().tint(Palette.control).measuresTabBar(section)
+    let page = content().tint(Palette.control).clearsFoldedTabBar().measuresTabBar(section)
     if #unavailable(iOS 16.0) {
       // TabView on iOS 15 does not reliably forward an outer bottom inset to
       // its lists. Reserve the bar inside each page, below any request bar.
@@ -161,7 +160,7 @@ struct RootTabs: View {
         page.requestBarInset(true)
           .safeAreaInset(edge: .bottom, spacing: barless ? 0 : 8) {
             if !barless {
-              let ground = section == .library || section == .routines ? Palette.desk : Palette.app
+              let ground = section == .library ? Palette.desk : Palette.app
               floatingTabs
                 .padding(.bottom, max(-13, 12 - proxy.safeAreaInsets.bottom))
                 .background {
@@ -214,15 +213,16 @@ struct SideTabs: View {
   private static let width: CGFloat = 48
 
   var body: some View {
-    observingProperties([app.requests.digestChanges]) { tabColumn }
+    observingReads { tabColumn }
   }
 
   @ViewBuilder private var tabColumn: some View {
+    let mark = app.tabMark(.inbox)
     VStack(spacing: 12) {
       VStack(spacing: 0) {
         tab(.home) { TabIcon.view(.home, "Home", scheme: scheme) }
-        tab(.library) { TabIcon.view(.library, "Library", mark: app.tabMark(.library), scheme: scheme) }
-        tab(.routines) { TabIcon.view(.routines, "Routines", mark: app.tabMark(.routines), scheme: scheme) }
+        tab(.inbox) { TabIcon.view(.inbox, "Inbox", mark: mark, scheme: scheme) }
+        tab(.library) { TabIcon.view(.library, "Library", scheme: scheme) }
         tab(.computers) { TabIcon.view(.laptop, "Computers", scheme: scheme) }
       }
       .kettuGlass(in: Capsule(style: .continuous))
@@ -289,20 +289,20 @@ struct TabsMain: View {
         previousSession: {},
         nextSession: {},
         toggleTerminal: { NotificationCenter.default.post(name: .kettuToggleTerminal, object: nil) },
-        newTerminal: { NotificationCenter.default.post(name: .kettuNewTerminal, object: nil) },
-        answerRequest: { _ in }
+        newTerminal: { NotificationCenter.default.post(name: .kettuNewTerminal, object: nil) }
       ),
       showingHelp: $showingShortcuts
     )
   }
 }
 
-/// What a tab says besides its icon: something there waits for you, or something failed.
+/// What the Inbox tab says besides its icon: a hand-off waits for you (orange) or unread messages
+/// arrived (blue). Never shows a count.
 enum TabMark: Hashable {
-  case waiting, failed
+  case waiting, unread
 
-  var color: Color { self == .waiting ? Palette.attDot : Palette.dangerStrong }
-  var words: LocalizedStringKey { self == .waiting ? "Something needs you" : "Something failed" }
+  var color: Color { self == .waiting ? Palette.attDot : Palette.control }
+  var words: LocalizedStringKey { self == .waiting ? "Something waits for you" : "Unread messages" }
 }
 
 /// The tab bar's icons. The bar tints a plain one; a marked one is drawn whole, since the bar
@@ -354,12 +354,13 @@ enum TabIcon {
 }
 
 extension AppModel {
-  /// The dot on a tab: what waits for you there first, then what failed.
+  /// Only the Inbox tab carries a dot: orange when a hand-off waits, else blue when unread.
   func tabMark(_ section: AppSection) -> TabMark? {
-    switch section {
-    case .home, .computers: nil
-    case .library: requests.digest(in: self).tasks ? .waiting : nil
-    case .routines: requests.digest(in: self).runs ? .waiting : nil
+    guard section == .inbox else { return nil }
+    switch agentInbox.tabDot {
+    case .waiting: return .waiting
+    case .unread: return .unread
+    case .none: return nil
     }
   }
 }

@@ -80,7 +80,7 @@ private struct ShrinkingHeadLayer<Picture: View>: View {
   var body: some View {
     GeometryReader { page in
       let origin = page.frame(in: .global).minY
-      observingProperties([place.$top, place.$bar, place.$nameMiddle, place.$scrolled]) {
+      observingProperties([place.$top, place.$bar, place.$nameMiddle, place.$scrolled, place.$docked]) {
         if let top = place.top {
           draw(width: page.size.width, top: top - origin, bar: (place.bar ?? origin - 22) - origin)
         }
@@ -112,6 +112,12 @@ private struct ShrinkingHeadLayer<Picture: View>: View {
     let nameX = width / 2 - note / 2 * (1 - aside) + (small + gap) / 2 * aside
     let pictureX = width / 2 - (nameWidth + gap) / 2 * aside
     return ZStack(alignment: .topLeading) {
+      Color.clear
+        .frame(width: small + gap + nameWidth, height: small)
+        .modifier(TitleGround(color: Palette.desk))
+        .opacity(place.docked ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: place.docked)
+        .position(x: width / 2, y: nameY)
       picture
         .scaleEffect(size / look.picture)
         .position(x: pictureX, y: pictureTop + size / 2)
@@ -191,8 +197,7 @@ private struct HeadEdge: ViewModifier {
   func body(content: Content) -> some View {
     if #available(iOS 26.0, *) {
       content
-        .scrollEdgeEffectStyle(.hard, for: .top)
-        .scrollEdgeEffectHidden(!place.docked, for: .top)
+        .kettuScrollEdgeTopHidden(!place.docked)
     } else {
       // The bar's own background would lie over the head.
       content

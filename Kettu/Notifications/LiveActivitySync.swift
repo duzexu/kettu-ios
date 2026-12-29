@@ -9,6 +9,7 @@ import KettuKit
 /// 3. `running` (active session, 30m rolling stale horizon; hidden in needs-you-only mode)
 /// 4. `turn-ended` (recently completed unread turn, 2m TTL; hidden in needs-you-only mode)
 /// 5. `limit` (only when at least one session was paused by a reached limit within 30m; hidden in needs-you-only mode)
+/// 6. a session waiting on background tasks (as long as they run; right after its reply it stands at 4)
 enum LiveActivityPicker {
   private static let activeStaleHorizon: TimeInterval = 30 * 60
   private static let errorMaxAge: TimeInterval = 15 * 60
@@ -30,6 +31,7 @@ enum LiveActivityPicker {
     carded: [Follow.Subject] = [],
     requireFaceIDToAllow: Bool,
     dismissed: LocalActivitySnapshot,
+    waits: BackgroundWaits = BackgroundWaits(),
     now: Date = .now
   ) -> LocalActivityDraft? {
     let liveHosts = hosts.filter { !$0.wasRemoved && $0.isLive }
@@ -49,7 +51,7 @@ enum LiveActivityPicker {
         totalWaiting += visible.filter { $0.origin != .botWork }.reduce(0) { $0 + $1.permissionCount }
       }
       if includeProgress {
-        totalRunning += visible.count { $0.status.isRunning }
+        totalRunning += visible.count { $0.work == .running }
       }
     }
 
@@ -69,6 +71,7 @@ enum LiveActivityPicker {
           carded: carded,
           requireFaceIDToAllow: requireFaceIDToAllow,
           dismissed: dismissed,
+          waits: waits,
           globalWaitingCount: totalWaiting,
           globalRunningCount: totalRunning,
           now: now
@@ -111,11 +114,14 @@ enum LiveActivityPicker {
     carded: [Follow.Subject],
     requireFaceIDToAllow: Bool,
     dismissed: LocalActivitySnapshot,
+    waits: BackgroundWaits,
     globalWaitingCount: Int,
     globalRunningCount: Int,
     now: Date
   ) -> LocalActivityDraft? {
     let nowMs = now.timeIntervalSince1970 * 1000
+    // How long ago something was, from the host's own times.
+    let hostNowMs = host.clock.hostMs(now)
     let signingId = knownHost?.signingId ?? Relay.hostId(publicKey: Data(host.id.utf8))
     let hostName = host.displayName
     let platform = host.info.system
@@ -138,6 +144,8 @@ enum LiveActivityPicker {
           "kind": "waiting",
           "count": .int(max(hostCount, globalWaitingCount)),
         ]
+        // The body keeps its English verb, which the card takes off; an alert shows this instead.
+        var asked: String?
         if showDetails {
           fields["sessionId"] = .string(latest.id)
           fields["title"] = .string(latest.shownTitle)
@@ -151,6 +159,7 @@ enum LiveActivityPicker {
           }
 
           if let ask = asks.ask(host, latest.id) {
+            if case .permission(let tool) = ask { asked = tool.askedLine(folder: latest.folder) }
             if let line = requestLine(ask, folder: latest.folder) {
               fields["body"] = .string(line)
             }
@@ -173,7 +182,7 @@ enum LiveActivityPicker {
                     fields["denyOnly"] = deny
                   }
                 }
-              } else if let perm = tool.permission, fitsInlineApproval(tool) {
+              } else if let perm = tool.permission, fitsInlineApproval(tool, folder: latest.folder) {
                 fields["requestId"] = .string(perm.requestId)
                 if requireFaceIDToAllow {
                   // Face ID approval lock hides Allow while keeping Deny available without unlocking.
@@ -215,7 +224,7 @@ enum LiveActivityPicker {
           : (isQuestion ? String(localized: "Agent question") : String(localized: "Needs approval"))
         let alertBody =
           showDetails
-          ? (fields["body"]?.stringValue
+          ? (asked ?? fields["body"]?.stringValue
             ?? (isQuestion
               ? String(localized: "A question is waiting for your choice")
               : String(localized: "A request is waiting for your confirmation")))
@@ -242,8 +251,8 @@ enum LiveActivityPicker {
       let errored = visible.filter { summary in
         guard summary.attention == .error, summary.lastTurn?.reason != .limit else { return false }
         let at = summary.lastTurn?.endedAt ?? summary.updatedAt
-        guard (nowMs - at) <= errorMaxAge * 1000 else { return false }
-        let key = "error:\(host.id):\(summary.id):\(Int(at))"
+        guard let atInt = GeometrySafety.finiteInt(at), (hostNowMs - at) <= errorMaxAge * 1000 else { return false }
+        let key = "error:\(host.id):\(summary.id):\(atInt)"
         return !dismissed.isDismissed(key, now: now)
       }
       if let picked = LiveActivitySessionPicker.pickByTimestamp(
@@ -252,7 +261,8 @@ enum LiveActivityPicker {
       {
         let latest = picked.session
         let endedAt = latest.lastTurn?.endedAt ?? latest.updatedAt
-        let dismissKey = "error:\(host.id):\(latest.id):\(Int(endedAt))"
+        let endedKey = GeometrySafety.finiteInt(endedAt).map(String.init) ?? "invalid"
+        let dismissKey = "error:\(host.id):\(latest.id):\(endedKey)"
         var fields: [String: JSONValue] = [
           "kind": "error",
           "sessionId": .string(latest.id),
@@ -300,7 +310,7 @@ enum LiveActivityPicker {
     guard includeProgress else { return nil }
 
     // P3: running session (prefer focused session or its running child, then top-level session).
-    let running = visible.filter { $0.status.isRunning }
+    let running = visible.filter { $0.work == .running }
     let uncarded = running.filter { summary in !carded.contains { $0.covers(summary, on: host.id) } }
     if let picked = LiveActivitySessionPicker.pickRunning(
       uncarded, focusedSessionId: focusedSessionId, id: \.id, parentId: \.parentId,
@@ -311,7 +321,7 @@ enum LiveActivityPicker {
       var fields: [String: JSONValue] = [
         "kind": "running",
         "sessionId": .string(active.id),
-        "turnStartedAt": .double(started),
+        "turnStartedAt": .double(host.clock.local(started)),
         "runningCount": .int(max(running.count, globalRunningCount)),
       ]
       if showDetails {
@@ -360,78 +370,24 @@ enum LiveActivityPicker {
         dismissKey: nil, soundState: soundState, alertTitle: "", alertBody: "")
     }
 
-    // P4: recently finished unread turn within the 2-minute window (outranks plan limits)
-    if choices.turnEnded {
-      let ended = visible.filter { summary in
-        guard summary.attention == .unread,
-          let last = summary.lastTurn,
-          last.reason != .failed && last.reason != .limit && last.reason != .cancelled,
-          (nowMs - last.endedAt) <= endedMaxAge * 1000,
-          !carded.contains(.session(hostId: host.id, sessionId: summary.id))
-        else { return false }
-        let key = "ended:\(host.id):\(summary.id):\(Int(last.endedAt))"
-        return !dismissed.isDismissed(key, now: now)
-      }
-      if let picked = LiveActivitySessionPicker.pickByTimestamp(
-        ended, focusedSessionId: focusedSessionId, id: \.id, timestamp: { $0.lastTurn?.endedAt ?? 0 }),
-        let last = picked.session.lastTurn
-      {
-        let latest = picked.session
-        let dismissKey = "ended:\(host.id):\(latest.id):\(Int(last.endedAt))"
-        var fields: [String: JSONValue] = [
-          "kind": "turn-ended",
-          "sessionId": .string(latest.id),
-          "dismissKey": .string(dismissKey),
-        ]
-        if showDetails {
-          fields["agentId"] = .string(latest.agentId)
-          fields["title"] = .string(latest.shownTitle)
-          if let workedMs = last.workedMs, workedMs >= 0 {
-            fields["workedMs"] = .double(workedMs)
-          }
-          if let changed = last.changedFiles, changed > 0 {
-            fields["changedFiles"] = .int(changed)
-          }
-          if let number = latest.openPullRequest { fields["pullRequest"] = .int(number) }
-          if let summary = last.summary, !summary.isEmpty {
-            fields["body"] = .string(summary)
-          } else if let changed = last.changedFiles, changed > 0 {
-            fields["body"] = .string(
-              changed == 1 ? String(localized: "1 file changed") : String(localized: "\(changed) files changed"))
-          }
-          let project = projectName(of: latest, on: host)
-          if !project.isEmpty {
-            fields["project"] = .string(project)
-            fields["repo"] = .bool(host.isRepository(latest.projectPath) == true)
-          }
-        } else {
-          fields["redacted"] = .bool(true)
-        }
-        let stale = Date(timeIntervalSince1970: (last.endedAt / 1000) + endedMaxAge)
-        let scenario =
-          KettuNotificationSoundScenario.scenario(
-            for: .turnEnded,
-            sessionOrigin: latest.origin,
-            hasParentSession: latest.parentId != nil) ?? .turnEnded
-        fields["soundScenario"] = .string(scenario.rawValue)
-        let alertTitle = showDetails ? latest.shownTitle : String(localized: "Turn finished")
-        let alertBody =
-          showDetails
-          ? (fields["body"]?.stringValue ?? String(localized: "Turn finished"))
-          : hostName
-        let soundState = LiveActivitySoundState(
-          kind: .ended,
-          host: signingId,
-          sessionId: latest.id,
-          agentId: latest.agentId,
-          dismissKey: dismissKey,
-          scenario: scenario)
-        return makeDraft(
-          priority: 4, sortTimestamp: last.endedAt, isFocused: picked.isFocused,
-          hostId: host.id, signingId: signingId, hostName: hostName, platform: platform,
-          fields: fields, nowMs: nowMs, staleDate: stale, dismissKey: dismissKey,
-          soundState: soundState, alertTitle: alertTitle, alertBody: alertBody)
-      }
+    // P4: recently finished unread turn within the 2-minute window (outranks plan limits). A reply
+    // that left background tasks is as new, and says that they still run.
+    let doneAt = { (summary: SessionSummary) in waits.endedAt(summary, host: host.id) ?? summary.updatedAt }
+    let replied = visible.filter { summary in
+      guard choices.turnEnded, summary.attention == .unread,
+        let last = summary.lastTurn,
+        last.reason != .failed && last.reason != .limit && last.reason != .cancelled,
+        !carded.contains(.session(hostId: host.id, sessionId: summary.id))
+      else { return false }
+      return !dismissed.isDismissed(replyKey(summary, last, on: host), now: now)
+    }
+    if let picked = LiveActivitySessionPicker.pickByTimestamp(
+      replied.filter { (hostNowMs - doneAt($0)) <= endedMaxAge * 1000 },
+      focusedSessionId: focusedSessionId, id: \.id, timestamp: doneAt)
+    {
+      return replyDraft(
+        of: picked.session, on: host, priority: 4, at: doneAt(picked.session), isFocused: picked.isFocused,
+        signingId: signingId, showDetails: showDetails, now: now)
     }
 
     // P5 (D3): plan limit ONLY when at least one session was recently paused by a reached limit (30m cap).
@@ -440,16 +396,19 @@ enum LiveActivityPicker {
       let limitPaused = visible.filter { summary in
         guard summary.lastTurn?.reason == .limit else { return false }
         let at = summary.lastTurn?.endedAt ?? summary.updatedAt
-        guard (nowMs - at) <= limitSessionMaxAge * 1000 else { return false }
+        guard let atInt = GeometrySafety.finiteInt(at), (hostNowMs - at) <= limitSessionMaxAge * 1000 else {
+          return false
+        }
         if let resetsAt = summary.lastTurn?.limit?.resetsAt, resetsAt <= nowMs { return false }
-        let key = "limit:\(host.id):\(summary.agentId):\(Int(at))"
+        let key = "limit:\(host.id):\(summary.agentId):\(atInt)"
         return !dismissed.isDismissed(key, now: now)
       }
       if let paused = limitPaused.max(by: {
         ($0.lastTurn?.endedAt ?? $0.updatedAt) < ($1.lastTurn?.endedAt ?? $1.updatedAt)
       }) {
         let pausedAt = paused.lastTurn?.endedAt ?? paused.updatedAt
-        let dismissKey = "limit:\(host.id):\(paused.agentId):\(Int(pausedAt))"
+        let pausedKey = GeometrySafety.finiteInt(pausedAt).map(String.init) ?? "invalid"
+        let dismissKey = "limit:\(host.id):\(paused.agentId):\(pausedKey)"
         var fields: [String: JSONValue] = [
           "kind": "limit",
           "agentId": .string(paused.agentId),
@@ -486,7 +445,97 @@ enum LiveActivityPicker {
       }
     }
 
+    // P6: a session that waits on background tasks, for as long as they run: one whose reply is not
+    // read yet, or one that keeps its turn open meanwhile. Anything newer goes first.
+    let background = visible.filter { summary in
+      guard summary.work.isBackground else { return false }
+      if summary.lastTurn != nil { return replied.contains { $0.id == summary.id } }
+      return summary.status.isRunning && !carded.contains { $0.covers(summary, on: host.id) }
+    }
+    if let picked = LiveActivitySessionPicker.pickByTimestamp(
+      background, focusedSessionId: focusedSessionId, id: \.id, timestamp: doneAt)
+    {
+      return replyDraft(
+        of: picked.session, on: host, priority: 6, at: doneAt(picked.session), isFocused: picked.isFocused,
+        signingId: signingId, showDetails: showDetails, now: now)
+    }
+
     return nil
+  }
+
+  /// One reply keeps its key while its background tasks run and once they are done, so that it
+  /// alerts once and stays away when the user put it away.
+  @MainActor
+  private static func replyKey(_ summary: SessionSummary, _ last: LastTurn, on host: HostModel) -> String {
+    let ended = GeometrySafety.finiteInt(last.endedAt).map(String.init) ?? "invalid"
+    return "ended:\(host.id):\(summary.id):\(ended)"
+  }
+
+  /// A session that replied: done, or still waiting on background tasks.
+  @MainActor
+  private static func replyDraft(
+    of latest: SessionSummary, on host: HostModel, priority: Int, at: Double, isFocused: Bool, signingId: String,
+    showDetails: Bool, now: Date
+  ) -> LocalActivityDraft {
+    let last = latest.lastTurn
+    let dismissKey = last.map { replyKey(latest, $0, on: host) }
+    var fields: [String: JSONValue] = [
+      "kind": "turn-ended",
+      "sessionId": .string(latest.id),
+    ]
+    if let dismissKey { fields["dismissKey"] = .string(dismissKey) }
+    var stale = Date(timeIntervalSince1970: (at / 1000) + endedMaxAge)
+    var status = String(localized: "Turn finished")
+    if case .background(let tasks) = latest.work {
+      fields["waitsOnBackground"] = .bool(true)
+      if let tasks { fields["backgroundTasks"] = .int(tasks) }
+      stale = now.addingTimeInterval(activeStaleHorizon)
+      status = BackgroundWords.replied(tasks: tasks)
+    }
+    if showDetails {
+      fields["agentId"] = .string(latest.agentId)
+      fields["title"] = .string(latest.shownTitle)
+      if let workedMs = last?.workedMs, workedMs >= 0 {
+        fields["workedMs"] = .double(workedMs)
+      }
+      let changed = last?.changedFiles ?? 0
+      if changed > 0 { fields["changedFiles"] = .int(changed) }
+      if let number = latest.openPullRequest { fields["pullRequest"] = .int(number) }
+      if let summary = last?.summary, !summary.isEmpty {
+        fields["body"] = .string(summary)
+      } else if changed > 0 {
+        fields["body"] = .string(
+          changed == 1 ? String(localized: "1 file changed") : String(localized: "\(changed) files changed"))
+      }
+      let project = projectName(of: latest, on: host)
+      if !project.isEmpty {
+        fields["project"] = .string(project)
+        fields["repo"] = .bool(host.isRepository(latest.projectPath) == true)
+      }
+    } else {
+      fields["redacted"] = .bool(true)
+    }
+    let scenario =
+      KettuNotificationSoundScenario.scenario(
+        for: .turnEnded,
+        sessionOrigin: latest.origin,
+        hasParentSession: latest.parentId != nil) ?? .turnEnded
+    fields["soundScenario"] = .string(scenario.rawValue)
+    let body = latest.work.isBackground ? nil : fields["body"]?.stringValue
+    // An open turn has not replied yet, so it makes no sound.
+    let soundState = LiveActivitySoundState(
+      kind: last == nil ? .running : .ended,
+      host: signingId,
+      sessionId: latest.id,
+      agentId: latest.agentId,
+      dismissKey: dismissKey,
+      scenario: last == nil ? nil : scenario)
+    return makeDraft(
+      priority: priority, sortTimestamp: at, isFocused: isFocused,
+      hostId: host.id, signingId: signingId, hostName: host.displayName, platform: host.info.system,
+      fields: fields, nowMs: now.timeIntervalSince1970 * 1000, staleDate: stale, dismissKey: dismissKey,
+      soundState: soundState, alertTitle: showDetails ? latest.shownTitle : status,
+      alertBody: showDetails ? (body ?? status) : host.displayName)
   }
 
   private static func makeDraft(
@@ -525,15 +574,10 @@ enum LiveActivityPicker {
 
   /// Aligns local inline-approval eligibility with desktop `allowOnceOption` so buttons never
   /// appear locally and vanish when background APNs takes over.
-  private static func fitsInlineApproval(_ tool: ToolEntry) -> Bool {
+  private static func fitsInlineApproval(_ tool: ToolEntry, folder: String?) -> Bool {
     switch tool.toolKind {
-    case .execute:
-      let raw = (tool.rawInput ?? tool.title).trimmingCharacters(in: .whitespacesAndNewlines)
-      return !raw.isEmpty && !raw.contains("\n") && raw.count <= 100
-    case .edit, .delete, .move:
-      return true
-    default:
-      return false
+    case .execute, .edit, .delete, .move: AskedSubject(tool, folder: folder).isWholeInLine
+    default: false
     }
   }
 
@@ -547,8 +591,9 @@ enum LiveActivityPicker {
 
   private static func requestLine(_ ask: OpenRequest, folder: String?) -> String? {
     guard case .permission(let tool) = ask else { return nil }
-    let subject = PermissionSubject.of(tool, folder: folder)
-    if tool.toolKind != .execute ? tool.locations.isEmpty : tool.rawInput == nil { return tool.title }
+    let request = AskedSubject(tool, folder: folder)
+    if request.isMissing { return request.missingWords }
+    let subject = request.line
     switch tool.toolKind {
     case .execute: return "Run \(subject)"
     case .edit: return "Edit \(subject)"

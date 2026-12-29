@@ -90,13 +90,13 @@ extension AppModel {
       since = asks.first?.since
     case .stopped:
       line = last?.error
-      since = last?.endedAt
+      since = (last?.endedAt).map(home.clock.local)
     case .working:
       line = jobs.first?.title ?? main?.activity?.displayText
-      since = jobs.last?.since ?? main?.turnStartedAt
+      since = jobs.last?.since ?? main?.turnStartedAt.map(home.clock.local)
     case .done, .free, .paused:
       line = state == .paused ? nil : said
-      since = last?.endedAt ?? bot.lastActivityAt
+      since = (last?.endedAt ?? bot.lastActivityAt).map(home.clock.local)
     case .offline:
       line = nil
       since = if case .hostOffline(let since?) = home.state { since.timeIntervalSince1970 * 1000 } else { nil }
@@ -135,6 +135,7 @@ extension AppModel {
         }
       let unread = ended.filter { $0.attention == .unread || $0.attention == .error }
       let files = (running + unread).reduce(0) { $0 + ($1.lastTurn?.changedFiles ?? 0) }
+      let updated = sessions.map(\.updatedAt).max() ?? project.lastOpenedAt
       return ProjectCard(
         hostId: host.id, path: project.path, name: host.projectName(project.path),
         isRepo: project.isRepository ? true : nil, needs: asks.count,
@@ -144,7 +145,8 @@ extension AppModel {
           + ended.prefix(ProjectCard.mostRows).compactMap { SessionsSnapshot.Row(ended: $0, on: host) },
         files: files > 0 ? files : nil,
         pullRequest: sessions.sorted { $0.updatedAt > $1.updatedAt }.lazy.compactMap(\.openPullRequest).first,
-        updatedAt: sessions.map(\.updatedAt).max() ?? project.lastOpenedAt, hostName: host.displayName,
+        updatedAt: updated > 0 ? host.clock.local(updated) : 0,
+        hostName: host.displayName,
         platform: host.info.system)
     }
   }
@@ -201,12 +203,21 @@ extension AppModel {
       subjects
       .sorted { ($0.1.lastActivityAt ?? $0.1.createdAt) > ($1.1.lastActivityAt ?? $1.1.createdAt) }
       .prefix(BotFaces.most)
-      .map { host, bot in
-        BotFaceWriter.Subject(
+      .map { host, bot -> BotFaceWriter.Subject in
+        let rawMain =
+          bot.chats?.first(where: { $0.kind == .main && !$0.archived })?.sessionId
+          ?? bot.defaultChat?.sessionId
+          ?? bot.mainSessionId
+        let mainSessionId = rawMain.flatMap { $0.isEmpty ? nil : $0 }
+        let sessions = hosts.flatMap { otherHost in
+          otherHost.summaries.values.filter { $0.bot?.botId == bot.id && $0.archivedAt == nil }
+        }
+        var sessionIds = Set(sessions.sorted { $0.updatedAt > $1.updatedAt }.prefix(40).map(\.id))
+        if let mainSessionId { sessionIds.insert(mainSessionId) }
+        return BotFaceWriter.Subject(
           key: BotCard.key(hostId: host.id, botId: bot.id), name: bot.name, avatar: bot.avatar,
-          updatedAt: bot.updatedAt,
-          sessions: hosts.flatMap { $0.summaries.values.filter { $0.bot?.botId == bot.id && $0.archivedAt == nil } }
-            .sorted { $0.updatedAt > $1.updatedAt }.prefix(40).map(\.id).sorted(),
+          updatedAt: bot.updatedAt, external: bot.externalMark == nil ? nil : bot.external,
+          sessions: sessionIds.sorted(), mainSessionId: mainSessionId,
           load: { [weak host] file in await host?.botAvatarImage(bot.id, file: file) })
       }
   }
@@ -244,7 +255,11 @@ extension AppModel {
           guard
             let summary = try? await host.client.usageSummary(
               dayStarts: starts, from: range.from, to: range.to, scope: .computer)
-          else { continue }
+          else {
+            // A computer read before keeps its numbers and is asked again a quarter hour later.
+            read[host.id]?.at = .now
+            continue
+          }
           read[host.id] = (summary, .now)
           changed = true
         }
@@ -258,12 +273,8 @@ extension AppModel {
           WidgetCenter.shared.reloadTimelines(ofKind: "usage")
         }
       }
-      let connected = Set(hosts.filter { $0.state == .connected }.map(\.id))
-      if connected.subtracting(read.keys).isEmpty {
-        try? await Task.kettuSleep(for: .seconds(900))
-      } else {
-        try? await Task.kettuSleep(for: .seconds(20))
-      }
+      // A computer may connect at any time; one already read is not asked until its quarter hour is over.
+      try? await Task.kettuSleep(for: .seconds(20))
     }
   }
 
@@ -315,10 +326,10 @@ extension SessionsSnapshot.Row {
     guard let turn = summary.lastTurn else { return nil }
     self.init(
       hostId: host.id, itemId: summary.id, title: summary.shownTitle, agentId: summary.agentId, waits: false,
-      line: turn.summary, since: turn.endedAt, hostName: host.displayName, platform: host.info.system,
+      line: turn.summary, since: host.clock.local(turn.endedAt), hostName: host.displayName, platform: host.info.system,
       isBot: summary.isBotWork ? true : nil)
     self = placed(summary, on: host)
-    endedAt = turn.endedAt
+    endedAt = host.clock.local(turn.endedAt)
     unread = summary.attention == .unread ? true : nil
     failed = summary.attention == .error || turn.reason == .failed ? true : nil
     files = turn.changedFiles

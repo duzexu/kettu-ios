@@ -90,6 +90,7 @@ struct AdvancedPage: View {
       }
     }
     .animation(.snappy, value: notice)
+    .ignoresSafeArea(.keyboard, edges: .bottom)
     .computerAsks($asking)
     .failureAlert($failure)
   }

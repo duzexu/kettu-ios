@@ -23,13 +23,17 @@ struct KettuPhotoItem: @preconcurrency Equatable {
     return provider.registeredTypeIdentifiers.compactMap { UTType($0) }
   }
 
-  func loadTransferable(type: Data.Type) async throws -> Data? {
+  func loadTransferable(type: PickedImageTransfer.Type) async throws -> PickedImageTransfer? {
     if #available(iOS 16.0, *), let native { return try await native.loadTransferable(type: type) }
     let provider = provider
     guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return nil }
     return try await load { continuation in
-      provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
-        if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: data) }
+      provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, error in
+        if let error { return continuation.resume(throwing: error) }
+        guard let url else { return continuation.resume(returning: nil) }
+        // Check the file size and consume the provider's URL before it expires.
+        let outcome = PhotoLibraryAttachment.readTransferredImage(from: url, maxBytes: ByteStreams.maxUpload)
+        continuation.resume(returning: PickedImageTransfer(outcome: outcome))
       }
     }
   }

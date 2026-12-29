@@ -137,6 +137,35 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
     }
   }
 
+  /// Holds an incrementally updated set of retained keys for one on-screen view so adding new
+  /// formulas while streaming never unpins or evicts already-rendered formulas in the same block.
+  @MainActor final class Retention {
+    private var keys: Set<Key> = []
+
+    func update(_ next: [Key]) {
+      let target = Set(next)
+      let renderer = BlockRenderer.shared
+      for key in next where !keys.contains(key) {
+        renderer.retain(key)
+        renderer.request(key)
+      }
+      for key in keys where !target.contains(key) {
+        renderer.release(key)
+      }
+      keys = target
+    }
+
+    func clear() {
+      guard !keys.isEmpty else { return }
+      let renderer = BlockRenderer.shared
+      let toRelease = keys
+      keys.removeAll()
+      for key in toRelease {
+        renderer.release(key)
+      }
+    }
+  }
+
   private func retain(_ key: Key) {
     cache.retain(key)
   }
@@ -310,7 +339,7 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
     let response: ScriptResponse
     do {
       response = try await withTimeout(Self.scriptTimeout) {
-        let answer = try await webView.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
+        let answer = try await Self.runScript(script, arguments: arguments, in: webView)
         return Self.parseResponse(answer)
       }
     } catch {
@@ -356,6 +385,16 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
     return .rendered(.image(image, size: size, baseline: baseline, title: response.title))
   }
 
+  // The iOS 18.4 simulator lacks the Swift overlay at its back-deployment path.
+  // Use the same public WKWebView selector imported from Objective-C there.
+  private static func runScript(_ script: String, arguments: [String: Any], in view: WKWebView) async throws -> Any? {
+    #if targetEnvironment(simulator)
+      return try await view.__callAsyncJavaScript(script, arguments: arguments, inFrame: nil, in: .page)
+    #else
+      return try await view.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
+    #endif
+  }
+
   /// Resizes the off-screen WebView without implicit animations, flushes UIKit layout to WebKit,
   /// and waits until WebContent reports the updated viewport bounds and completes paint frames.
   private func synchronizeViewport(of webView: WKWebView, for contentSize: CGSize) async throws -> Bool {
@@ -389,10 +428,10 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
     let minWidth = Double(ceil(contentSize.width))
     let minHeight = Double(ceil(contentSize.height))
     let matched = try await withTimeout(Self.viewportSyncTimeout) {
-      let answer = try await webView.callAsyncJavaScript(
+      let answer = try await Self.runScript(
         "return await kettuWaitForPaint(minWidth, minHeight)",
         arguments: ["minWidth": minWidth, "minHeight": minHeight],
-        contentWorld: .page
+        in: webView
       )
       return (answer as? [String: Any])?["matched"] as? Bool ?? false
     }

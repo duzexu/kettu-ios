@@ -95,6 +95,7 @@ struct KettuImageShareLink: View {
 /// Both system representations ask for the very same file, only when a recipient requests it.
 nonisolated protocol KettuFileExport: Sendable {
   static var contentType: UTType { get }
+  /// Return a fresh temporary export for each request. Never return a source or shared cache file.
   func file() async throws -> URL
 }
 
@@ -207,10 +208,14 @@ struct ActivityShareSheet: UIViewControllerRepresentable, Identifiable {
   let id = UUID()
   private let make: () -> UIActivityViewController
 
-  init(url: URL, preview: String? = nil) {
+  init(url: URL, preview: String? = nil, keeping: AnyObject? = nil) {
     make = {
       let item: Any = if let preview { ShareSource(value: url, title: preview) } else { url }
-      return UIActivityViewController(activityItems: [item], applicationActivities: nil)
+      let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+      if let keeping {
+        sheet.completionWithItemsHandler = { _, _, _, _ in withExtendedLifetime(keeping) {} }
+      }
+      return sheet
     }
   }
 
@@ -230,38 +235,89 @@ struct ActivityShareSheet: UIViewControllerRepresentable, Identifiable {
 
   fileprivate init<Item: KettuFileExport>(file: Item, preview: String) {
     make = {
-      let provider = NSItemProvider()
-      provider.registerFileRepresentation(
-        forTypeIdentifier: Item.contentType.identifier, fileOptions: [], visibility: .all
-      ) { completion in
-        let progress = Progress(totalUnitCount: 1)
-        let task = Task {
-          do {
-            try Task.checkCancellation()
-            let url = try await file.file()
-            try Task.checkCancellation()
-            completion(url, false, nil)
-          } catch {
-            completion(nil, false, error)
-          }
-          progress.completedUnitCount = 1
-        }
-        progress.cancellationHandler = { task.cancel() }
-        return progress
-      }
-      let configuration = UIActivityItemsConfiguration(itemProviders: [provider])
-      let metadata = LPLinkMetadata()
-      metadata.title = preview
-      configuration.metadataProvider = { key in
-        key == .linkPresentationMetadata ? metadata : nil
-      }
-      return UIActivityViewController(activityItemsConfiguration: configuration)
+      let provider = ExportActivityItem(file: file, preview: preview)
+      return UIActivityViewController(activityItems: [provider], applicationActivities: nil)
     }
   }
 
   func makeUIViewController(context: Context) -> UIActivityViewController { make() }
 
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// On iOS 15, Save to Files can outlive a file representation's callback-scoped copy.
+/// Markup and Print also need the file URL itself. Let UIKit request it on selection.
+private nonisolated final class ExportActivityItem: UIActivityItemProvider, @unchecked Sendable {
+  private let load: @Sendable () async throws -> URL
+  private let preview: String
+  private let progress = Progress.discreteProgress(totalUnitCount: 2)
+  private let representation = NSItemProvider()
+  private static let exportError = ProgressUserInfoKey("ExportError")
+
+  init<Item: KettuFileExport>(file: Item, preview: String) {
+    load = { try await file.file() }
+    self.preview = preview
+    // Advertise the actual type before UIKit selects an activity. A nil item registers no type.
+    representation.registerItem(forTypeIdentifier: Item.contentType.identifier) { [progress] completion, _, _ in
+      if let url = progress.fileURL {
+        completion?(url as NSURL, nil)
+      } else {
+        completion?(nil, progress.userInfo[Self.exportError] as? Error ?? CancellationError())
+      }
+    }
+    super.init(placeholderItem: representation)
+  }
+
+  override func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
+    let metadata = LPLinkMetadata()
+    metadata.title = preview
+    return metadata
+  }
+
+  // UIKit reads the item in super.main(). Keep the asynchronous export off its synchronous path.
+  override var item: Any {
+    if let url = progress.fileURL { return url }
+    return representation
+  }
+
+  override var isAsynchronous: Bool { true }
+  override var isExecuting: Bool { progress.completedUnitCount == 1 }
+  override var isFinished: Bool { progress.isFinished }
+
+  override func start() {
+    willChangeValue(forKey: "isExecuting")
+    progress.completedUnitCount = 1
+    didChangeValue(forKey: "isExecuting")
+    let task = Task {
+      defer { finish() }
+      do {
+        guard !isCancelled else { return }
+        try Task.checkCancellation()
+        let url = try await load()
+        try Task.checkCancellation()
+        progress.fileURL = url
+      } catch {
+        // Forward the export error to the recipient without inventing an empty attachment.
+        progress.setUserInfoObject(error, forKey: Self.exportError)
+      }
+      if !isCancelled { super.main() }
+    }
+    progress.cancellationHandler = { task.cancel() }
+    if isCancelled { task.cancel() }
+  }
+
+  override func cancel() {
+    super.cancel()
+    progress.cancel()
+  }
+
+  private func finish() {
+    willChangeValue(forKey: "isExecuting")
+    willChangeValue(forKey: "isFinished")
+    progress.completedUnitCount = 2
+    didChangeValue(forKey: "isFinished")
+    didChangeValue(forKey: "isExecuting")
+  }
 }
 
 private final class ShareSource: NSObject, UIActivityItemSource {

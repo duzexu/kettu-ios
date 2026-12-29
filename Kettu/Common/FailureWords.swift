@@ -51,7 +51,7 @@ enum FailureWords {
     case .officialRelayRestricted:
       String(
         localized:
-          "Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay (Pro), or a self-hosted relay."
+          "Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay, or a self-hosted relay."
       )
     case .unknownMethod:
       computer.map { String(localized: "\($0) can't do this yet. Update Kettu on it, then try again.") }
@@ -85,6 +85,19 @@ extension HostModel {
   /// What went wrong on this computer, in `FailureWords`.
   func words(for error: any Error) -> String? {
     FailureWords.of(error, computer: displayName)
+  }
+
+  /// What to say of a message that went out and got no answer: neither done nor failed.
+  var unsureWords: String {
+    String(localized: "\(displayName) didn't answer, so this message may have arrived. It stays here for now.")
+  }
+
+  /// The same for a send that keeps no draft.
+  var unsureSentWords: String { String(localized: "\(displayName) didn't answer, so the message may have arrived.") }
+
+  /// `words(for:)` for a send that keeps no draft.
+  func words(forSend error: any Error) -> String? {
+    PendingSend.mayHaveArrived(error) ? unsureSentWords : words(for: error)
   }
 }
 

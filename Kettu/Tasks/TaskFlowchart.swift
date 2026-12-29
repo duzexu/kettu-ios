@@ -544,7 +544,7 @@ private struct TaskFlowNode: View {
           .foregroundStyle(idle ? Palette.ink3 : Palette.ink)
           .lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading)
-        TaskFlowState(view: view, facts: facts)
+        TaskFlowState(view: view, facts: facts, host: host)
       }
       .frame(height: 24)
       observingReads {
@@ -631,7 +631,7 @@ private struct TaskFlowNode: View {
         nil
       }
     if let pick = facts.pick, let how {
-      let model = host.pickNames(pick).model ?? host.agentName(pick.agentId)
+      let model = host.pickNames(pick).model?.words ?? host.agentName(pick.agentId)
       return [model, how].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     let auto = String(localized: "Auto")
@@ -683,6 +683,7 @@ private struct TaskFlowNode: View {
 private struct TaskFlowState: View {
   let view: TaskView
   let facts: TaskStepFacts
+  let host: HostModel
 
   var body: some View {
     switch facts.state {
@@ -693,12 +694,14 @@ private struct TaskFlowState: View {
       }
     case .running:
       TimelineView(.periodic(from: .now, by: 30)) { context in
-        pill(.blue) {
-          WaitDot(size: 5, color: Palette.primaryInk)
-          if let round = facts.round, let time = TaskWords.short(round, now: context.date) {
-            Text(time)
-          } else {
-            Text("Working")
+        observingReads {
+          pill(.blue) {
+            WaitDot(size: 5, color: Palette.primaryInk)
+            if let round = facts.round, let time = TaskWords.short(round, now: host.clock.hostTime(context.date)) {
+              Text(time)
+            } else {
+              Text("Working")
+            }
           }
         }
       }

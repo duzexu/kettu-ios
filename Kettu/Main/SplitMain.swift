@@ -27,7 +27,7 @@ struct SplitMain: View {
     if case .artifact = stack.last { return true }
     return false
   }
-  private var nothingOpen: Bool { app.selection == nil && stack.isEmpty }
+  private var nothingOpen: Bool { app.nothingOpen }
   /// The list fills a window with no room for two columns while nothing is open.
   private var listAlone: Bool { nothingOpen && !plan.canDockTwoColumns }
 
@@ -88,11 +88,8 @@ struct SplitMain: View {
         }
         if plan.showsDockedColumn3 {
           Palette.line.frame(width: 0.5).ignoresSafeArea()
-          TabletWorkbenchColumn(context: column3Context, state: workbench, floating: false)
-            .frame(width: CGFloat(plan.workbenchWidth))
-            .background(Palette.desk.ignoresSafeArea())
-            .environment(\.horizontalSizeClass, .compact)
-            .transition(.identity)
+          // The docked Workbench's room; it is drawn over it below.
+          Color.clear.frame(width: CGFloat(plan.workbenchWidth))
         }
       }
       .frame(width: frame.width > 0 ? frame.width : nil, alignment: .leading)
@@ -119,16 +116,8 @@ struct SplitMain: View {
           .transition(.move(edge: .leading))
       }
 
-      if plan.showsFloatingColumn3 {
-        TabletWorkbenchColumn(context: column3Context, state: workbench, floating: true)
-          .frame(width: min(CGFloat(plan.workbenchWidth), max(300, frame.width - 32)))
-          .environment(\.horizontalSizeClass, .compact)
-          .padding(.top, 8)
-          .padding(.bottom, 10)
-          .padding(.trailing, 10)
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .zIndex(12)
-          .transition(.move(edge: .trailing).combined(with: .opacity))
+      if plan.showsDockedColumn3 || plan.showsFloatingColumn3 {
+        workbenchColumn(plan)
       }
     }
     // The row of columns can be wider than the window; the window is what is measured.
@@ -163,11 +152,15 @@ struct SplitMain: View {
     .kettuOnChange(of: plan.showsDockedColumn3) { sidebarToggle.action = toggleList }
     .kettuOnChange(of: plan.detailSizeClass) { _, next in detailSizeClass = next }
     .kettuOnChange(of: column3Context) { _, next in workbench.resetForContextChange(isOverview: next == .overview) }
+    .kettuOnChange(
+      of: TabletSplitLayout.showsTabRoot(in: plan, nothingOpen: nothingOpen, youInList: app.youInList), initial: true
+    ) { _, shows in app.splitShowsTabRoot = shows }
     .kettuOnChange(of: app.youAsks) {
       if !plan.sidebarVisible && !listAlone { toggleList() }
     }
     .kettuOnChange(of: app.selection) { hideListOver() }
     .kettuOnChange(of: app.paths[.home]) { hideListOver() }
+    .kettuOnChange(of: app.botChatAsked) { hideListOver() }
     .kettuGeometry(for: CGRect.self) {
       $0.frame(in: .global)
     } action: { next in
@@ -183,6 +176,28 @@ struct SplitMain: View {
       hasSideBar = $0
     }
     .kettuKeyboardShortcuts(handlers: shortcuts(plan), showingHelp: $showingShortcuts)
+  }
+
+  // MARK: The Workbench
+
+  /// One view for the docked and the floating Workbench, so turning an iPad or resizing the window
+  /// keeps an open editor, what is typed in it and where its pages are scrolled.
+  private func workbenchColumn(_ plan: TabletSplitLayout.Plan) -> some View {
+    let floating = plan.showsFloatingColumn3
+    let width = CGFloat(plan.workbenchWidth)
+    // Docked in the list's place it comes in with the row of columns, which moves by the list's width.
+    let docking: AnyTransition =
+      plan.slidesSidebarOut ? .offset(x: CGFloat(plan.sidebarWidth) + 0.5) : .identity
+    return TabletWorkbenchColumn(context: column3Context, state: workbench, floating: floating)
+      .frame(width: floating ? min(width, max(300, frame.width - 32)) : width)
+      .background { if !floating { Palette.desk.ignoresSafeArea() } }
+      .environment(\.horizontalSizeClass, .compact)
+      .padding(.top, floating ? 8 : 0)
+      .padding(.bottom, floating ? 10 : 0)
+      .padding(.trailing, floating ? 10 : 0)
+      .frame(maxWidth: .infinity, alignment: .trailing)
+      .zIndex(floating ? 12 : 0.5)
+      .transition(floating ? .move(edge: .trailing).combined(with: .opacity) : docking)
   }
 
   // MARK: The list
@@ -232,6 +247,7 @@ struct SplitMain: View {
   private func page(_ plan: TabletSplitLayout.Plan) -> some View {
     let first = app.selection == nil ? stack.first : nil
     let under = first == nil ? 0 : 1
+    let rootArtifact = if case .artifact = first { true } else { false }
     return KettuPathStack(
       path: Binding(
         get: { Array((app.paths[.home] ?? []).dropFirst(under)) },
@@ -249,23 +265,30 @@ struct SplitMain: View {
         }
       }
       .environment(\.isSplitRoot, true)
-      .kettuToolbarItem(placement: .topBarLeading) {
-        if !isArtifactFullScreen && !(hasSideBar && plan.showsDockedSidebar)
-          && !(nothingOpen && !plan.canDockTwoColumns)
+      .kettuToolbarItem(placement: .topBarLeading, hideBackground: rootArtifact) {
+        if rootArtifact
+          || (!isArtifactFullScreen && !(hasSideBar && plan.showsDockedSidebar)
+            && !(nothingOpen && !plan.canDockTwoColumns))
         {
-          Button {
-            sidebarToggle.trigger()
-          } label: {
-            Image(icon: .sidebar)
+          Group {
+            if rootArtifact {
+              SessionBackButton(count: 0) { app.goBack() }
+            } else {
+              Button {
+                sidebarToggle.trigger()
+              } label: {
+                Image(icon: .sidebar)
+              }
+              .accessibilityLabel(plan.sidebarVisible ? Text("Hide the list") : Text("Show the list"))
+            }
           }
-          .accessibilityLabel(plan.sidebarVisible ? Text("Hide the list") : Text("Show the list"))
         }
       }
     } destination: {
       RouteView(route: $0)
     }
     .tint(Palette.control)
-    .id(app.selection.map(AppRoute.session) ?? first)
+    .id(app.selection.map(AppRoute.session) ?? first?.pageIdentity)
   }
 
   // MARK: Hardware keyboard
@@ -310,8 +333,7 @@ struct SplitMain: View {
       newTerminal: {
         if case .session = column3Context { workbench.open(.terminal) }
         NotificationCenter.default.post(name: .kettuNewTerminal, object: nil)
-      },
-      answerRequest: { _ in }
+      }
     )
   }
 
@@ -433,6 +455,7 @@ private struct SplitList: View {
         })
     ) {
       RootTabs(barless: barless)
+        .environment(\.inSplitList, true)
     } destination: { _ in
       YouView { app.openInPlace($0) }
     }
@@ -492,6 +515,9 @@ extension EnvironmentValues {
   /// True in the page opened from the list, which stands beside it with nothing to go back to. What
   /// it opens is pushed over it and goes back as usual.
   @Entry var isSplitRoot = false
+
+  /// True in the list beside the page, where a row opens its page there and pushes nothing.
+  @Entry var inSplitList = false
 
   /// True when `SplitMain` is wide enough to dock two columns side by side and
   /// select sessions into `app.selection` rather than pushing them onto `app.paths[.home]`.

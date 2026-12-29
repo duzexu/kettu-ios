@@ -19,8 +19,8 @@ struct FullPlanPage: View {
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       .background(Palette.planPaper)
+      .kettuScrollEdgeSoftTop()
       .navigationBarTitleDisplayMode(.inline)
-      .kettuNavigationBarColor(Palette.planPaper)
       .toolbar {
         ToolbarItem(placement: .principal) {
           VStack(spacing: 1) {
@@ -30,6 +30,7 @@ struct FullPlanPage: View {
             }
           }
           .lineLimit(1)
+          .modifier(TitleGround(color: Palette.planPaper))
         }
       }
       .kettuToolbarItem(placement: .topBarLeading, hideBackground: true) {

@@ -45,16 +45,21 @@ struct ComputersTab: View {
         .padding(.top, -10)
         .formBareRow()
         if hosts.count > 1 {
-          ComputerChips(hosts: hosts, chosen: chosen?.id) { id in
-            choice = id ?? ComputerChoice.all
-          } menu: { host in
-            ComputerMenu(host: host, asking: $asking)
-          }
+          ComputerChips(
+            hosts: hosts, chosen: chosen?.id, asking: $asking,
+            choose: { id in choice = id ?? ComputerChoice.all },
+            reorder: { source, target in
+              withAnimation(.snappy(duration: 0.2)) { app.moveHost(source, to: target) }
+            }
+          )
           .padding(.horizontal, -16)
           .padding(.top, 4)
           // The list of computers starts a card of its own, with a gap over it already.
           .padding(.bottom, chosen == nil ? -10 : 12)
           .formBareRow()
+        }
+        if let issue = app.knownHostsIssue {
+          KnownHostsNotice(issue: issue).padding(.top, 4).padding(.bottom, 12).formBareRow()
         }
         if !app.pairingRequests.dismissedCards.isEmpty {
           PendingPairingBanner().padding(.bottom, 12).formBareRow()
@@ -64,7 +69,7 @@ struct ComputersTab: View {
       if let chosen {
         ComputerSections(host: chosen, asking: $asking)
       } else {
-        AllComputersSections(discovery: discovery) { choice = $0 }
+        AllComputersSections(discovery: discovery, asking: $asking) { choice = $0 }
       }
     }
     .deskForm()
@@ -89,12 +94,15 @@ struct ComputersTab: View {
 }
 
 /// The computers as chips in one row that scrolls: All, then each with its system's mark and state.
-struct ComputerChips<Menu: View>: View {
+struct ComputerChips: View {
   let hosts: [HostModel]
   /// Nil while All is chosen.
   let chosen: String?
+  @Binding var asking: ComputerAsk?
   let choose: (String?) -> Void
-  @ViewBuilder let menu: (HostModel) -> Menu
+  let reorder: (String, String) -> Void
+  @EnvironmentObject private var app: AppModel
+  @State private var draggingHost: String?
 
   var body: some View {
     ScrollViewReader { proxy in
@@ -115,20 +123,39 @@ struct ComputerChips<Menu: View>: View {
               let on = host.id == chosen
               let signal = host.signal
               let away = signal == .offline || signal == .failed
-              Button {
-                choose(host.id)
-              } label: {
-                ComputerChip(on: on, away: away) {
-                  HostIcon(host.info, size: 17, relativeTo: .subheadline)
-                  Text(verbatim: host.displayName)
-                  if on || !away { ConnectionMark(signal: signal, size: 7) }
+              ComputerChip(on: on, away: away) {
+                HostIcon(host.info, size: 17, relativeTo: .subheadline)
+                Text(verbatim: host.displayName)
+                if on || !away { ConnectionMark(signal: signal, size: 7) }
+              }
+              .opacity(draggingHost == host.id ? 0.5 : 1)
+              .overlay {
+                DirectDragReorder(
+                  scope: "computers.chips",
+                  id: host.id,
+                  enabled: hosts.count > 1,
+                  cornerRadius: 14,
+                  onDragging: { active in
+                    withAnimation(.snappy(duration: 0.2)) {
+                      if active {
+                        draggingHost = host.id
+                      } else if draggingHost == host.id {
+                        draggingHost = nil
+                      }
+                    }
+                  },
+                  onTap: { choose(host.id) },
+                  contextMenu: { chipMenu(host) }
+                ) { source in
+                  reorder(source, host.id)
                 }
               }
               .id(host.id)
-              .contextMenu { menu(host) }
               .accessibilityElement(children: .combine)
               .accessibilityValue(away ? Text("Offline") : Text("Online"))
               .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
+              .accessibilityAction { choose(host.id) }
+              .modifier(ChipMoves(host: host, hosts: hosts, reorder: reorder))
             }
           }
         }
@@ -140,6 +167,17 @@ struct ComputerChips<Menu: View>: View {
         if old == new { proxy.scrollTo(new) } else { withAnimation(.snappy) { proxy.scrollTo(new, anchor: .center) } }
       }
     }
+  }
+
+  private func chipMenu(_ host: HostModel) -> UIMenu {
+    let actions = host.wholeActions(app: app, ask: { asking = $0 }).map { action in
+      UIAction(
+        title: action.name,
+        image: UIImage(resource: action.icon),
+        attributes: action.danger ? .destructive : []
+      ) { _ in action.run() }
+    }
+    return UIMenu(children: actions)
   }
 }
 
@@ -161,5 +199,43 @@ private struct ComputerChip<Content: View>: View {
       .contentShape(shape)
       .raised(.card, in: shape)
       .overlay { if on { shape.strokeBorder(Palette.control, lineWidth: 1.5) } }
+  }
+}
+
+private struct ChipMoves: ViewModifier {
+  let host: HostModel
+  let hosts: [HostModel]
+  let reorder: (String, String) -> Void
+
+  func body(content: Content) -> some View {
+    if #available(iOS 16.0, *) {
+      content
+        .accessibilityActions {
+          if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+            if index > 0 {
+              Button("Move left") { reorder(host.id, hosts[index - 1].id) }
+            }
+            if index < hosts.count - 1 {
+              Button("Move right") { reorder(host.id, hosts[index + 1].id) }
+            }
+          }
+        }
+    } else if let index = hosts.firstIndex(where: { $0.id == host.id }) {
+      let hasLeft = index > 0
+      let hasRight = index + 1 < hosts.count
+      if hasLeft && hasRight {
+        content
+          .accessibilityAction(named: Text("Move left")) { reorder(host.id, hosts[index - 1].id) }
+          .accessibilityAction(named: Text("Move right")) { reorder(host.id, hosts[index + 1].id) }
+      } else if hasLeft {
+        content.accessibilityAction(named: Text("Move left")) { reorder(host.id, hosts[index - 1].id) }
+      } else if hasRight {
+        content.accessibilityAction(named: Text("Move right")) { reorder(host.id, hosts[index + 1].id) }
+      } else {
+        content
+      }
+    } else {
+      content
+    }
   }
 }

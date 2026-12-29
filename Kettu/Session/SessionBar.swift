@@ -31,6 +31,8 @@ struct SessionTitleLabel: View {
   var opens = true
   /// At the start of the page instead of centered in the bar.
   var leading = false
+  /// The plan is drawn over the line under the title, which only holds its room.
+  var planBelow = false
 
   private var inlineOpenOn: Int { hideViewersInSubtitle ? 0 : openOn }
 
@@ -59,7 +61,9 @@ struct SessionTitleLabel: View {
             .background(Palette.selected, in: Circle())
         }
       }
-      if let connecting {
+      if planBelow {
+        PlanTitleLine.room
+      } else if let connecting {
         HStack(spacing: 6) {
           ConnectionMark(signal: back ? .online : connecting.signal, size: 6)
           Text(verbatim: back ? String(localized: "Back online") : connecting.signalSentence).lineLimit(1)
@@ -210,12 +214,16 @@ enum PullRequestLook {
   }
 }
 
-/// The tools button, with a blue dot when something new landed since they were opened.
+/// The tools button, with a blue dot when something new landed since they were opened: three dots
+/// where it opens a sheet or a menu, the side panel only where it shows and hides a column.
 struct PanelButtonLabel: View {
   let dot: Bool
+  var column = false
 
   var body: some View {
-    Image(icon: .panel)
+    Image(icon: column ? .panel : .more)
+      // The three dots are low, and the blue one would sit beside them as a fourth.
+      .frame(minHeight: 17)
       .overlay(alignment: .topTrailing) {
         if dot { Circle().fill(Palette.control).frame(width: 7, height: 7).offset(x: 6, y: -7) }
       }
@@ -335,6 +343,13 @@ struct SessionBackButton: View {
     return 27
   }
 
+  // iOS 15 can discard a zero-width overlay in a navigation bar. Its intrinsic
+  // width does not affect the 44-point button underneath.
+  private var badgeWidth: CGFloat? {
+    if #available(iOS 16.0, *) { return 0 }
+    return nil
+  }
+
   var body: some View {
     GlassButton(action: action) {
       Image(icon: .back)
@@ -345,10 +360,10 @@ struct SessionBackButton: View {
     .overlay(alignment: .topLeading) {
       if count > 0 {
         Text(verbatim: badgeText)
-          .font(Typography.scaled(11.5, .semibold, relativeTo: .caption2))
+          // Capped in points, at its size under xxLarge: a scaled font does not follow `dynamicTypeSize`.
+          .font(Typography.scaled(11.5, .semibold, relativeTo: .caption2, maximumPointSize: 15.5))
           .monospacedDigit()
           .lineLimit(1).fixedSize()
-          .dynamicTypeSize(...DynamicTypeSize.xxLarge)
           .foregroundStyle(.white)
           .padding(.horizontal, 5.5)
           .frame(minWidth: 19, minHeight: 19)
@@ -357,7 +372,7 @@ struct SessionBackButton: View {
           .background(Palette.app, in: Capsule())
           .shadow(color: Palette.attDot.opacity(0.24), radius: 2, y: 1)
           .fixedSize()
-          .frame(width: 0, height: 19, alignment: .bottomLeading)
+          .frame(width: badgeWidth, height: 19, alignment: .bottomLeading)
           .offset(x: badgeLeading)
           .allowsHitTesting(false)
           .accessibilityHidden(true)

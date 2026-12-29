@@ -38,7 +38,7 @@ struct ConversationItemView: View, Equatable {
         SubagentInstructions(entry: entry, model: model)
       } else if let from = entry.from, let ended = from.ended {
         ReportLine(from: from, ended: ended, host: model.host)
-      } else if entry.from != nil || entry.kettu == true {
+      } else if (entry.from != nil && entry.from?.job == nil) || entry.kettu == true {
         QuotedMessage(entry: entry, model: model)
       } else {
         UserMessage(entry: entry, model: model)
@@ -62,12 +62,27 @@ struct ConversationItemView: View, Equatable {
       } else {
         PermissionCard(tool: tool, model: model)
       }
-    case .answered(let tool): AnsweredStep(tool: tool, model: model)
+    case .answered(let tool):
+      if let end = tool.unanswered {
+        UnansweredQuestion(end: end, question: tool.askedLine)
+      } else {
+        AnsweredStep(tool: tool, model: model)
+      }
     case .workflowSuggestion(let tool): WorkflowSuggestionCard(tool: tool, model: model)
     case .workflowCreated(let tool): WorkflowCreatedCard(tool: tool, model: model)
     case .subagent(let entry): ThreadSessionCard(entry: entry, host: model.host)
-    case .notice(let entry): NoticeCard(entry: entry, model: model)
+    case .notice(let entry):
+      if let there = entry.answerThere {
+        ExternalAnswerThere(
+          entry: entry, provider: there.provider, waits: model.entries.last?.id == entry.id)
+      } else {
+        NoticeCard(entry: entry, model: model)
+      }
+    case .proactive(_, let at): ExternalProactive(at: at, model: model)
+    case .subtask(let tool, let subtask): ExternalSubtaskRow(tool: tool, subtask: subtask, model: model)
     case .turnEnd(let entry, let afterUser): TurnEndLine(entry: entry, model: model, trailing: afterUser)
+    case .emptyReply(let endId, let promptId, let retryable):
+      EmptyReplyNotice(endId: endId, promptId: promptId, retryable: retryable, model: model)
     case .git(let entry): GitLine(entry: entry, model: model)
     case .artifact(let entry): ThreadArtifactCard(entry: entry, model: model)
     case .compaction(let entry): CompactionMarker(entry: entry)
@@ -132,7 +147,7 @@ struct ConversationItemView: View, Equatable {
     case .botNotice(let entry):
       BotNoticeCard(entry: entry, model: model)
     case .botEvent(let entry):
-      BotEventLine(entry: entry)
+      BotEventLine(entry: entry, clock: model.host.clock)
     case .botDelivery(let entry):
       BotDeliveryCard(entry: entry, model: model)
     case .routineChange(let entry):
@@ -165,7 +180,7 @@ struct ConversationItemView: View, Equatable {
       } else {
         ProjectHooksLine(entry: entry, model: model)
       }
-    case .takeover(let entry): TakeoverLine(entry: entry, host: model.host)
+    case .takeover(let entry): TakeoverLine(entry: entry, model: model)
     case .hostRequest(let entry):
       if entry.answer == nil {
         HostRequestCard(entry: entry, model: model)
@@ -237,6 +252,7 @@ extension EnvironmentValues {
 struct UserMessage: View {
   let entry: UserEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @EnvironmentObject private var app: AppModel
   @Environment(\.sessionUserBubbleLeadingInset) private var bubbleLeadingInset
   @State private var expanded = false
@@ -260,6 +276,7 @@ struct UserMessage: View {
           ChannelSourceHeader(channel: channel, at: entry.at)
             .padding(.leading, bubbleLeadingInset)
         }
+        ExternalSaid(entry: entry, host: model.host)
         if !attachments.isEmpty {
           SentAttachments(attachments: attachments, model: model, contextMenu: optionalMenu)
             .padding(.leading, bubbleLeadingInset)
@@ -476,7 +493,7 @@ struct UserMessage: View {
       Spacer(minLength: 0)
       VStack(alignment: .leading, spacing: 6) {
         if let quote {
-          Text(sent?.mentions.restored(quote) ?? quote)
+          Text(sent?.restored(quote) ?? quote)
             .threadFont(14, relativeTo: .subheadline)
             .foregroundStyle(Palette.ink2)
             .lineLimit(3)
@@ -516,7 +533,7 @@ struct UserMessage: View {
           }
           if folded {
             Button {
-              withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { expanded = true }
+              openInPlace { expanded = true }
             } label: {
               Text("Show more").threadFont(13.5, .semibold, relativeTo: .footnote).foregroundStyle(Palette.control)
             }
@@ -639,7 +656,7 @@ struct AgentMessage: View {
         streaming: streaming,
         mediaUnder: { [model] references in AnyView(BlockMedia(references: references, model: model)) },
         follows: follows, formulasBefore: formulasBefore, mediaBefore: mediaBefore,
-        replyWidth: threadReplyWidth)
+        replyWidth: threadReplyWidth, sessionModel: model)
       if !attachments.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
           ForEach(Array(attachments.enumerated()), id: \.offset) { index, ref in
@@ -736,7 +753,7 @@ struct TurnFooter: View {
     HStack(spacing: 8) {
       HStack(spacing: 0) {
         Button {
-          UIPasteboard.general.string = reply.markdown
+          UIPasteboard.general.string = ReplyCard.plain(reply.markdown)
           copied = true
         } label: {
           Image(icon: copied ? .check : .copy).font(Typography.icon(16))
@@ -780,8 +797,8 @@ struct TurnFooter: View {
   }
 }
 
-/// A subagent as one card that opens its own page: its agent, what it was asked, and whether it
-/// runs, failed or is done.
+/// A sub-agent as one card that opens its own page: the agent that runs it, its title over its
+/// model, effort, tools and time, and its state.
 struct SubagentCard: View {
   let entry: SubagentEntry
   let host: HostModel
@@ -794,60 +811,64 @@ struct SubagentCard: View {
   @ViewBuilder private var observedContent: some View {
     let summary = host.summary(entry.sessionId)
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-    let running = summary?.status.isRunning == true
-    let failed = summary?.attention == .error || summary?.status == .failed
-    let waiting = summary?.attention == .permission
     Button {
       app.open(.session(SessionRef(hostId: host.id, sessionId: entry.sessionId)))
     } label: {
-      HStack(spacing: 11) {
-        SessionCardMark { Image(icon: .subagent).font(Typography.icon(17)).foregroundStyle(Palette.iconInk) }
-        VStack(alignment: .leading, spacing: 2) {
-          Text(summary?.title ?? summary?.description ?? String(localized: "Subagent"))
-            .threadFont(15, .medium, relativeTo: .subheadline)
-            .foregroundStyle(Palette.threadInk)
-            .lineLimit(1)
-          HStack(spacing: 6) {
-            if waiting {
-              NeedsApprovalTag()
-            } else if running {
-              DotMatrix(phase: .chase, size: 11)
-              Text("Running")
-            } else if failed {
-              Image(icon: .alertCircle).font(Typography.icon(12)).foregroundStyle(Palette.dangerStrong)
-              Text("Failed").foregroundStyle(Palette.dangerStrong)
-            } else {
-              Image(icon: .check).font(Typography.icon(12)).foregroundStyle(Palette.ok)
-              Text("Done")
+      Group {
+        if let summary {
+          let facts = SubagentFacts(host: host, summary: summary, detail: host.subSessionDetails[summary.id])
+          SubagentClock(facts: facts) { now in
+            row(title: facts.title, state: facts.state) {
+              SubagentMark(host: host, agentId: summary.agentId, size: 17)
+            } line: {
+              line(facts.line(at: now))
             }
-            if let detail = detail(summary, waiting: waiting) {
-              if !waiting { Text(verbatim: "·") }
-              Text(verbatim: detail).lineLimit(1)
-            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(facts.spoken(at: now))
           }
-          .threadFont(13, relativeTo: .footnote)
-          .foregroundStyle(Palette.threadMuted)
+        } else {
+          row(title: String(localized: "Subagent"), state: nil) {
+            Image(icon: .subagents).font(Typography.icon(17)).foregroundStyle(Palette.iconInk)
+          } line: {
+            EmptyView()
+          }
         }
-        Spacer(minLength: 2)
-        Image(icon: .chevronRight).font(Typography.icon(16)).foregroundStyle(Palette.threadFaint)
       }
       .padding(.leading, 12)
       .padding(.trailing, 10)
       .padding(.vertical, 10)
-      .sessionCard(attention: waiting, in: shape)
+      .sessionCard(attention: summary?.needsAnswer == true, in: shape)
       .contentShape(shape)
     }
     .buttonStyle(.plain)
+    .task(id: summary.map { SubSessionDetails.key(host, [$0]) }) {
+      if let summary { await host.subSessionDetails.refresh(host, [summary]) }
+    }
   }
 
-  /// Its steps, counted only from a thread this device already holds, else what it was asked.
-  private func detail(_ summary: SessionSummary?, waiting: Bool) -> String? {
-    if let thread = host.loadedThread(entry.sessionId) {
-      let steps = thread.entries.count { if case .tool = $0 { true } else { false } }
-      if steps > 0 { return String(localized: "\(steps) steps") }
+  private func line(_ line: SubagentLine) -> some View {
+    var line = line
+    line.ink = Palette.threadInk
+    line.quiet = Palette.threadMuted
+    return line.threadFont(13, relativeTo: .footnote)
+  }
+
+  private func row(
+    title: String, state: SubagentState?, @ViewBuilder mark: () -> some View, @ViewBuilder line: () -> some View
+  ) -> some View {
+    let mark = mark()
+    return HStack(spacing: 11) {
+      SessionCardMark { mark }
+      VStack(alignment: .leading, spacing: 2) {
+        SubagentTitle(title)
+          .threadFont(15, .medium, relativeTo: .subheadline)
+          .foregroundStyle(Palette.threadInk)
+        line()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if let state { SubagentStateMark(state: state, live: host.state.isConnected) }
+      Image(icon: .chevronRight).font(Typography.icon(16)).foregroundStyle(Palette.threadFaint)
     }
-    guard let summary, summary.title != nil else { return nil }
-    return summary.description
   }
 }
 
@@ -857,6 +878,7 @@ struct SubagentCard: View {
 struct NoticeCard: View {
   let entry: NoticeEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @EnvironmentObject private var app: AppModel
   @State private var opened = false
   @State private var resumed = false
@@ -949,7 +971,7 @@ struct NoticeCard: View {
             .padding(.leading, 26)
             .padding(.top, 3)
             .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { opened.toggle() } }
+            .onTapGesture { openInPlace { opened.toggle() } }
             .environment(\.openURL, OpenURLAction { LinkConfirmation.shared.ask($0) ? .handled : .discarded })
         }
       }
@@ -1011,6 +1033,81 @@ struct NoticeCard: View {
         }
       }
       .fixedSize()
+    }
+  }
+}
+
+/// Under a turn that ended normally though the agent gave nothing: a quiet box that says so, and
+/// while the turn is the latest, Retry, which sends its message again.
+struct EmptyReplyNotice: View {
+  let endId: String
+  let promptId: String
+  /// The turn itself allows Retry.
+  let retryable: Bool
+  let model: SessionModel
+
+  private var offered: Bool {
+    retryable && model.latestTurnStartId == promptId && EmptyReply.allowsRetry(model.origin)
+      && !model.host.isArchived(model.id)
+  }
+
+  /// Off while a turn runs, and while the session cannot take a message.
+  private var free: Bool {
+    (model.status == .ready || model.status == .closed) && model.session?.heldOutside != true
+  }
+
+  var body: some View {
+    observingProperties([
+      model.$latestTurnStartId, model.$overtakenEndIds, model.$retryFailures, model.$retryingReplies, model.$status,
+      model.$session, model.host.$state,
+    ]) {
+      if !model.overtakenEndIds.contains(endId) {
+        HStack(alignment: .top, spacing: 10) {
+          Image(icon: .info).font(Typography.icon(16))
+            .foregroundStyle(Palette.threadMuted)
+            .padding(.top, 1)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 8) {
+            // Retry beside the words, or under them where both do not fit.
+            KettuHorizontalFit {
+              HStack(spacing: 8) {
+                title.lineLimit(1)
+                Spacer(minLength: 8)
+                retry
+              }
+            } narrow: {
+              VStack(alignment: .leading, spacing: 8) {
+                title.fixedSize(horizontal: false, vertical: true)
+                retry
+              }
+            }
+            if offered, let failure = model.retryFailures[endId] {
+              Text(verbatim: failure)
+                .threadFont(14, relativeTo: .subheadline)
+                .foregroundStyle(Palette.threadMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+    }
+  }
+
+  private var title: some View {
+    Text("The agent returned nothing.")
+      .threadFont(15.5, .medium, relativeTo: .callout)
+      .foregroundStyle(Palette.threadInk)
+  }
+
+  @ViewBuilder private var retry: some View {
+    if offered {
+      Button("Retry") { model.retryEmptyReply(endId) }
+        .buttonStyle(.secondary(.small))
+        .disabled(!free || model.retryingReplies.contains(endId))
     }
   }
 }
@@ -1228,24 +1325,38 @@ struct QuietLine: View {
 
 /// Where another agent took the session over: a divider naming it and how many earlier turns it
 /// was given, which opens on a gray box of what it was given, faded after a few lines, with Show
-/// all; the box says first whether it was asked to sum up and how many turns were left out.
+/// all; automatic quota-limit takeovers (`entry.atLimit`) draw the structured details table and
+/// `Pick another` on the latest one.
 struct TakeoverLine: View {
   let entry: TakeoverEntry
-  let host: HostModel
+  let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
+  @Environment(\.dynamicTypeSize) private var typeSize
   /// 默认折叠交接上下文，点击分隔条后再展开（与桌面端保持一致）
   @State private var open = false
   @State private var whole = false
+  @State private var showCarried = false
+
+  private var host: HostModel { model.host }
 
   var body: some View {
-    observingProperties([host.$agents]) { observedContent }
+    observingReads { observedContent }
   }
 
   @ViewBuilder private var observedContent: some View {
+    if let details = entry.atLimit {
+      atLimitBody(details)
+    } else {
+      manualBody
+    }
+  }
+
+  private var manualBody: some View {
     let agent = host.agentName(entry.agentId)
     let carried = entry.carried.flatMap { $0.isEmpty ? nil : $0 }
-    VStack(spacing: 0) {
+    return VStack(spacing: 0) {
       Button {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { open.toggle() }
+        openInPlace { open.toggle() }
       } label: {
         ThreadDivider {
           AgentMark(entry.agentId, size: 14)
@@ -1267,6 +1378,339 @@ struct TakeoverLine: View {
         given(carried).padding(.top, 10).transition(.opacity.combined(with: .move(edge: .top)))
       }
     }
+  }
+
+  // MARK: Automatic quota-limit takeover
+
+  private var isLatestTakeover: Bool {
+    for item in model.entries.reversed() {
+      if case .takeover(let other) = item { return other.id == entry.id }
+    }
+    return false
+  }
+
+  private var canPickOther: Bool {
+    guard isLatestTakeover, let session = model.session else { return false }
+    let idle =
+      session.status == .ready || session.status == .closed
+      || (session.status == .running && session.waitingBackground == true)
+    return idle && session.heldOutside != true && host.state.isConnected
+  }
+
+  private func atLimitBody(_ details: AtLimitTakeoverDetails) -> some View {
+    let toName = host.agentName(entry.agentId)
+    let fromName = host.agents.first { $0.id == details.fromAgentId }?.name ?? details.fromAgentName
+    let fromModel = details.fromModelName ?? details.fromModel
+    let toModel = details.toModelName ?? details.toModel
+    let fromEffort = details.fromEffort.map {
+      AtLimitUI.effortName(host: host, agentId: details.fromAgentId, model: details.fromModel, effort: $0)
+    }
+    let toEffort = details.toEffort.map {
+      AtLimitUI.effortName(host: host, agentId: entry.agentId, model: details.toModel, effort: $0)
+    }
+    let fromMode = details.fromMode.map { resolveModeName($0, agentId: details.fromAgentId) }
+    let toMode = details.toMode.map { resolveModeName($0, agentId: entry.agentId) }
+    let sameModel = fromModel == toModel
+    let sameEffort = fromEffort == toEffort
+    let sameMode = fromMode == toMode
+
+    let why = atLimitWhy(details.reason, fromName: fromName)
+    let change = atLimitChange(sameModel: sameModel, sameEffort: sameEffort, toModel: toModel, toEffort: toEffort)
+    let subline1 = [why, change].compactMap { $0 }.joined(separator: " · ")
+    let turnsLine: String? =
+      entry.turns > 0
+      ? KettuTextResource(
+        "atLimit.takeover.turns", defaultValue: "with \(entry.turns) earlier turns"
+      ).string
+      : nil
+
+    return VStack(spacing: 0) {
+      Button {
+        openInPlace { open.toggle() }
+      } label: {
+        HStack(spacing: 10) {
+          fadingRule(leading: true)
+          HStack(spacing: 6) {
+            AgentMark(details.fromAgentId, size: 16).accessibilityHidden(true)
+            Image(icon: .arrowRight).font(Typography.icon(13)).foregroundStyle(Palette.threadMuted)
+              .accessibilityHidden(true)
+            AgentMark(entry.agentId, size: 16).accessibilityHidden(true)
+            Text(
+              KettuTextResource(
+                "atLimit.takeover.headline", defaultValue: "\(AtLimitUI.spaceAfterLatin(toName)) took over")
+            )
+            .fontWeight(.medium)
+            .foregroundStyle(Palette.threadInk)
+            Image(icon: open ? .chevronUp : .chevronDown)
+              .font(Typography.icon(13))
+              .foregroundStyle(Palette.threadMuted)
+              .accessibilityHidden(true)
+          }
+          .threadFont(14, relativeTo: .subheadline)
+          .lineLimit(1)
+          .layoutPriority(1)
+          fadingRule(leading: false)
+        }
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(
+        Text(
+          KettuTextResource(
+            "atLimit.takeover.a11y",
+            defaultValue: "\(fromName) to \(toName), \(AtLimitUI.spaceAfterLatin(toName)) took over"))
+      )
+      .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
+      .accessibilityAddTraits(.isButton)
+
+      VStack(spacing: 1) {
+        if !subline1.isEmpty {
+          Text(verbatim: subline1)
+        }
+        if let turnsLine {
+          Text(verbatim: turnsLine)
+        }
+      }
+      .threadFont(13, relativeTo: .caption)
+      .foregroundStyle(Palette.threadMuted)
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.top, 1)
+
+      if open {
+        atLimitDetailsBox(
+          details: details,
+          fromModel: fromModel, toModel: toModel, sameModel: sameModel,
+          fromEffort: fromEffort, toEffort: toEffort, sameEffort: sameEffort,
+          fromMode: fromMode, toMode: toMode, sameMode: sameMode
+        )
+        .padding(.top, 11)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+      }
+    }
+    #if DEBUG
+      .task {
+        if UserDefaults.standard.bool(forKey: "KettuAtLimitExpandTakeover") {
+          open = true
+        }
+      }
+    #endif
+  }
+
+  private func fadingRule(leading: Bool) -> some View {
+    LinearGradient(
+      colors: [Palette.lineStrong.opacity(0), Palette.lineStrong],
+      startPoint: leading ? .leading : .trailing,
+      endPoint: leading ? .trailing : .leading
+    )
+    .frame(height: 0.5)
+  }
+
+  private func atLimitDetailsBox(
+    details: AtLimitTakeoverDetails,
+    fromModel: String?, toModel: String?, sameModel: Bool,
+    fromEffort: String?, toEffort: String?, sameEffort: Bool,
+    fromMode: String?, toMode: String?, sameMode: Bool
+  ) -> some View {
+    let carried = entry.carried.flatMap { $0.isEmpty ? nil : $0 }
+    let now = Date.now.timeIntervalSince1970 * 1000
+    let pickMarks = AtLimitUI.switchableMarks(
+      host: host,
+      currentAgentId: model.session?.agentId ?? entry.agentId,
+      skipped: details.skipped,
+      now: now)
+
+    var rows: [(id: String, label: Text, content: AnyView)] = []
+
+    let localAt = host.clock.local(details.at)
+    let timeText: String =
+      Calendar.current.isDateInToday(UsageFormat.date(localAt))
+      ? UsageFormat.clock(localAt) : UsageFormat.monthDayTime(localAt)
+    rows.append(("time", Text("Time"), AnyView(Text(verbatim: timeText).monospacedDigit())))
+
+    if fromModel != nil || toModel != nil {
+      let text = changedValue(from: fromModel, to: toModel, same: sameModel)
+      rows.append(("model", Text("Model"), AnyView(Text(verbatim: text))))
+    }
+    if fromEffort != nil || toEffort != nil {
+      let text = changedValue(from: fromEffort, to: toEffort, same: sameEffort)
+      rows.append(("effort", Text("Reasoning effort"), AnyView(Text(verbatim: text))))
+    }
+    if fromMode != nil || toMode != nil {
+      let text = changedValue(from: fromMode, to: toMode, same: sameMode)
+      rows.append(("permissions", Text("Permissions"), AnyView(Text(verbatim: text))))
+    }
+    if !details.skipped.isEmpty {
+      rows.append(
+        (
+          "skipped", Text(KettuTextResource("atLimit.takeover.skipped", defaultValue: "Skipped")),
+          AnyView(
+            VStack(alignment: .leading, spacing: 5) {
+              ForEach(Array(details.skipped.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                  AgentMark(item.agentId, size: 15)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2.5 }
+                    .accessibilityHidden(true)
+                  Text(verbatim: skippedItemText(item, at: details.at))
+                }
+              }
+            })
+        ))
+    }
+
+    let carriedSummary =
+      (entry.omitted ?? 0) > 0
+      ? String(localized: "Original request and recent turns; it can read earlier ones itself")
+      : String(localized: "The full earlier conversation")
+    rows.append(
+      (
+        "carried", Text("Carried over"),
+        AnyView(
+          VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: carriedSummary)
+            if carried != nil {
+              Button {
+                openInPlace { showCarried.toggle() }
+              } label: {
+                Text(showCarried ? "Hide what it was given" : "Read what it was given")
+                  .foregroundStyle(Palette.control)
+              }
+              .buttonStyle(.plain)
+            }
+          })
+      ))
+
+    if details.crossHarness, let dropped = details.droppedSubagents, dropped > 0 {
+      let text = KettuTextResource(
+        "atLimit.takeover.droppedSubagents",
+        defaultValue: "\(dropped) running subagents; it will continue from existing changes"
+      ).string
+      rows.append(("notCarried", Text("Not carried"), AnyView(Text(verbatim: text))))
+    }
+
+    return VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+        if index > 0 {
+          Rectangle().fill(Palette.line).frame(height: 0.5)
+        }
+        detailRow(label: row.label) { row.content }
+      }
+
+      if showCarried, let carried {
+        given(carried)
+          .padding(.top, 6)
+          .padding(.bottom, 8)
+      }
+
+      if canPickOther {
+        Button {
+          model.choosingAgent = true
+        } label: {
+          HStack(spacing: 6) {
+            SwitchAgentMarks(agentIds: pickMarks)
+            Text("Pick another")
+          }
+        }
+        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
+        .padding(.top, 8)
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.top, 3)
+    .padding(.bottom, 14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
+
+  @ViewBuilder
+  private func detailRow<Content: View>(label: Text, @ViewBuilder content: () -> Content) -> some View {
+    if typeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 3) {
+        label.foregroundStyle(Palette.ink3)
+        content().foregroundStyle(Palette.threadInk)
+      }
+      .threadFont(14, relativeTo: .footnote)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.vertical, 9)
+    } else {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        label
+          .foregroundStyle(Palette.ink3)
+          .frame(width: 74, alignment: .leading)
+        content()
+          .foregroundStyle(Palette.threadInk)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .threadFont(14, relativeTo: .footnote)
+      .padding(.vertical, 9)
+    }
+  }
+
+  private func changedValue(from: String?, to: String?, same: Bool) -> String {
+    if same {
+      let value = to ?? from ?? ""
+      return String(localized: "\(value), unchanged")
+    }
+    if let from, let to {
+      return KettuTextResource("atLimit.takeover.changed", defaultValue: "\(from) → \(to)").string
+    }
+    return to ?? from ?? ""
+  }
+
+  private func atLimitWhy(_ reason: String, fromName: String) -> String {
+    let spaced = AtLimitUI.spaceAfterLatin(fromName)
+    switch reason {
+    case "disabled": return String(localized: "\(spaced) is turned off")
+    case "revoked": return String(localized: "\(spaced) needs sign-in")
+    default: return String(localized: "\(spaced) ran out of quota")
+    }
+  }
+
+  private func atLimitChange(sameModel: Bool, sameEffort: Bool, toModel: String?, toEffort: String?) -> String? {
+    if sameModel && sameEffort {
+      return String(localized: "same model and effort")
+    }
+    if sameModel, let toEffort {
+      return String(localized: "effort set to \(toEffort)")
+    }
+    if let toModel, let toEffort {
+      return String(localized: "model switched to \(toModel) · \(toEffort)")
+    }
+    if let toModel {
+      return String(localized: "model switched to \(toModel)")
+    }
+    return nil
+  }
+
+  private func skippedItemText(_ item: AtLimitSkippedStep, at: Double) -> String {
+    let name = item.agentName ?? host.agentName(item.agentId)
+    let reason: String =
+      switch item.reason {
+      case "exhausted":
+        if let resetsAt = item.resetsAt {
+          String(localized: "quota used up, resets \(UsageFormat.reset(resetsAt))")
+        } else {
+          String(localized: "quota used up")
+        }
+      case "signed_out": String(localized: "signed out")
+      case "disabled": String(localized: "turned off")
+      case "missing": KettuTextResource("atLimit.skip.missing", defaultValue: "removed").string
+      case "unavailable": String(localized: "unavailable")
+      case "model_unavailable":
+        KettuTextResource("atLimit.skip.modelUnavailable", defaultValue: "model unavailable").string
+      case "tried": String(localized: "already tried")
+      default: item.reason
+      }
+    return String(localized: "\(name) (\(reason))")
+  }
+
+  private func resolveModeName(_ value: String, agentId: String) -> String {
+    let opts = host.agentOptions.first { $0.agentId == agentId }?.config
+    let modeOpt = opts?.first { $0.category == .mode && $0.type == "select" }
+    return modeOpt?.choices?.first { $0.value == value }?.name ?? value
   }
 
   private func given(_ carried: String) -> some View {
@@ -1308,7 +1752,7 @@ struct TakeoverLine: View {
         }
       }
       Button {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { whole.toggle() }
+        openInPlace { whole.toggle() }
       } label: {
         HStack(spacing: 4) {
           Image(icon: whole ? .chevronUp : .chevronDown).font(Typography.icon(13))
@@ -1368,6 +1812,39 @@ struct CompactionMarker: View {
   let entry: CompactionEntry
   @State private var showing = false
 
+  private var labelText: LocalizedStringKey {
+    switch entry.trigger {
+    case "idle":
+      switch entry.status {
+      case "in_progress": "Compacting context automatically while idle…"
+      case "failed": "Couldn't compact the context automatically while idle"
+      case "cancelled": "Automatic compaction while idle cancelled"
+      default: "Context compacted automatically while idle"
+      }
+    case "threshold":
+      switch entry.status {
+      case "in_progress": "Context reached threshold, compacting automatically…"
+      case "failed": "Couldn't compact the context automatically at threshold"
+      case "cancelled": "Automatic compaction at threshold cancelled"
+      default: "Context compacted automatically at threshold"
+      }
+    case "user":
+      switch entry.status {
+      case "in_progress": "Compacting context…"
+      case "failed": "Couldn't compact the context"
+      case "cancelled": "Compaction cancelled"
+      default: "Context compacted at your request"
+      }
+    default:
+      switch entry.status {
+      case "in_progress": "Compacting context…"
+      case "failed": "Couldn't compact the context"
+      case "cancelled": "Compaction cancelled"
+      default: "Context compacted"
+      }
+    }
+  }
+
   var body: some View {
     let summary = !entry.summary.isEmpty && entry.status == "completed"
     Button {
@@ -1375,11 +1852,10 @@ struct CompactionMarker: View {
     } label: {
       ThreadDivider {
         DividerIcon(icon: .compact)
-        switch entry.status {
-        case "in_progress": Text("Compacting context…").shimmering()
-        case "failed": Text("Couldn't compact the context")
-        case "cancelled": Text("Compaction cancelled")
-        default: Text("Context compacted")
+        if entry.status == "in_progress" {
+          Text(labelText).shimmering()
+        } else {
+          Text(labelText)
         }
         if summary {
           Image(icon: .chevronDown).font(Typography.icon(12)).foregroundStyle(Palette.threadFaint)
@@ -1763,22 +2239,24 @@ struct RunStatusLine: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      observingReads {
-        HStack(spacing: 8) {
-          let tokens = tokens
-          if session.status == .awaitingPermission {
-            WaitDot()
-            line([elapsed(at: context.date), waiting, tokens]).monospacedDigit().lineLimit(1)
-          } else {
-            let (phase, text) = activity
-            DotMatrix(phase: phase, size: 14)
-            line([text, elapsed(at: context.date), tokens]).monospacedDigit().lineLimit(1)
+      observingProperties([tokenUnitChanges]) {
+        observingReads {
+          HStack(spacing: 8) {
+            let tokens = tokens
+            if session.status == .awaitingPermission {
+              WaitDot()
+              line([elapsed(at: context.date), waiting, tokens]).monospacedDigit().lineLimit(1)
+            } else {
+              let (phase, text) = activity
+              DotMatrix(phase: phase, size: 14)
+              line([text, elapsed(at: context.date), tokens]).monospacedDigit().lineLimit(1)
+            }
+            Spacer(minLength: 0)
           }
-          Spacer(minLength: 0)
+          .threadFont(14, relativeTo: .subheadline)
+          .foregroundStyle(Palette.threadMuted)
+          .frame(minHeight: 24)
         }
-        .threadFont(14, relativeTo: .subheadline)
-        .foregroundStyle(Palette.threadMuted)
-        .frame(minHeight: 24)
       }
     }
     .accessibilityElement(children: .combine)
@@ -1801,9 +2279,7 @@ struct RunStatusLine: View {
     if let sessions = run.subagents {
       let running = sessions.count { host.summary($0)?.status.isRunning == true }
       if running > 0 {
-        return (
-          .think, String(AttributedString(localized: "Waiting for ^[\(running) subagent](inflect: true)").characters)
-        )
+        return (.think, String(localized: "Waiting for \(running) sub-agents"))
       }
     }
     switch run.step {
@@ -1829,12 +2305,13 @@ struct RunStatusLine: View {
   private func line(_ parts: [String?]) -> Text {
     let parts = parts.compactMap(\.self)
     return parts.dropFirst().reduce(Text(verbatim: parts.first ?? "")) { line, part in
-      Text("\(line)\(Text(verbatim: "  ·  ").kettuTextColor(Palette.threadMuted.opacity(0.5)))\(Text(verbatim: part))")
+      Text.kettuJoined(
+        line, Text(verbatim: "  ·  ").kettuTextColor(Palette.threadMuted.opacity(0.5)), Text(verbatim: part))
     }
   }
 
   private func elapsed(at date: Date) -> String? {
-    session.turnStartedAt.map { Elapsed.text(date.timeIntervalSince1970 - $0 / 1000) }
+    session.turnStartedAt.map { Elapsed.text(date.timeIntervalSince1970 - host.clock.local($0) / 1000) }
   }
 
   /// The context the turn has added.
@@ -1979,6 +2456,7 @@ struct AnsweredStep: View {
   let tool: ToolEntry
   let model: SessionModel
 
+  @Environment(\.openInPlace) private var openInPlace
   /// 仅失败且非用户拒绝的工具默认展开；运行中默认折叠为精炼摘要。
   private var defaultOpen: Bool {
     tool.status == .failed && !Self.denied(tool) && ToolCallCard.hasDetails(tool)
@@ -2042,6 +2520,6 @@ struct AnsweredStep: View {
   }
 
   private func toggle() {
-    model.toggleToolExpanded(tool.id, defaultOpen: defaultOpen)
+    openInPlace { model.toggleToolExpanded(tool.id, defaultOpen: defaultOpen) }
   }
 }

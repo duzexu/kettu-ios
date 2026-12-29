@@ -31,6 +31,7 @@ enum HostPage: Hashable {
   /// A harness's page, by its default agent's id.
   case harness(String)
   case agent(String)
+  case atLimit(String)
   case addAgent
   case remote
   case device(String)
@@ -78,6 +79,7 @@ struct HostManagePage: View {
     case .harnesses: HarnessesPage(host: host)
     case .harness(let id): HarnessPage(host: host, harnessId: id)
     case .agent(let id): AgentPage(host: host, agentId: id)
+    case .atLimit(let id): AtLimitPage(host: host, agentId: id)
     case .addAgent: AddAgentPage(host: host)
     case .remote: RemoteControlPage(host: host)
     case .device(let id): DevicePage(host: host, deviceId: id)
@@ -157,6 +159,27 @@ extension View {
       Button("OK", role: .cancel) {}
     } message: {
       Text(message.wrappedValue ?? "")
+    }
+  }
+}
+
+extension View {
+  /// Says a folder is still on its way from the computer, which on a Mac may be asking on its own
+  /// screen whether Kettu may read it, and offers to give up.
+  func stillWaitingAlert(
+    _ shown: Bool, host: HostModel, keepWaiting: @escaping () -> Void, cancel: @escaping () -> Void
+  ) -> some View {
+    alert("Still waiting for the computer", isPresented: Binding(get: { shown }, set: { _ in })) {
+      Button("Keep waiting", action: keepWaiting)
+      Button("Cancel", role: .cancel, action: cancel)
+    } message: {
+      if HostSystem(host.adminIfCreated?.details?.system ?? host.info.system) == .macOS {
+        Text(
+          "\(host.displayName) has not answered yet. It may be asking for permission on its screen; if so, click Allow on that computer."
+        )
+      } else {
+        Text("\(host.displayName) has not answered yet.")
+      }
     }
   }
 }

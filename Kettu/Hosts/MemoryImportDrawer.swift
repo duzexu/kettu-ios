@@ -55,6 +55,7 @@ struct MemoryImportDrawer: View {
               busy: busy, off: !ready, run: run)
           }
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
     .drawerHeight(.full)
     .failureAlert($failure, title: "Couldn't import")

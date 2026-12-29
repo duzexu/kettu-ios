@@ -22,7 +22,9 @@ struct HostDiagnosticsSections: View {
   private var diagnostics: HostDiagnosticsStatus? { admin.diagnostics }
 
   var body: some View {
-    observingProperties([admin.$details, admin.$diagnostics, host.$state]) { observedContent }
+    observingProperties([host.clock.measuredChanges, admin.$details, admin.$diagnostics, host.$state]) {
+      observedContent
+    }
   }
 
   @ViewBuilder private var observedContent: some View {
@@ -68,7 +70,7 @@ struct HostDiagnosticsSections: View {
             VStack(alignment: .leading, spacing: 1) {
               Text("Stop and report").foregroundStyle(Palette.dangerStrong)
               TimelineView(.periodic(from: .now, by: 1)) { context in
-                let nowMs = max(context.date.timeIntervalSince1970, Date.now.timeIntervalSince1970) * 1000
+                let nowMs = host.clock.hostMs(max(context.date, .now))
                 Text("Recording · \(recording.elapsedText(at: nowMs))").monospacedDigit()
               }
               .font(Typography.facts)
@@ -99,7 +101,7 @@ struct HostDiagnosticsSections: View {
 
   private var detailedRecords: some View {
     TimelineView(.periodic(from: .now, by: 60)) { context in
-      let nowMs = max(context.date.timeIntervalSince1970, Date.now.timeIntervalSince1970) * 1000
+      let nowMs = host.clock.hostMs(max(context.date, .now))
       let kept = settings.diagnostics ?? HostSettings.Diagnostics()
       let on = kept.isVerboseActive(at: nowMs)
       VStack(alignment: .leading, spacing: 8) {
@@ -252,7 +254,7 @@ struct HostDiagnosticsSections: View {
     guard !verboseBusy else { return }
     verboseBusy = true
     let until: Double? =
-      on ? floor(Date.now.timeIntervalSince1970 * 1000) + HostSettings.Diagnostics.verboseDurationMs : nil
+      on ? floor(host.clock.hostMs()) + HostSettings.Diagnostics.verboseDurationMs : nil
     Task {
       defer { verboseBusy = false }
       do {
@@ -314,7 +316,9 @@ struct HostDiagnosticsBanners: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
-    observingProperties([admin.$details, admin.$diagnostics, host.$info, host.$state]) { observedContent }
+    observingProperties([host.clock.measuredChanges, admin.$details, admin.$diagnostics, host.$info, host.$state]) {
+      observedContent
+    }
   }
 
   @ViewBuilder private var observedContent: some View {
@@ -332,7 +336,7 @@ struct HostDiagnosticsBanners: View {
                     .foregroundStyle(Palette.ink)
                   Spacer(minLength: 4)
                   TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let nowMs = max(context.date.timeIntervalSince1970, Date.now.timeIntervalSince1970) * 1000
+                    let nowMs = host.clock.hostMs(max(context.date, .now))
                     Text(verbatim: recording.elapsedText(at: nowMs))
                       .font(Typography.facts)
                       .foregroundStyle(Palette.danger)

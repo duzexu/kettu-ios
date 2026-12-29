@@ -54,7 +54,7 @@ struct PairingRequestSheet: View {
         HStack(spacing: 6) {
           Text(verbatim: about).lineLimit(1)
           Text(verbatim: "·")
-          RequestCountdown(expiresAt: card.expiresAt)
+          RequestCountdown(endsAt: card.endsAt)
         }
         .font(Typography.scaled(13.5, relativeTo: .footnote))
         .foregroundStyle(SurfacePalette.protected.ink3)
@@ -111,8 +111,8 @@ struct PairingRequestSheet: View {
     .kettuOnChange(of: name) {
       if error != nil { error = nil }
     }
-    .task(id: card.expiresAt) {
-      let left = card.expiresAt / 1000 - Date.now.timeIntervalSince1970
+    .task(id: card.endsAt) {
+      let left = card.endsAt / 1000 - Date.now.timeIntervalSince1970
       if left > 0 { try? await Task.kettuSleep(for: .seconds(left)) }
       app.pairingRequests.expire()
     }
@@ -261,7 +261,7 @@ struct PairingRequestSheet: View {
       .disabled(submitting)
 
       HStack(spacing: 5) {
-        RequestCountdown(expiresAt: card.expiresAt, verbose: true)
+        RequestCountdown(endsAt: card.endsAt, verbose: true)
         Text(verbatim: "·")
         Text(biometricFootnote)
       }
@@ -373,12 +373,13 @@ struct PairCodeDigits: View {
 
 /// How long a request has left, as "1:42" or "Expires in 1:42".
 struct RequestCountdown: View {
-  let expiresAt: Double
+  /// This iPhone's milliseconds since 1970.
+  let endsAt: Double
   var verbose = false
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      let left = max(0, expiresAt / 1000 - context.date.timeIntervalSince1970)
+      let left = max(0, endsAt / 1000 - context.date.timeIntervalSince1970)
       let formatted = KettuTimeText.minuteSecond(left)
       Group {
         if verbose {

@@ -265,6 +265,8 @@ struct SetValue: View {
   @Environment(\.kettuPalette) private var surfaceColors
   let text: Text?
   var mono = false
+  /// Where it is cut when it does not fit: the end, or the middle of a path.
+  var cut: Text.TruncationMode?
 
   var body: some View {
     if let text {
@@ -272,7 +274,7 @@ struct SetValue: View {
         .font(mono ? Typography.mono(13.5, relativeTo: .footnote) : Typography.scaled(15, relativeTo: .subheadline))
         .foregroundStyle(surfaceColors.ink2)
         .lineLimit(1)
-        .truncationMode(mono ? .middle : .tail)
+        .truncationMode(cut ?? (mono ? .middle : .tail))
         .monospacedDigit()
     }
   }
@@ -360,17 +362,19 @@ struct SetMenu: View {
   var lead = SetLead.none
   let value: Text
   var mono = false
+  var cut: Text.TruncationMode?
   let items: () -> [PopItem]
 
   init(
     _ title: Text, note: Text? = nil, lead: SetLead = .none, value: Text, mono: Bool = false,
-    items: @escaping () -> [PopItem]
+    cut: Text.TruncationMode? = nil, items: @escaping () -> [PopItem]
   ) {
     self.title = title
     self.note = note
     self.lead = lead
     self.value = value
     self.mono = mono
+    self.cut = cut
     self.items = items
   }
 
@@ -378,7 +382,7 @@ struct SetMenu: View {
     PopButton(items: items) {
       SetRow(title, note: note, lead: lead) {
         HStack(spacing: 5) {
-          SetValue(text: value, mono: mono)
+          SetValue(text: value, mono: mono, cut: cut)
           Image(icon: .upDown).font(Typography.icon(14)).foregroundStyle(Palette.ink3)
         }
       }
@@ -407,6 +411,15 @@ struct SetSwitch: View {
   var body: some View {
     Toggle(isOn: $on) {
       SetLabel(title: title, note: note, lead: lead, noteTone: noteTone, noteLines: nil)
+    }
+    // The switch reads the words of its label twice: say them once. The style is set again, as the
+    // form's would draw the words beside the switch it stands for.
+    .accessibilityRepresentation {
+      Toggle(isOn: $on) {
+        title
+        if let note { note }
+      }
+      .toggleStyle(.switch)
     }
   }
 }

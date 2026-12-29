@@ -32,8 +32,10 @@ struct PermissionCard: View {
         request: request, host: model.host, computer: model.host.displayName, folder: model.folder, drafts: drafts)
       if !answersInDock {
         RequestAnswers(
-          answers: request.answers(envAnswerer ?? model.answerer), askedEveryTime: request.asksEveryTime
-        ) { answered += 1 }
+          answers: request.answers(envAnswerer ?? model.answerer), askedEveryTime: request.asksEveryTime,
+          given: { answered += 1 }
+        )
+        .holdsNewAnswers()
         // A saved copy shown offline can't answer; the request may be gone by now.
         .disabled(!connected)
       }
@@ -52,6 +54,7 @@ struct PermissionCard: View {
 struct DockedAskLine<Card: View>: View {
   let request: OpenRequest
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @ViewBuilder let card: Card
   @State private var open = false
 
@@ -62,7 +65,7 @@ struct DockedAskLine<Card: View>: View {
   @ViewBuilder private var observedContent: some View {
     VStack(alignment: .leading, spacing: 8) {
       Button {
-        withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+        openInPlace { open.toggle() }
       } label: {
         DoneLine(
           mark: .quiet(request.icon), answer: String(localized: "Needs you"),
@@ -105,6 +108,34 @@ extension ToolEntry {
   }
 }
 
+/// A question that ended with no answer: why, over the question alone, since its choices are gone.
+struct UnansweredQuestion: View {
+  let end: QuestionEnd
+  let question: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      DoneLine(mark: .quiet(.xCircle), answer: reason) { EmptyView() }
+      Text(verbatim: question)
+        .threadFont(14, relativeTo: .subheadline)
+        .foregroundStyle(Palette.threadMuted)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, Typography.iconSpace(16) + 7)
+    }
+    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+  }
+
+  private var reason: String {
+    switch end {
+    case .cancelled, .unknown: String(localized: "You cancelled this question")
+    case .interrupted: String(localized: "Interrupted: the agent or Kettu stopped before an answer")
+    case .replaced: String(localized: "Replaced by a new message")
+    }
+  }
+}
+
 /// A request once answered, folded to one line: a green check or a red cross, the answer in ink,
 /// Allowed once, Denied, the plan's mode, and what it was about; an answer given on another device names it. A question's
 /// answers open under it.
@@ -116,6 +147,7 @@ struct AnsweredLine: View {
   var details: (() -> Void)?
   /// What `details` opens is shown.
   var detailsOpen = false
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
 
   /// The paired device that answered, unless it was this one.
@@ -140,7 +172,7 @@ struct AnsweredLine: View {
     VStack(alignment: .leading, spacing: 6) {
       Button {
         if hasQuestions {
-          withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+          openInPlace { open.toggle() }
         } else {
           details?()
         }
@@ -214,7 +246,7 @@ struct AnsweredLine: View {
 
   private var monoRest: Bool {
     answer?.details?.questions == nil && tool.planVersion == nil && subject?.isEmpty == false
-      && answer?.details?.note == nil
+      && answer?.details?.note == nil && unsent == nil
   }
 
   /// The row's verb: the step's own, or what was answered.
@@ -243,7 +275,7 @@ struct AnsweredLine: View {
     } else if answer?.optionId == kettuAllowSessionOptionId {
       words = String(localized: "Always allowed in this session")
     } else if let name = answer?.details?.name {
-      words = name
+      words = VisibleText.marked(name)
     } else {
       switch answer?.kind {
       case .allowOnce: words = String(localized: "Allowed once")
@@ -265,10 +297,16 @@ struct AnsweredLine: View {
     }
   }
 
+  /// Says that the computer did not send what was answered, rather than naming the agent's title.
+  private var unsent: String? {
+    let asked = AskedSubject(tool)
+    return asked.isMissing ? asked.missingWords : nil
+  }
+
   private var subject: String? {
     let details = answer?.details
     if details?.questions != nil || tool.planVersion != nil { return nil }
     if let note = details?.note { return note }
-    return tool.target
+    return unsent ?? tool.target
   }
 }

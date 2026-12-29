@@ -161,7 +161,7 @@ public indirect enum ThreadEntry: Hashable, Sendable, Identifiable {
     case "session_started": self = decode(ThreadEntry.subagent)
     case "session_message":
       self = decode { (message: SessionMessage) in
-        .user(UserEntry(id: message.id, content: message.content, from: message.sender))
+        .user(UserEntry(id: message.id, content: message.content, from: message.sender, sessionMessage: true))
       }
     case "browser_origin", "computer_app", "computer_setup":
       self = HostRequestEntry(kind: kind, json: json).map(ThreadEntry.hostRequest) ?? .unsupported(id: id, kind: kind)
@@ -264,15 +264,26 @@ public struct UserEntry: Codable, Hashable, Sendable {
   public var channel: FromChannel?
   /// Structured Kettu system event parsed from `from.event` (e.g. update resume or retry divider).
   public var kettuEvent: FromKettuEvent?
+  /// Only shown to the user, and never sent to the agent, such as a Bot's report while reports are
+  /// paused.
+  public var shown: Bool?
+  /// Made from the host's `session_message` entry: another session's message, which started no
+  /// turn of its own.
+  public var sessionMessage = false
+  /// It names a channel this version could not read into `channel`.
+  public var channelUnread = false
+  /// Set for a message the user wrote in the app of an external Bot's service.
+  public var external: FromExternalApp?
 
   private enum CodingKeys: String, CodingKey {
-    case id, content, at, steered, from, device, approval, kettu, attached, channel, event
+    case id, content, at, steered, from, device, approval, kettu, attached, channel, event, shown, external
   }
 
   public init(
     id: String, content: [UserContent], at: Double? = nil, steered: Bool? = nil, from: FromSession? = nil,
     device: FromDevice? = nil, approval: Bool? = nil, kettu: Bool? = nil, attached: [PluginAttached]? = nil,
-    channel: FromChannel? = nil, kettuEvent: FromKettuEvent? = nil
+    channel: FromChannel? = nil, kettuEvent: FromKettuEvent? = nil, shown: Bool? = nil, sessionMessage: Bool = false,
+    external: FromExternalApp? = nil
   ) {
     self.id = id
     self.content = content
@@ -285,6 +296,9 @@ public struct UserEntry: Codable, Hashable, Sendable {
     self.attached = attached
     self.channel = channel
     self.kettuEvent = kettuEvent
+    self.shown = shown
+    self.sessionMessage = sessionMessage
+    self.external = external
   }
 
   public init(from decoder: any Decoder) throws {
@@ -299,6 +313,9 @@ public struct UserEntry: Codable, Hashable, Sendable {
     kettu = try c.decodeIfPresent(Bool.self, forKey: .kettu)
     attached = try c.decodeIfPresent([PluginAttached].self, forKey: .attached)
     channel = try? c.decodeIfPresent(FromChannel.self, forKey: .channel)
+    channelUnread = channel == nil && ((try? c.decodeNil(forKey: .channel)) == false)
+    shown = try c.decodeIfPresent(Bool.self, forKey: .shown)
+    external = try? c.decodeIfPresent(FromExternalApp.self, forKey: .external)
     if let rawFrom = try? c.decodeIfPresent(JSONValue.self, forKey: .from),
       let rawEvent = rawFrom["event"]
     {
@@ -322,6 +339,8 @@ public struct UserEntry: Codable, Hashable, Sendable {
     try c.encodeIfPresent(kettu, forKey: .kettu)
     try c.encodeIfPresent(attached, forKey: .attached)
     try c.encodeIfPresent(channel, forKey: .channel)
+    try c.encodeIfPresent(shown, forKey: .shown)
+    try c.encodeIfPresent(external, forKey: .external)
   }
 }
 
@@ -331,6 +350,8 @@ public struct AgentEntry: Codable, Hashable, Sendable {
   public var attachments: [ContentRef]
   public var streaming: Bool
   public var at: Double?
+  /// An external Bot's assistant wrote on its own, not in answer to a message.
+  public var proactive: Bool?
 }
 
 public struct ThoughtEntry: Codable, Hashable, Sendable {
@@ -338,6 +359,22 @@ public struct ThoughtEntry: Codable, Hashable, Sendable {
   public var markdown: String
   public var streaming: Bool
   public var durationMs: Double?
+}
+
+/// Why a question ended before the user answered it.
+public enum QuestionEnd: String, Codable, Sendable {
+  /// The user stopped the turn or the question.
+  case cancelled
+  /// The agent or the computer's Kettu stopped or restarted first.
+  case interrupted
+  /// A new message took its place.
+  case replaced
+  /// A reason of a newer host, which counts as none.
+  case unknown
+
+  public init(from decoder: any Decoder) throws {
+    try self.init(lenient: decoder, or: .unknown)
+  }
 }
 
 public struct ToolEntry: Codable, Hashable, Sendable {
@@ -382,6 +419,8 @@ public struct ToolEntry: Codable, Hashable, Sendable {
   public var label: String?
   /// The agent's question, when the call asks the user to pick an answer rather than to allow it.
   public var question: String?
+  /// Why its question ended with no answer; read it through `unanswered`.
+  public var questionEnd: QuestionEnd?
   /// A plan to approve: its number since the last approved plan, from 1.
   public var planVersion: Int?
   /// What a call of one of Kettu's workflow tools returned beside its text, which its card draws;
@@ -389,12 +428,28 @@ public struct ToolEntry: Codable, Hashable, Sendable {
   public var structured: JSONValue?
   /// An MCP server's request, kept once answered: what it asked, without a form's fields.
   public var elicitation: AskedElicitation?
+  /// The assistant of an external Bot set this going beside the conversation.
+  public var subtask: ExternalSubtask?
 }
 
 extension ToolEntry {
   public struct InputDigest: Codable, Hashable, Sendable {
     public var size: Int
     public var lines: Int
+  }
+
+  /// Why its question is over without an answer; nil while it is open, once the user answered it,
+  /// and when the agent went on without one.
+  public var unanswered: QuestionEnd? {
+    if case .answered = permissionResult { return nil }
+    return questionEnd == .unknown ? nil : questionEnd
+  }
+
+  /// The first line of what its question asked.
+  public var askedLine: String {
+    let asked = question ?? title
+    let lines = asked.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+    return lines.first { !$0.isEmpty } ?? asked
   }
 
   /// The host left long parts out, which `sessions.entry` reads whole.
@@ -419,13 +474,14 @@ extension ToolEntry {
     return .safe
   }
 
-  /// Whether this tool entry is a plain unflagged permission eligible for batch Allow once / Deny.
-  public var isBatchSafePermission: Bool {
+  /// Whether this tool entry is a plain unflagged permission eligible for batch Allow once / Deny:
+  /// one whose line in the batch's list says all it allows.
+  public func isBatchSafePermission(folder: String? = nil) -> Bool {
     guard let permission, permissionResult == nil else { return false }
     if permission.elicitation != nil || permission.plan != nil || permission.questions?.isEmpty == false {
       return false
     }
-    guard effectivePermissionRisk == .safe else { return false }
+    guard effectivePermissionRisk == .safe, AskedSubject(self, folder: folder).isWholeInLine else { return false }
     return permission.options.contains { $0.kind == .allowOnce }
   }
 }
@@ -881,12 +937,41 @@ public struct NoticeEntry: Codable, Hashable, Sendable {
   public var title: String
   public var description: String?
   public var cause: String?
+  /// What marks a line about the session's setup, or the end of background work before a round it
+  /// set off. Hosts that send none leave a notice counting as an answer.
+  public var configWarning: JSONValue?
+  public var restarted: Bool?
+  public var runsOn: JSONValue?
+  public var backgroundEnded: Bool?
+  /// An external Bot waits for an answer it takes only in its service's own app.
+  public var answerThere: FromExternalApp?
 }
 
 public struct CompactionEntry: Codable, Hashable, Sendable {
   public var id: String
   public var status: String
   public var summary: String
+  /// What initiated compaction: `"idle"`, `"threshold"`, `"user"`, or nil when omitted/older host.
+  public var trigger: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, status, summary, trigger
+  }
+
+  public init(id: String, status: String, summary: String, trigger: String? = nil) {
+    self.id = id
+    self.status = status
+    self.summary = summary
+    self.trigger = trigger
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    status = try c.decode(String.self, forKey: .status)
+    summary = try c.decode(String.self, forKey: .summary)
+    trigger = (try? c.decodeIfPresent(String.self, forKey: .trigger)) ?? nil
+  }
 }
 
 public struct TurnEndEntry: Codable, Hashable, Sendable {
@@ -897,11 +982,25 @@ public struct TurnEndEntry: Codable, Hashable, Sendable {
   /// nil from older hosts or when omitted.
   public var used: Int?
 
+  /// The host gave a reason this version does not know, which `stopReason` reads as `endTurn`.
+  public var reasonUnknown = false
+
+  private enum CodingKeys: String, CodingKey { case id, stopReason, durationMs, used }
+
   public init(id: String, stopReason: StopReason, durationMs: Double, used: Int? = nil) {
     self.id = id
     self.stopReason = stopReason
     self.durationMs = durationMs
     self.used = used
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    stopReason = try c.decode(StopReason.self, forKey: .stopReason)
+    durationMs = try c.decode(Double.self, forKey: .durationMs)
+    used = try c.decodeIfPresent(Int.self, forKey: .used)
+    reasonUnknown = StopReason(rawValue: try c.decode(String.self, forKey: .stopReason)) == nil
   }
 }
 
@@ -1038,6 +1137,36 @@ public struct TakeoverEntry: Codable, Hashable, Sendable {
   public var carried: String?
   /// It was asked to summarize the earlier conversation before carrying on.
   public var summarize: Bool?
+  /// Structured details for an automatic quota-limit takeover; nil for manual handoffs.
+  public var atLimit: AtLimitTakeoverDetails?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, agentId, turns, omitted, carried, summarize, atLimit
+  }
+
+  public init(
+    id: String, agentId: String, turns: Int, omitted: Int? = nil, carried: String? = nil,
+    summarize: Bool? = nil, atLimit: AtLimitTakeoverDetails? = nil
+  ) {
+    self.id = id
+    self.agentId = agentId
+    self.turns = turns
+    self.omitted = omitted
+    self.carried = carried
+    self.summarize = summarize
+    self.atLimit = atLimit
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    agentId = try c.decode(String.self, forKey: .agentId)
+    turns = try c.decode(Int.self, forKey: .turns)
+    omitted = try c.decodeIfPresent(Int.self, forKey: .omitted)
+    carried = try c.decodeIfPresent(String.self, forKey: .carried)
+    summarize = try c.decodeIfPresent(Bool.self, forKey: .summarize)
+    atLimit = try? c.decodeIfPresent(AtLimitTakeoverDetails.self, forKey: .atLimit)
+  }
 }
 
 /// A message another session sent to this one: a sub-agent's instructions from its parent.

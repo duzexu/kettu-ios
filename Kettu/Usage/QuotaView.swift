@@ -165,7 +165,9 @@ struct QuotaView: View {
     let live = hosts.filter { $0.state.isConnected }
     if board.summary == .reading {
       QuotaWaiting()
-    } else if !hosts.contains(where: \.loaded) {
+    } else if board.summary == .unread, let unread = live.first(where: { $0.gaps[.agents] != nil }) {
+      ListGapNotice(unread, of: [.agents], named: hosts.count > 1)
+    } else if !hosts.contains(where: { $0.known.contains(.agents) }) {
       UsageNothing(
         icon: .speed, title: Text("No computer is online"),
         note: Text("Plan quota shows here once one of them is back."))
@@ -616,7 +618,7 @@ private struct QuotaCardView: View {
           .padding(.bottom, 12)
       default: windows
       }
-      if let failure = card.card.failure, failed { failureRow(failure) }
+      if let failure = card.card.failure, failed { observingReads { failureRow(failure) } }
       if let resets = card.card.resets { resetsRow(resets) }
       if let credits = card.credits { creditsRow(credits) }
     }
@@ -664,7 +666,10 @@ private struct QuotaCardView: View {
   private func failureRow(_ failure: PlanCard.Failure) -> some View {
     QuotaLine(
       title: Text(failure.text).kettuTextColor(Palette.usageBad),
-      note: card.card.readAt.map { Text("Last read \(UsageFormat.agoShort($0, now: UsageFormat.date(now)))") }
+      note: card.card.readAt.map {
+        let at = app.host(card.card.readOn ?? card.card.hostId)?.clock.local($0) ?? $0
+        return Text("Last read \(UsageFormat.agoShort(at, now: UsageFormat.date(now)))")
+      }
     ) {
       switch failure {
       case .signIn(let hostId, let agentId):
@@ -770,12 +775,16 @@ struct QuotaWindowRow: View {
   private var share: Int { displayMode.shownPercent(usedPercent: window.percent, reached: window.reached) }
 
   var body: some View {
+    observingProperties([tokenUnitChanges]) { windowContent }
+  }
+
+  private var windowContent: some View {
     Button {
       guard !idle else { return }
       withAnimation(still ? nil : .snappy(duration: 0.25)) { open.toggle() }
     } label: {
       VStack(alignment: .leading, spacing: 6) {
-        head
+        observingProperties([tokenUnitChanges]) { head }
         QuotaBar(window: window, left: left)
         if open, !idle { details.padding(.top, 6) }
       }
@@ -938,7 +947,11 @@ struct QuotaWindowRow: View {
       }
       return "\(money(amount.used)) / \(money(amount.total))"
     }
-    let numbers = "\(UsageFormat.whole(amount.used)) / \(UsageFormat.whole(amount.total))"
+    // An account may count its budget in tokens, which then reads in this device's token unit.
+    let number =
+      unit.localizedCaseInsensitiveContains("token")
+      ? { TokenUnitStore.shared.unit.text($0, followingLanguage: UsageFormat.whole) } : UsageFormat.whole
+    let numbers = "\(number(amount.used)) / \(number(amount.total))"
     return unit.isEmpty ? numbers : "\(numbers) \(unit)"
   }
 
@@ -1043,7 +1056,7 @@ private struct QuotaSourceView: View {
   private var card: ExternalQuotas.Card { source.card }
 
   var body: some View {
-    observingProperties([QuotaSources.shared.$ring]) { sourceContent }
+    observingProperties([QuotaSources.shared.$ring]) { observingReads { sourceContent } }
   }
 
   @ViewBuilder private var sourceContent: some View {
@@ -1086,7 +1099,10 @@ private struct QuotaSourceView: View {
       if card.state == "error" {
         QuotaLine(
           title: Text("Couldn’t read plan usage").kettuTextColor(Palette.usageBad),
-          note: card.observedAt.map { Text("Last read \(UsageFormat.agoShort($0, now: UsageFormat.date(now)))") },
+          note: card.observedAt.map {
+            let at = app.host(source.hostId)?.clock.local($0) ?? $0
+            return Text("Last read \(UsageFormat.agoShort(at, now: UsageFormat.date(now)))")
+          },
           bare: groups.isEmpty && card.balances.isEmpty
         ) {
           QuotaButton("Retry") {
@@ -1096,7 +1112,7 @@ private struct QuotaSourceView: View {
       }
       if let key = source.ringKey {
         QuotaLine(
-          title: Text("Include in main ring"), note: Text("Count it on Home and in Plan quota")
+          title: Text("Include in main ring"), note: Text("Count it in Plan quota")
         ) {
           Toggle(
             "Include in main ring",

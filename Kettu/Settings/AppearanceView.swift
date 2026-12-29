@@ -1,13 +1,25 @@
+import Combine
 import KettuKit
 import SwiftUI
+import WidgetKit
+
+// Only the settings binding writes this preference. Legacy views subscribe on the main actor.
+@MainActor let tokenUnitChanges: ObservableObjectPublisher? = {
+  if #available(iOS 17.0, *) { return nil }
+  return ObservableObjectPublisher()
+}()
 
 /// Appearance on this device: light or dark, the theme as a strip of cards with what it lets you
 /// adjust, the text size and the app's icon.
 struct AppearanceView: View {
   @EnvironmentObject private var app: AppModel
   @AppStorage(TextSizeChoice.key) private var textSize = TextSizeChoice.followsIOS
+  @AppStorage(TextSizeChoice.replyKey) private var replyTextSize = TextSizeChoice.followsInterface
+  @AppStorage(TextSizeChoice.codeKey) private var codeTextSize = TextSizeChoice.followsInterface
+  @AppStorage(TerminalTextSize.key) private var terminalTextSize = TerminalTextSize.regular
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @AppStorage("appearance") private var appearance = Appearance.system
   @State private var icon = AppIconChoice.current
   @ObservedObject private var themes = ThemeStore.shared
@@ -39,6 +51,20 @@ struct AppearanceView: View {
       }
       Section {
         SetMenu(Text("Interface size"), value: sizeName) { sizes }
+        SetMenu(Text("Reply size"), value: roleSizeName(replyTextSize)) {
+          roleSizes(selected: replyTextSize) { next in
+            TextSizeChoice.applyReply(next)
+            replyTextSize = next
+          }
+        }
+        SetMenu(Text("Code size"), value: roleSizeName(codeTextSize)) {
+          roleSizes(selected: codeTextSize) { next in
+            TextSizeChoice.applyCode(next)
+            codeTextSize = next
+          }
+        }
+        SetMenu(Text("Terminal size"), value: Text(terminalDisplaySize, format: .number)) { terminalSizes }
+        textPreview
       } header: {
         Text("Text")
       }
@@ -61,6 +87,7 @@ struct AppearanceView: View {
       Section {
         SetRow(Text("Reduce motion"), value: reduceMotion ? Text("On · follows iOS") : Text("Follows iOS"))
       }
+      observingProperties([tokenUnitChanges]) { tokenUnit }
     }
     .formPage(Text("Appearance"), subtitle: Text("On this \(UIDevice.current.model)"))
     .onAppear { icon = AppIconChoice.current }
@@ -73,6 +100,31 @@ struct AppearanceView: View {
   }
 
   // MARK: Sections
+
+  private var tokenUnit: some View {
+    Section {
+      Segmented(
+        selection: Binding {
+          TokenUnitStore.shared.unit
+        } set: { next in
+          tokenUnitChanges?.send()
+          TokenUnitStore.shared.unit = next
+          WidgetCenter.shared.reloadTimelines(ofKind: "usage")
+        }, options: TokenUnit.allCases, large: true
+      ) { unit in
+        switch unit {
+        case .locale: Text("Follow language")
+        case .kmb: Text(verbatim: "K / M / B")
+        }
+      }
+      .accessibilityLabel(Text("Token unit"))
+      .formBareRow()
+    } header: {
+      Text("Token unit")
+    } footer: {
+      FormFootnoteMark { Text("How large token counts are shortened.") }
+    }
+  }
 
   private func brokenThemeSection(_ broken: BrokenThemeNotice) -> some View {
     Section {
@@ -207,6 +259,77 @@ struct AppearanceView: View {
           textSize = index
         }
       }
+  }
+
+  private func roleSizeName(_ stored: Int) -> Text {
+    TextSizeChoice.sizes.indices.contains(stored)
+      ? TextSizeChoice.size(stored).sizeLabel : Text("Follow interface")
+  }
+
+  private func roleSizes(selected: Int, pick: @escaping (Int) -> Void) -> [PopItem] {
+    let own = TextSizeChoice.sizes.indices.contains(selected)
+    return [
+      .row(String(localized: "Follow interface"), icon: .phone, on: !own) { pick(TextSizeChoice.followsInterface) },
+      .line,
+    ]
+      + TextSizeChoice.sizes.indices.map { index in
+        .row(TextSizeChoice.size(index).sizeTitle, icon: .font, on: selected == index) {
+          pick(index)
+        }
+      }
+  }
+
+  private var terminalDisplaySize: Int {
+    TerminalTextSize.all.contains(terminalTextSize) ? terminalTextSize : TerminalTextSize.regular
+  }
+
+  private var terminalSizes: [PopItem] {
+    TerminalTextSize.all.map { size in
+      .row(size.formatted(), icon: .terminal, on: size == terminalDisplaySize) { terminalTextSize = size }
+    }
+  }
+
+  private var textPreview: some View {
+    let _ = dynamicTypeSize
+    let _ = textSize
+    let replyFont = ReplyType.font(sizeChoice: replyTextSize)
+    let codeFont = Typography.codeMono(
+      12.5, relativeTo: .footnote, traits: TextSizeChoice.effectiveTraits(codeTextSize))
+    let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+    let proseMarkdown = String(localized: "Updated `formatDate()` to keep the time zone.")
+    let proseSource =
+      (try? AttributedString(
+        markdown: proseMarkdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+      ?? AttributedString(proseMarkdown)
+    let previewText = ReplyAttributes(
+      font: replyFont,
+      color: UIColor(Palette.prose),
+      pr: nil,
+      traits: traits,
+      baseSize: 16,
+      baseStyle: .callout,
+      codeChoice: codeTextSize
+    ).make(proseSource)
+    let codeShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    return VStack(alignment: .leading, spacing: 10) {
+      SelectableReplyText(text: previewText, onReply: nil)
+        .allowsHitTesting(false)
+      ScrollView(.horizontal, showsIndicators: false) {
+        Text(verbatim: "func formatDate(_ d: Date) -> String {\n  d.formatted(.iso8601)\n}")
+          .font(codeFont)
+          .foregroundStyle(Palette.ink)
+          .lineSpacing(3)
+          .fixedSize()
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 9)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Palette.codeBlock, in: codeShape)
+      .overlay(codeShape.strokeBorder(Palette.codeBlockRing, lineWidth: 0.5))
+      .allowsHitTesting(false)
+    }
+    .padding(.vertical, 6)
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -447,14 +570,22 @@ struct PhonePreview: View {
 @MainActor
 enum TextSizeChoice {
   static let key = "textSize"
+  static let replyKey = "replyTextSize"
+  static let codeKey = "codeTextSize"
   /// Stored when no size is picked.
   static let followsIOS = -1
+  static let followsInterface = -1
   static let sizes: [UIContentSizeCategory] = [
     .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge, .extraExtraExtraLarge,
   ]
 
   static func traits(_ stored: Int) -> UITraitCollection? {
     sizes.indices.contains(stored) ? UITraitCollection(preferredContentSizeCategory: sizes[stored]) : nil
+  }
+
+  /// Effective traits for a reply or code choice, falling back to the interface size.
+  static func effectiveTraits(_ stored: Int) -> UITraitCollection? {
+    traits(stored) ?? Typography.sizeTraits
   }
 
   /// One of the seven sizes, by its place.
@@ -471,6 +602,14 @@ enum TextSizeChoice {
         scene.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
       }
     }
+  }
+
+  static func applyReply(_ stored: Int) {
+    Typography.replySizeTraits = traits(stored)
+  }
+
+  static func applyCode(_ stored: Int) {
+    Typography.codeSizeTraits = traits(stored)
   }
 }
 

@@ -7,16 +7,25 @@ import UIKit
 private protocol ThreadListBacking: UIScrollView {
   var hasUncommittedUpdates: Bool { get }
   var hasListDataSource: Bool { get }
+  func threadCell(at point: CGPoint) -> UIView?
   var numberOfSections: Int { get }
   func numberOfItems(inSection section: Int) -> Int
   func scrollToItem(at indexPath: IndexPath, at position: UICollectionView.ScrollPosition, animated: Bool)
 }
 
 extension UICollectionView: ThreadListBacking {
+  fileprivate func threadCell(at point: CGPoint) -> UIView? {
+    indexPathForItem(at: point).flatMap { cellForItem(at: $0) }
+  }
+
   fileprivate var hasListDataSource: Bool { dataSource != nil }
 }
 
 extension UITableView: ThreadListBacking {
+  fileprivate func threadCell(at point: CGPoint) -> UIView? {
+    indexPathForRow(at: point).flatMap { cellForRow(at: $0) }
+  }
+
   fileprivate var hasListDataSource: Bool { dataSource != nil }
 
   fileprivate func numberOfItems(inSection section: Int) -> Int { numberOfRows(inSection: section) }
@@ -66,13 +75,29 @@ final class ThreadListScroller {
   private static let settleTolerance: Double = 2
   private static let requiredSettledChecks = 2
 
-  private weak var listView: (any ThreadListBacking)?
+  /// Follows the finger that moves the thread, such as for the header over a Bot's chat.
+  let drag = ThreadDrag()
+  private let tap = ThreadTap()
+  private weak var listView: (any ThreadListBacking)? {
+    didSet {
+      drag.follow(listView)
+      tap.follow(listView)
+    }
+  }
+  /// Called as a row of the thread starts to open or close under the finger, and once it is done.
+  var opening: ((_ now: Bool) -> Void)?
+  private var open: OpenedRow?
   private weak var containerProbeView: UIView?
   private var requestGeneration: UInt64 = 0
   private var pendingRequest: Request?
   private var pendingTask: Task<Void, Never>?
+  /// Where the last animated scroll to the end goes, for as long as it can take.
+  private var sent: (to: CGFloat, until: CFTimeInterval)?
 
   isolated deinit {
+    drag.follow(nil)
+    tap.follow(nil)
+    open?.link.invalidate()
     pendingTask?.cancel()
     pendingTask = nil
   }
@@ -102,6 +127,87 @@ final class ThreadListScroller {
   func isNearTop(_ screens: CGFloat) -> Bool {
     guard let list = resolveLiveList() else { return false }
     return list.contentOffset.y + list.adjustedContentInset.top < list.bounds.height * screens
+  }
+
+  /// UIKit is taking the list somewhere this scroller did not send it, as after a tap on the status
+  /// bar. Not so a list that SwiftUI lays out anew, which can stand at its top for a moment, or the
+  /// way to an end that came closer, as when the phone turns.
+  func isTakenElsewhere(phase: KettuScrollPhase) -> Bool {
+    guard let listView else { return false }
+    if #available(iOS 17.4, *) {
+      guard listView.isScrollAnimating else { return false }
+    } else {
+      guard phase == .animating else { return false }
+    }
+    guard let sent, CACurrentMediaTime() < sent.until else { return true }
+    return listView.contentOffset.y < sent.to - 2
+  }
+
+  /// A row that opens or closes under the finger.
+  private struct OpenedRow {
+    weak var cell: UIView?
+    /// Its height before, and where in the list the finger was.
+    let height: CGFloat
+    let touched: CGFloat
+    let until: CFTimeInterval
+    let link: CADisplayLink
+    let size: NSKeyValueObservation?
+  }
+
+  /// A row opens or closes under the finger. The list lets go of its end meanwhile: this is no new
+  /// output, and going to the end would take the row away.
+  var isOpening: Bool { open != nil }
+
+  /// Called before the row changes, which is `gliding` to its new height or there at once.
+  func holdForOpening(gliding: Bool) {
+    cancel()
+    open?.link.invalidate()
+    open = nil
+    guard let list = resolveLiveList() else { return }
+    opening?(true)
+    let link = CADisplayLink(
+      target: DisplayTick { [weak self] in self?.keepOpenedInView() }, selector: #selector(DisplayTick.tick))
+    let touched = tap.last(within: 1, in: list)
+    let cell = touched.flatMap { list.threadCell(at: $0) }
+    open = OpenedRow(
+      cell: cell, height: cell?.frame.height ?? 0, touched: touched?.y ?? 0,
+      until: CACurrentMediaTime() + OpenInPlace.rest, link: link,
+      size: gliding ? Self.keepAtEnd(list) : nil)
+    link.add(to: .main, forMode: .common)
+  }
+
+  /// A row that glides shut at the end takes the end up with it for a frame, before the list comes
+  /// down. One that is shut at once does not: the list comes down by itself, and would do so twice.
+  private static func keepAtEnd(_ list: UIScrollView) -> NSKeyValueObservation {
+    list.observe(\.contentSize) { list, _ in
+      MainActor.assumeIsolated {
+        let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+        let top = -list.adjustedContentInset.top
+        if list.contentOffset.y > max(end, top) { list.contentOffset.y = max(end, top) }
+      }
+    }
+  }
+
+  /// The row stays where it is, and the list only goes up by as much as what opened would reach under
+  /// the composer, never so far that the line tapped leaves at the top.
+  private func keepOpenedInView() {
+    guard let opened = open else { return }
+    guard let list = listView, CACurrentMediaTime() < opened.until, !list.isTracking else {
+      opened.link.invalidate()
+      open = nil
+      opening?(false)
+      return
+    }
+    guard let cell = opened.cell, cell.window != nil else { return }
+    let grown = cell.frame.height - opened.height
+    guard grown > 0 else { return }
+    // From the finger to the end of its line, and the room a card's end wants over the composer.
+    let line: CGFloat = 30
+    let room: CGFloat = 18
+    let top = list.bounds.minY + list.adjustedContentInset.top
+    let bottom = list.bounds.maxY - list.adjustedContentInset.bottom
+    let up = min(opened.touched + line + grown + room - bottom, opened.touched - line - top)
+    if up > 0 { list.contentOffset.y += up }
   }
 
   /// Cancels any pending scroll request, such as when the user begins dragging, the screen leaves
@@ -328,6 +434,7 @@ final class ThreadListScroller {
       listView.setContentOffset(listView.contentOffset, animated: false)
     }
     guard abs(targetY - listView.contentOffset.y) > 0.5 else { return }
+    sent = animated ? (targetY, CACurrentMediaTime() + 0.6) : nil
     listView.setContentOffset(
       CGPoint(x: listView.contentOffset.x, y: targetY),
       animated: animated
@@ -460,6 +567,74 @@ final class ThreadListScroller {
       pendingTask = nil
     }
   }
+}
+
+/// Says how far the finger that moves the thread is from where it went down, as the list's own pan
+/// has it. That is the finger's way alone, whatever else moves the thread.
+final class ThreadDrag: NSObject {
+  var moved: ((_ y: CGFloat, _ began: Bool) -> Void)?
+  private weak var pan: UIPanGestureRecognizer?
+
+  fileprivate func follow(_ list: UIScrollView?) {
+    let next = list?.panGestureRecognizer
+    guard next !== pan else { return }
+    pan?.removeTarget(self, action: #selector(panned))
+    next?.addTarget(self, action: #selector(panned))
+    pan = next
+  }
+
+  @objc private func panned(_ pan: UIPanGestureRecognizer) {
+    guard pan.state == .began || pan.state == .changed else { return }
+    moved?(pan.translation(in: pan.view?.window).y, pan.state == .began)
+  }
+}
+
+/// Remembers where the thread was last touched, and takes no touch from what is there.
+private final class ThreadTap: UIGestureRecognizer {
+  private var at: CGPoint = .zero
+  private var time: CFTimeInterval = 0
+
+  init() {
+    super.init(target: nil, action: nil)
+    cancelsTouchesInView = false
+    delaysTouchesEnded = false
+  }
+
+  func follow(_ list: UIScrollView?) {
+    guard view !== list else { return }
+    view?.removeGestureRecognizer(self)
+    list?.addGestureRecognizer(self)
+  }
+
+  /// In the list's own coordinates; nil when that was longer ago, as for VoiceOver.
+  func last(within seconds: CFTimeInterval, in list: UIScrollView) -> CGPoint? {
+    CACurrentMediaTime() - time < seconds ? at : nil
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { remember(touches) }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    remember(touches)
+    state = .failed
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+  override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+  override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+  private func remember(_ touches: Set<UITouch>) {
+    guard let touch = touches.first else { return }
+    at = touch.location(in: view)
+    time = CACurrentMediaTime()
+  }
+}
+
+/// What a display link calls, so the link does not keep its owner.
+private final class DisplayTick {
+  private let action: () -> Void
+  init(_ action: @escaping () -> Void) { self.action = action }
+  @objc func tick() { action() }
 }
 
 /// Non-interactive probe placed inside conversation `List` sentinel rows so `ThreadListScroller`

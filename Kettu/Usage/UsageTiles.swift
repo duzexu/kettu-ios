@@ -58,14 +58,16 @@ struct UsageTiles: View {
   }
 
   @ViewBuilder private func cards(icons: Bool, wraps: Bool) -> some View {
-    card(.stats, icon: icons ? .chartLine : nil, name: "Usage statistics") { stats }
-      .kettuGeometry(for: CGFloat.self) {
-        $0.size.width
-      } action: {
-        width = $0
-      }
-      .usageReading($day, count: tile.map { $0.month > 0 ? $0.spark.count : 0 } ?? 0, width: width)
-      .environment(\.tileWraps, wraps)
+    card(.stats, icon: icons ? .chartLine : nil, name: "Usage statistics") {
+      observingProperties([tokenUnitChanges]) { stats }
+    }
+    .kettuGeometry(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      width = $0
+    }
+    .usageReading($day, count: tile.map { $0.month > 0 ? $0.spark.count : 0 } ?? 0, width: width)
+    .environment(\.tileWraps, wraps)
     card(.quota, icon: icons ? .speed : nil, name: "Plan quota") { plans }
       .coordinateSpace(name: RingPlaces.space)
       .modifier(UsageReader(read: $account) { ringPlaces.nearest($0.x) })
@@ -109,7 +111,7 @@ struct UsageTiles: View {
     if let tile, let day, tile.spark.indices.contains(day) {
       let bar = tile.spark[day]
       HStack(spacing: 8) {
-        number(UsageFormat.figure(bar.value))
+        number(UsageFormat.tokenFigure(bar.value))
         Text(verbatim: UsageFormat.dayInTwo(bar.from)).modifier(TileWords())
       }
       .frame(minHeight: 34)
@@ -131,9 +133,9 @@ struct UsageTiles: View {
       let foot: Text =
         if let cost = tile.cost {
           Text(
-            "30d \(Text.figure(UsageFormat.figure(Double(tile.month)))) · \(Text.figure(UsageFormat.usd(cost)))")
+            "30d \(Text.figure(UsageFormat.tokenFigure(Double(tile.month)))) · \(Text.figure(UsageFormat.usd(cost)))")
         } else {
-          Text("30d \(Text.figure(UsageFormat.figure(Double(tile.month))))")
+          Text("30d \(Text.figure(UsageFormat.tokenFigure(Double(tile.month))))")
         }
       foot.tracking(-0.12).modifier(TileFoot())
       Spacer(minLength: 8)
@@ -150,7 +152,7 @@ struct UsageTiles: View {
   }
 
   @ViewBuilder private func today(_ tile: UsageTile, words: String) -> some View {
-    number(UsageFormat.figure(Double(tile.today)))
+    observingProperties([tokenUnitChanges]) { number(UsageFormat.tokenFigure(Double(tile.today))) }
     Text(verbatim: words).modifier(TileWords())
   }
 
@@ -161,7 +163,7 @@ struct UsageTiles: View {
     let digits = unit.isEmpty ? text : String(text.dropLast())
     let big = Text(verbatim: digits).font(Typography.scaled(29, .semibold, relativeTo: .title)).tracking(-1)
     let small = Text(verbatim: unit).font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
-    return Text("\(big)\(small)").foregroundStyle(color).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+    return Text.kettuJoined(big, small).foregroundStyle(color).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
       .layoutPriority(1)
   }
 
@@ -191,7 +193,10 @@ struct UsageTiles: View {
     .fixedSize(horizontal: false, vertical: true)
     .frame(minHeight: 34)
     .padding(.top, 8)
-    Text(verbatim: window.map { QuotaWindowRow.status($0, now: quota.now) } ?? " ").tracking(-0.12).modifier(TileFoot())
+    observingProperties([tokenUnitChanges]) {
+      Text(verbatim: window.map { QuotaWindowRow.status($0, now: quota.now) } ?? " ").tracking(-0.12).modifier(
+        TileFoot())
+    }
   }
 
   @ViewBuilder private var summary: some View {
@@ -201,6 +206,8 @@ struct UsageTiles: View {
         Text("No plan accounts").font(Typography.scaled(15.5, relativeTo: .callout)).foregroundStyle(Palette.ink2)
       case .reading:
         Text("Reading…").font(Typography.scaled(15.5, relativeTo: .callout)).foregroundStyle(Palette.ink2)
+      case .unread:
+        Text("Couldn't read").font(Typography.scaled(15.5, relativeTo: .callout)).foregroundStyle(Palette.ink2)
       case .used(let count, _, _):
         HStack(spacing: 8) {
           number("\(count)", color: Palette.usageBad)
@@ -222,7 +229,7 @@ struct UsageTiles: View {
     let foot: Text =
       switch quota.summary {
       case .none: Text("Sign in with a plan")
-      case .reading: Text(verbatim: " ")
+      case .reading, .unread: Text(verbatim: " ")
       case .used(_, let early, let next?) where early > 0:
         Text("\(Text.figure("\(early)")) early · resets in \(Text.figure(UsageFormat.left(next - quota.now)))")
       case .used(_, _, let next?), .early(_, let next?):

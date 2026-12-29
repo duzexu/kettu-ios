@@ -16,6 +16,10 @@ struct HomeTaskRow<Label: View>: View {
   private var ended: Bool { task.status != .running }
 
   var body: some View {
+    observingProperties([host.$state]) { taskRow }
+  }
+
+  private var taskRow: some View {
     Group {
       if holdsButtons {
         label()
@@ -27,7 +31,7 @@ struct HomeTaskRow<Label: View>: View {
           .accessibilityElement(children: .combine)
       }
     }
-    .contextMenu { menu }
+    .contextMenu { observingProperties([host.$state]) { menu } }
     .alert(Text("Delete “\(task.title)”?"), isPresented: $deleting) {
       Button("Delete", role: .destructive) {
         DustCoordinator.shared.deleteTask(host: host, taskId: task.id)
@@ -41,17 +45,16 @@ struct HomeTaskRow<Label: View>: View {
         // Not the destructive role, which takes the row away before the user has confirmed.
         SwipeButton(title: Text("Delete"), icon: .trash, color: Palette.dangerStrong) { deleting = true }
         SwipeButton(title: Text("Archive"), icon: .archive, color: Palette.violet) {
-          update { _ = try await host.client.updateTask(task.id, archived: true) }
+          app.archiveTask(host, task)
         }
       }
     }
     .swipeActions(edge: .leading) {
       if swipes {
-        let pinned = task.pinnedAt != nil
-        SwipeButton(
-          title: pinned ? Text("Unpin") : Text("Pin"), icon: pinned ? .unpin : .pin, color: Palette.usageOrange
-        ) {
-          update { _ = try await host.client.updateTask(task.id, pinned: !pinned) }
+        if host.state.isConnected {
+          SwipeButton(title: Text("Pin"), icon: .pin, color: Palette.usageOrange) {
+            app.pinning = PinPickerTarget(subject: .task(host, task))
+          }
         }
         SwipeButton(
           title: task.unread ? Text("Mark as read") : Text("Mark as unread"), icon: task.unread ? .circle : .inbox,
@@ -72,10 +75,11 @@ struct HomeTaskRow<Label: View>: View {
     if ended {
       Section {
         Button {
-          update { _ = try await host.client.updateTask(task.id, archived: true) }
+          app.archiveTask(host, task)
         } label: {
           SwiftUI.Label("Archive", image: .archive)
         }
+        .disabled(!host.state.isConnected)
         Button(role: .destructive) {
           deleting = true
         } label: {
@@ -87,15 +91,7 @@ struct HomeTaskRow<Label: View>: View {
   }
 
   private var pinButton: some View {
-    Button {
-      update { _ = try await host.client.updateTask(task.id, pinned: task.pinnedAt == nil) }
-    } label: {
-      SwiftUI.Label {
-        task.pinnedAt == nil ? Text("Pin") : Text("Unpin")
-      } icon: {
-        Image(icon: task.pinnedAt == nil ? .pin : .unpin)
-      }
-    }
+    PinSystemMenuItem(target: PinPickerTarget(subject: .task(host, task)), disabled: !host.state.isConnected)
   }
 
   private var unreadButton: some View {

@@ -45,6 +45,8 @@ struct PlainTextEditor: View {
   var canSubmit = true
   /// Invoked when the user submits via Return (when `returnToSend` is on) or Cmd+Return.
   var onSubmit: (() -> Void)?
+  /// Invoked for Cmd+Return instead of `onSubmit`, where the two differ.
+  var onCommandSubmit: (() -> Void)?
   /// Optional next-message suggestion shown in place of `placeholder` while the field is empty.
   var suggestion: String? = nil
   /// Invoked when the user taps the trailing `→|` pill or swipes right on the empty field.
@@ -72,6 +74,7 @@ struct PlainTextEditor: View {
       returnToSend: returnToSend,
       canSubmit: canSubmit,
       onSubmit: onSubmit,
+      onCommandSubmit: onCommandSubmit,
       suggestionPreview: suggestionPreview,
       onAcceptSuggestion: onAcceptSuggestion
     )
@@ -128,6 +131,7 @@ private struct PlainTextView: UIViewRepresentable {
   let returnToSend: Bool
   let canSubmit: Bool
   let onSubmit: (() -> Void)?
+  let onCommandSubmit: (() -> Void)?
   let suggestionPreview: String?
   let onAcceptSuggestion: (() -> Void)?
 
@@ -237,6 +241,7 @@ private struct PlainTextView: UIViewRepresentable {
     view.returnToSend = returnToSend
     view.canSubmit = canSubmit
     view.onSubmit = onSubmit
+    view.onCommandSubmit = onCommandSubmit
     view.hasSuggestion = suggestionPreview != nil
     view.onAcceptSuggestion = onAcceptSuggestion
     let desiredReturnKey: UIReturnKeyType = (returnToSend && onSubmit != nil) ? .send : .default
@@ -1140,6 +1145,7 @@ private final class KeyTextView: UITextView {
   var returnToSend = false
   var canSubmit = true
   var onSubmit: (() -> Void)?
+  var onCommandSubmit: (() -> Void)?
   var hasSuggestion = false
   var onAcceptSuggestion: (() -> Void)?
   private lazy var suggestionSwipe: UISwipeGestureRecognizer = {
@@ -1396,7 +1402,7 @@ private final class KeyTextView: UITextView {
           switch action {
           case .submit:
             handled.insert(key)
-            if canSubmit { onSubmit?() }
+            if canSubmit { (modifiers == .command ? onCommandSubmit ?? onSubmit : onSubmit)?() }
             continue
           case .insertNewline:
             handled.insert(key)
@@ -1654,104 +1660,17 @@ struct KettuMultilineField: View {
   }
 }
 
-/// Multiline input with an explicit Send key. A plain TextEditor cannot report Return separately
-/// from paste or marked text, so reuse the composer's key handling on iOS 15.
-struct KettuSendField: View {
-  let placeholder: String
-  @Binding var text: String
-  let lines: ClosedRange<Int>
-  let font: UIFont
-  let submit: () -> Void
-
-  var body: some View {
-    Group {
-      if #available(iOS 16.0, *) {
-        TextField(placeholder, text: $text, axis: .vertical)
-          .lineLimit(lines)
-          .submitLabel(.send)
-          .onSubmit(submit)
-      } else {
-        LegacyMultilineEditor(
-          title: Text(verbatim: placeholder), text: $text, prompt: nil,
-          minLines: lines.lowerBound, maxLines: lines.upperBound,
-          send: LegacySendEditor(text: $text, font: font, submit: submit))
-      }
-    }
-    .font(Font(font))
-    .foregroundStyle(Palette.ink)
-  }
-}
-
-private struct LegacySendEditor: UIViewRepresentable {
-  @Binding var text: String
-  let font: UIFont
-  let submit: () -> Void
-
-  func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-  func makeUIView(context: Context) -> KeyTextView {
-    let view = KeyTextView()
-    view.delegate = context.coordinator
-    view.returnToSend = true
-    view.returnKeyType = .send
-    view.backgroundColor = .clear
-    view.textContainerInset = .zero
-    view.textContainer.lineFragmentPadding = 0
-    view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    return view
-  }
-
-  func updateUIView(_ view: KeyTextView, context: Context) {
-    context.coordinator.parent = self
-    view.onSubmit = submit
-    view.isEditable = context.environment.isEnabled
-    guard view.markedTextRange == nil else { return }
-    if view.text != text { view.text = text }
-    if view.font != font { view.font = font }
-    if view.textColor != UIColor(Palette.ink) { view.textColor = UIColor(Palette.ink) }
-  }
-
-  final class Coordinator: NSObject, UITextViewDelegate {
-    var parent: LegacySendEditor
-    init(_ parent: LegacySendEditor) { self.parent = parent }
-
-    func textViewDidChange(_ textView: UITextView) {
-      parent.text = textView.text
-    }
-
-    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-      guard let view = textView as? KeyTextView,
-        ReturnKeyPolicy.shouldSubmitSoftReturn(
-          returnToSend: view.returnToSend, hasSubmitHandler: view.onSubmit != nil,
-          isComposing: view.markedTextRange != nil, isPasting: view.isPasting,
-          isInsertingNewline: view.isInsertingNewline, replacementText: text)
-      else { return true }
-      parent.submit()
-      return false
-    }
-  }
-}
-
 private struct LegacyMultilineEditor: View {
   let title: Text
   @Binding var text: String
   let prompt: Text?
   let minLines: Int
   let maxLines: Int?
-  var send: LegacySendEditor? = nil
   @Environment(\.multilineTextAlignment) private var alignment
   @State private var height: CGFloat?
 
-  @ViewBuilder private var editor: some View {
-    if let send {
-      send
-    } else {
-      TextEditor(text: $text).kettuEditorBackground(fieldInsets: true)
-    }
-  }
-
   var body: some View {
-    editor
+    TextEditor(text: $text).kettuEditorBackground(fieldInsets: true)
       .frame(height: height)
       .background {
         // Measure the original font and line spacing, including a final empty line.

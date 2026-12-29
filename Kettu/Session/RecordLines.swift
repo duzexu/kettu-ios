@@ -7,6 +7,7 @@ import SwiftUI
 struct SettingsChangeLine: View {
   let entry: SettingsChangeEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
   @State private var undoing = false
 
@@ -22,7 +23,7 @@ struct SettingsChangeLine: View {
           .accessibilityHidden(true)
         if entry.items.count > 1 {
           Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            openInPlace { open.toggle() }
           } label: {
             HStack(spacing: 7) {
               words.lineLimit(1)
@@ -127,10 +128,15 @@ struct SettingsChangeLine: View {
     let what =
       one.map { Text(verbatim: "\($0.place) › \($0.name)") } ?? Text("\(entry.items.count) settings")
     let target = what.fontWeight(.medium).kettuTextColor(Palette.threadText)
-    let values = one.map { Text(verbatim: ": \(shownFrom($0)) → \(shownTo($0))") } ?? Text(verbatim: "")
+    let values = one.map { ": \(shownFrom($0)) → \(shownTo($0))" } ?? ""
     switch entry.outcome {
-    case .changed(undone: true, _): return Text("Undid \(target)\(values)")
-    case .changed: return Text("Changed \(target)\(values)")
+    case .changed(let undone, _):
+      // Keep the translated prefix and the styled target, with a plain second argument on iOS 15.
+      if #available(iOS 16.0, *) {
+        let suffix = Text(verbatim: values)
+        return undone ? Text("Undid \(target)\(suffix)") : Text("Changed \(target)\(suffix)")
+      }
+      return undone ? Text("Undid \(target)\(values)") : Text("Changed \(target)\(values)")
     case .declined: return Text("Didn't change \(target)")
     case .expired: return Text("Didn't change \(target) · no answer in time")
     case .ended: return Text("Didn't change \(target) · the turn ended first")

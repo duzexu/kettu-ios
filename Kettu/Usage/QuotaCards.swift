@@ -38,6 +38,8 @@ struct PlanCard: Identifiable {
   /// The plan without the brand the agent's mark shows, such as Max or Plus; nil when unknown.
   var tier: String? = nil
   var email: String?
+  /// The account it stands for, to tell workspaces of one email apart.
+  var identity: AccountIdentity? = nil
   var limits: [PlanLimit]
   /// What it holds beyond its windows, each wallet in its own currency.
   var balances: [ProviderBalance] = []
@@ -92,7 +94,7 @@ struct PlanCard: Identifiable {
           if found.isEmpty, used.contains(agent.id) { unreported.append(agent) }
           continue
         }
-        let key = agent.accountKey
+        let key = readings.accountKey(of: agent)
         let reading = key.flatMap(readings.reading)
         let limits = reading?.limits ?? agent.limits
         let balances = agent.balances ?? []
@@ -107,6 +109,10 @@ struct PlanCard: Identifiable {
         let id = key.map { accountPrefix + $0 } ?? agent.id
         if key != nil, let index = cards.firstIndex(where: { $0.id == id }) {
           cards[index].places.append(place)
+          // An older computer reports no id, so the card takes it from the next one.
+          if cards[index].identity != agent.accountIdentity, agent.account?.id?.isEmpty == false {
+            cards[index].identity = agent.accountIdentity
+          }
           cards[index].resets = AccountResets.newer(cards[index].resets, AccountResets(agent, hostId: host.id))
           continue
         }
@@ -119,7 +125,8 @@ struct PlanCard: Identifiable {
           PlanCard(
             id: id, hostId: host.id, agentId: agent.id, name: agent.name,
             plan: agent.account?.planName, tier: agent.account?.planTier, email: agent.account?.email,
-            limits: limits, balances: balances, resets: AccountResets(agent, hostId: host.id), state: state,
+            identity: agent.accountIdentity, limits: limits, balances: balances,
+            resets: AccountResets(agent, hostId: host.id), state: state,
             readAt: limits.map(\.observedAt).max(),
             readOn: reading?.hostId ?? host.id, places: [place],
             failure: state == .failed ? failure ?? (host.state.isConnected ? .other : .network) : nil))
@@ -207,28 +214,41 @@ extension PlanCard.Failure {
 // MARK: Other sources
 
 /// The plan windows and balances the computers read outside their agents, and which of them count
-/// in the main ring, a choice of this device.
+/// in Plan quota's rings, a choice of this device.
 final class QuotaSources {
   static let shared = QuotaSources()
   private static let ringKey = "quotaRingSources"
 
   @KettuTracked private(set) var byHost: [String: ExternalQuotas] = [:]
   @KettuTracked private(set) var ring: Set<String>
-  private var asked: Set<String> = []
+  private var readTracker = PlanLimitReadTracker()
 
   private init() {
     ring = Set(UserDefaults.standard.stringArray(forKey: Self.ringKey) ?? [])
   }
 
-  func read(_ hosts: [HostModel], again: Bool = false) async {
-    await withTaskGroup(of: (String, ExternalQuotas?).self) { group in
-      for host in hosts {
+  func read(_ hosts: [HostModel], again: Bool = false, bypassCooldown: Bool = false) async {
+    var uniqueHosts: [HostModel] = []
+    var seen: Set<String> = []
+    for host in hosts where seen.insert(host.id).inserted { uniqueHosts.append(host) }
+    let started = Set(
+      readTracker.start(uniqueHosts.map(\.id), force: again, quiet: true, bypassCooldown: bypassCooldown))
+    let targets = uniqueHosts.filter { started.contains($0.id) }
+    guard !targets.isEmpty else { return }
+    await withTaskGroup(of: (String, ExternalQuotas?, Bool).self) { group in
+      for host in targets {
         let (id, client) = (host.id, host.client)
         group.addTask {
-          (id, again ? try? await client.refreshExternalQuotas() : try? await client.externalQuotas())
+          do {
+            let quotas = try await (again ? client.refreshExternalQuotas() : client.externalQuotas())
+            return (id, quotas, true)
+          } catch {
+            return (id, nil, false)
+          }
         }
       }
-      for await (id, quotas) in group {
+      for await (id, quotas, ok) in group {
+        readTracker.finish(id, ok: ok, quiet: true, cancelled: Task.isCancelled)
         if let quotas, byHost[id] != quotas { byHost[id] = quotas }
       }
     }
@@ -239,24 +259,6 @@ final class QuotaSources {
   func setRing(_ key: String, _ on: Bool) {
     if on { ring.insert(key) } else { ring.remove(key) }
     UserDefaults.standard.set(ring.sorted(), forKey: Self.ringKey)
-  }
-
-  /// The windows that count in the main ring beside the agents' own.
-  func ringLimits(_ hosts: [HostModel]) -> [PlanLimit] {
-    guard !ring.isEmpty else { return [] }
-    return hosts.flatMap { host in
-      (byHost[host.id]?.cards ?? []).filter { ring.contains(Self.key(host.id, $0.sourceKey)) }.flatMap(\.limits)
-    }
-  }
-
-  /// Reads the computers' sources once, for a ring that counts one before Usage was opened.
-  func readForRing(_ hosts: [HostModel]) async {
-    guard !ring.isEmpty else { return }
-    let due = hosts.filter { host in
-      host.state.isConnected && !asked.contains(host.id) && ring.contains { $0.hasPrefix(host.id + "\n") }
-    }
-    asked.formUnion(due.map(\.id))
-    await read(due)
   }
 }
 
@@ -325,9 +327,14 @@ struct QuotaCard: Identifiable {
   var windows: [QuotaWindow] { groups.flatMap(\.windows) }
   var credits: ProviderBalance? { card.balances.first { $0.amount > 0 } }
 
-  init(_ card: PlanCard, among cards: [PlanCard], now: Double) {
+  init(_ card: PlanCard, among cards: [PlanCard], workspaces: [String: String], now: Double) {
     self.card = card
     name = PlanCard.heading(card, among: cards)
+    if let workspace = workspaces[card.key] {
+      name += " · \(workspace)"
+      // The name says it now.
+      self.card.tier = nil
+    }
     let credits = card.balances.contains { $0.amount > 0 }
     groups = card.limits.quotaGroups(credits: credits, now: now)
     rings = card.limits.quotaRings(now: now)
@@ -339,6 +346,8 @@ struct QuotaBoard {
   /// What the tile says of every account.
   enum Summary: Hashable {
     case none, reading
+    /// The agents could not be read, so which accounts there are is not known.
+    case unread
     case used(Int, early: Int, next: Double?)
     case early(Int, next: Double?)
     case fine(tightest: Int?)
@@ -369,7 +378,14 @@ struct QuotaBoard {
     sort: QuotaSort, saved: [String], now: Double
   ) {
     let found = PlanCard.cards(hosts, readings: readings, used: used, reads: reads)
-    let all = found.cards.map { QuotaCard($0, among: found.cards, now: now) }
+    let workspaces = WorkspaceEntry.marks(
+      found.cards.compactMap { card in
+        card.identity.map {
+          WorkspaceEntry(
+            key: card.key, identity: $0, name: PlanCard.heading(card, among: found.cards), plan: card.tier)
+        }
+      })
+    let all = found.cards.map { QuotaCard($0, among: found.cards, workspaces: workspaces, now: now) }
     let plans = all.filter { !$0.card.balanceOnly }
     let order = sort.order(
       plans.map { card in
@@ -405,7 +421,11 @@ struct QuotaBoard {
     let next = windows.compactMap(\.resetsAt).filter { $0 > now }.min()
     summary =
       if cards.isEmpty && counted.isEmpty {
-        hosts.contains { $0.mayAnswer && !$0.loaded } ? .reading : .none
+        if hosts.contains(where: { $0.mayAnswer && !$0.known.contains(.agents) && $0.gaps[.agents] == nil }) {
+          .reading
+        } else {
+          hosts.contains { $0.gaps[.agents] != nil } ? .unread : .none
+        }
       } else if out > 0 {
         .used(out, early: early, next: next)
       } else if early > 0 {

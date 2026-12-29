@@ -67,6 +67,8 @@ struct RoutinesView: View {
               .accessibilityLabel("New routine")
             }
           }
+        }
+        if hostId == nil {
           chips
         }
         if app.hosts.isEmpty {
@@ -215,8 +217,11 @@ private struct RoutinesBar: ViewModifier {
       content.tabTopBar(ground: Palette.desk)
     } else {
       content
-        .kettuNavigationTitle(Text("Routines"), subtitle: host.map { Text(verbatim: $0.displayName) })
+        .kettuNavigationTitle(
+          Text("Routines"), subtitle: host.map { Text(verbatim: $0.displayName) }, ground: Palette.desk
+        )
         .navigationBarTitleDisplayMode(.inline)
+        .kettuHiddenTabBar()
         .kettuTrailingIcon {
           if let add {
             Button(action: add) { Image(icon: .plus) }.accessibilityLabel("New routine")

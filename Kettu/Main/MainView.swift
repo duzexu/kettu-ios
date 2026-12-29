@@ -1,17 +1,17 @@
 import KettuKit
 import SwiftUI
 
-/// The four tabs, on iPhone and at the foot of the list on iPad: Home, Library, Routines and
-/// Computers. You is pushed from the account's picture and Usage from the ring on Home's bar.
+/// The four tabs, on iPhone and at the foot of the list on iPad: Home, Inbox, Library and
+/// Computers. You is pushed from the account's picture and Usage from the button on Home's bar.
 enum AppSection: Hashable, CaseIterable {
-  case home, library, routines, computers
+  case home, inbox, library, computers
 
-  /// 与 KettuKit 纯逻辑导航规划器对应的 Tab 枚举。
+  /// Maps to KettuKit's pure external navigation tab enum.
   var externalTab: ExternalNavTab {
     switch self {
     case .home: .home
+    case .inbox: .inbox
     case .library: .library
-    case .routines: .routines
     case .computers: .computers
     }
   }
@@ -19,8 +19,8 @@ enum AppSection: Hashable, CaseIterable {
   init(_ externalTab: ExternalNavTab) {
     switch externalTab {
     case .home: self = .home
+    case .inbox: self = .inbox
     case .library: self = .library
-    case .routines: self = .routines
     case .computers: self = .computers
     }
   }
@@ -37,8 +37,11 @@ enum AppRoute: Hashable {
   case task(TaskRef)
   /// A Bot, open on its main chat.
   case bot(BotRef)
-  /// What a Bot is and can do: its tasks, memory, files and settings, from its picture.
-  case botAbout(BotRef)
+  /// What a Bot is and can do: its tasks, memory, files and settings, from its picture. Opened from
+  /// a chat it has that chat's session, whose terminals it leads to.
+  case botAbout(BotRef, chatSessionId: String?)
+  /// The terminals of a Bot's chat, from the Bot's overview.
+  case botTerminals(SessionRef)
   /// A specific chat (main, parallel, or channel) of a Bot.
   case botChat(BotChatRoute)
   /// A Bot's three-tab work panel (Tasks / Memory / Space).
@@ -49,8 +52,10 @@ enum AppRoute: Hashable {
   case botSettings(BotSettingsRoute)
   /// Push-style full-page New Bot flow (with optional proposal prefill).
   case newBot(NewBotRoute)
+  /// Connecting an account at a service as a Bot.
+  case externalConnect(hostId: String?, ExternalProvider)
   /// The document a task's round handed in, to read and review over the task's page.
-  case taskDocument(TaskRef, roundId: String)
+  case taskDocument(TaskRef, roundId: String, toReview: Bool = false)
   case search
   /// Unified Inbox (blocking requests + non-blocking Agent messages + Running now).
   case overview
@@ -103,6 +108,8 @@ enum AppRoute: Hashable {
   case noProject(hostId: String)
   /// Every artifact, from the Library.
   case artifacts
+  /// Recently deleted artifacts, optionally narrowed to a host or project scope.
+  case recentlyDeletedArtifacts(hostId: String?, scope: ArtifactsView.Scope?)
   /// Every workflow task, from the Library.
   case workflowTasks
   case routines(hostId: String?)
@@ -138,6 +145,23 @@ enum AppRoute: Hashable {
     }
   }
 
+  /// The Bot's chat page this route opens. No chat id means the main chat.
+  var botPage: (ref: BotRef, chatId: String?, draftQuote: String?)? {
+    switch self {
+    case .bot(let ref): (ref, nil, nil)
+    case .botChat(let route):
+      (BotRef(hostId: route.hostId, botId: route.botId), route.chatId, route.draftQuote)
+    default: nil
+    }
+  }
+
+  /// What keeps a page beside the list the same page: the chats of one Bot share one, which switches
+  /// between them. A quote to write under gets a page of its own.
+  var pageIdentity: AppRoute {
+    if let page = botPage, page.draftQuote == nil { return .bot(page.ref) }
+    return self
+  }
+
   /// 转换为供 KettuKit 导航规划器检查的抽象路由节点。
   var externalRoute: ExternalNavRoute {
     switch self {
@@ -147,8 +171,19 @@ enum AppRoute: Hashable {
     case .task(let ref): .task(hostId: ref.hostId, taskId: ref.taskId)
     case .bot(let ref): .bot(hostId: ref.hostId, botId: ref.botId)
     case .botChat(let route): .botChat(hostId: route.hostId, botId: route.botId, chatId: route.chatId)
+    case .routines(let hostId): .routines(hostId: hostId)
     case .routine(let hostId, let routineId): .routine(hostId: hostId, routineId: routineId)
     case .routineRun(let ref): .routineRun(hostId: ref.hostId, sessionId: ref.sessionId)
+    default: .other
+    }
+  }
+
+  /// Maps this route to KettuKit's Artifact -> Session navigation planner route.
+  var artifactNavigationRoute: ArtifactNavigationRoute {
+    switch self {
+    case .session(let ref): .session(hostId: ref.hostId, sessionId: ref.sessionId)
+    case .bot(let ref): .bot(hostId: ref.hostId, botId: ref.botId)
+    case .botChat(let route): .botChat(hostId: route.hostId, botId: route.botId, chatId: route.chatId)
     default: .other
     }
   }
@@ -210,10 +245,11 @@ struct MainView: View {
     .kettuBottomBars(bars)
     .popHost()
     .drawer(isPresented: Binding(get: { requests.sheet }, set: { requests.sheet = $0 })) { NeedDrawer() }
+    .drawer(item: $app.pinning) { PinPlaceDrawer(target: $0) }
     .modifier(RequestReads())
     .pairingRequestSheet(app.pairingRequests)
     .fullScreenCover(item: $app.pairing) { request in
-      PairingView(app: app, link: request.link) { app.pairing = nil }
+      PairingView(app: app, link: request.link, added: { app.addedComputers += 1 }) { app.pairing = nil }
     }
     .fullScreenCover(item: $app.remoteDesktop) { target in
       observingReads {
@@ -280,7 +316,7 @@ extension MainView {
       app.startNewSession(
         NewSessionTarget(
           hostId: share.hostId, projectPath: share.projectPath, agentId: share.agentId, draft: share.draft,
-          files: share.files))
+          shareId: share.id))
     }
   }
 }
@@ -331,11 +367,18 @@ struct RouteView: View {
   let route: AppRoute
   @EnvironmentObject private var app: AppModel
 
-  var body: some View {
-    observingReads { destination }
+  var body: some View { observingReads { page.id(ownPage) } }
+
+  /// A link can put another session or task where one is on screen. Named by what it shows, such a
+  /// page is then a new one that reads it, not the old one with its state.
+  private var ownPage: AppRoute? {
+    switch route {
+    case .session, .task, .routineRun: route
+    default: nil
+    }
   }
 
-  @ViewBuilder private var destination: some View {
+  @ViewBuilder private var page: some View {
     switch route {
     case .session(let ref):
       if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
@@ -353,15 +396,21 @@ struct RouteView: View {
       }
     case .task(let ref):
       if let host = app.host(ref.hostId) { TaskScreen(host: host, taskId: ref.taskId) }
-    case .bot(let ref):
-      if let host = app.host(ref.hostId) {
-        BotChatView(host: host, botId: ref.botId, chatId: host.bot(ref.botId)?.defaultChat?.id ?? "main")
+    // One case for both, so that a page told of another chat of its Bot is still the same page.
+    case .bot, .botChat:
+      if let page = route.botPage, let host = app.host(page.ref.hostId) {
+        BotChatView(
+          host: host, botId: page.ref.botId,
+          chatId: page.chatId ?? host.bot(page.ref.botId)?.defaultChat?.id ?? "main", draftQuote: page.draftQuote)
       }
-    case .botAbout(let ref):
-      if let host = app.host(ref.hostId) { BotAboutView(host: host, botId: ref.botId) }
-    case .botChat(let route):
-      if let host = app.host(route.hostId) {
-        BotChatView(host: host, botId: route.botId, chatId: route.chatId, draftQuote: route.draftQuote)
+    case .botAbout(let ref, let chatSessionId):
+      if let host = app.host(ref.hostId) {
+        BotAboutView(host: host, botId: ref.botId, chatSessionId: chatSessionId)
+      }
+    case .botTerminals(let ref):
+      if let host = app.host(ref.hostId) {
+        SurfacesPage(session: host.session(ref.sessionId), initialFocus: .chatTerminals)
+          .kettuHiddenTabBar()
       }
     case .botPanel(let route):
       if let host = app.host(route.hostId) {
@@ -377,8 +426,12 @@ struct RouteView: View {
       }
     case .newBot(let route):
       NewBotPage(hostId: route.hostId, prefill: route.prefill)
-    case .taskDocument(let ref, let roundId):
-      if let host = app.host(ref.hostId) { TaskDocumentScreen(host: host, taskId: ref.taskId, roundId: roundId) }
+    case .externalConnect(let hostId, let provider):
+      ExternalConnectPage(hostId: hostId, provider: provider)
+    case .taskDocument(let ref, let roundId, let toReview):
+      if let host = app.host(ref.hostId) {
+        TaskDocumentScreen(host: host, taskId: ref.taskId, roundId: roundId, toReview: toReview)
+      }
     case .search: SearchView()
     case .overview: NeedPage()
     case .inboxDetail(let route): InboxDetailPage(initialRoute: route)
@@ -429,6 +482,8 @@ struct RouteView: View {
     case .noProject(let hostId):
       if let host = app.host(hostId) { NoProjectPage(host: host) }
     case .artifacts: ArtifactsView()
+    case .recentlyDeletedArtifacts(let hostId, let scope):
+      RecentlyDeletedView(hostId: hostId, scope: scope)
     case .workflowTasks: WorkflowTasksPage()
     case .routines(let hostId): RoutinesView(hostId: hostId)
     case .newRoutine(let hostId, let example): NewRoutinePage(hostId: hostId, example: example)

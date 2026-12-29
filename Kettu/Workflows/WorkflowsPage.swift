@@ -44,7 +44,7 @@ struct WorkflowsPage: View {
     }
     .deskForm()
     .toolbar {
-      ToolbarItem(placement: .principal) { observingReads { title(host) } }
+      ToolbarItem(placement: .principal) { observingReads { title(host).modifier(TitleGround(color: Palette.desk)) } }
       KettuTrailingIcon {
         PopButton(items: { adds }) { Image(icon: .plus) }
           .disabled(!host.state.isConnected)

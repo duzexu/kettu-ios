@@ -609,24 +609,53 @@ private struct QueueStackCard: View {
 }
 
 /// Messages written while the computer is being reached again, each removable; they go in order
-/// once it is back.
+/// once it is back, one for another agent between turns.
 struct HeldMessages: View {
   let model: SessionModel
 
+  private func goes(_ message: HeldMessage) -> String {
+    guard let agent = message.switchTo.map({ model.host.agentName($0.agentId) }) else {
+      return String(localized: "Sends when it is back")
+    }
+    return model.host.state.isConnected
+      ? String(localized: "Goes to \(agent) after this turn")
+      : String(localized: "Goes to \(agent) when it is back")
+  }
+
   var body: some View {
-    observingProperties([model.heldChanges]) { tab }
+    observingProperties([model.heldChanges, model.$unconfirmed]) { tab }
   }
 
   private var tab: some View {
     ComposerTab {
       VStack(alignment: .leading, spacing: 4) {
+        ForEach(model.unconfirmed, id: \.pending?.requestId) { message in
+          HStack(spacing: 8) {
+            Image(icon: .clock).font(Typography.icon(14)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(verbatim: message.text.isEmpty ? (message.comments.first?.note ?? "") : message.text)
+                .font(.system(size: 14.5)).foregroundStyle(Palette.ink).lineLimit(1)
+              (model.host.state.isConnected ? Text("Checking whether it arrived") : Text("Checks when it is back"))
+                .font(.caption).foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 4)
+            Button {
+              withAnimation(.easeOut(duration: 0.18)) { model.putBackUnconfirmed(message) }
+            } label: {
+              Image(icon: .undo).font(Typography.icon(14)).foregroundStyle(Palette.ink3)
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Put back in the message box")
+          }
+        }
         ForEach(model.held) { message in
           HStack(spacing: 8) {
             Image(icon: .clock).font(Typography.icon(14)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
               Text(verbatim: message.text.isEmpty ? (message.comments.first?.note ?? "") : message.text)
                 .font(.system(size: 14.5)).foregroundStyle(Palette.ink).lineLimit(1)
-              Text("Sends when it is back").font(.caption).foregroundStyle(.tertiary)
+              Text(goes(message)).font(.caption).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 4)
             Button {

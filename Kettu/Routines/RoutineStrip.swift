@@ -127,7 +127,7 @@ struct RoutineCard: View {
   private var off: Bool { !routine.enabled || routine.state == .off || routine.state == .done }
 
   var body: some View {
-    observingProperties([host.$info]) { observedContent }
+    observingProperties([host.clock.measuredChanges, host.$info]) { observedContent }
   }
 
   @ViewBuilder private var observedContent: some View {
@@ -163,8 +163,10 @@ struct RoutineCard: View {
   private func when(_ now: Date) -> Text {
     if routine.state == .done { return Text("Done") }
     if off { return Text("Off") }
+    if case .owed(let wait, _) = routine.activity { return Text(verbatim: RoutineFormat.waitingTitle(wait)) }
     guard let at = routine.nextRunAt else { return Text(verbatim: "") }
-    return Text(verbatim: "\(RoutineFormat.soon(at, now: now)) · \(RoutineFormat.away(at, now: now))")
+    let away = RoutineFormat.away(at, now: host.clock.hostTime(now))
+    return Text(verbatim: "\(RoutineFormat.soon(at, now: now)) · \(away)")
   }
 
   private func caption(_ now: Date) -> some View {
@@ -192,7 +194,7 @@ struct RoutineCard: View {
     case .waiting:
       guard let ask else { return (.chatQuestion, Palette.att, Text("Waiting for you")) }
       if case .permission(let tool) = ask, tool.toolKind == .fetch,
-        let site = URL(string: PermissionSubject.of(tool, folder: nil))?.kettuHost()
+        let site = AskedSubject(tool).text.flatMap(URL.init(string:))?.kettuHost()
       {
         return (.chatQuestion, Palette.att, Text("Waiting for you: may it open \(site)?"))
       }
@@ -211,6 +213,11 @@ struct RoutineCard: View {
         .pause, Palette.warning,
         pause?.resetsAt.map { Text("Paused near the plan limit until \(RoutineFormat.resume($0, now: now))") }
           ?? Text("Paused near the plan limit")
+      )
+    case .owed(let wait, let pause):
+      return (
+        .clock, Palette.warning,
+        Text(verbatim: RoutineFormat.waitingNotice(wait, pause: pause, on: host, now: now))
       )
     default: break
     }
@@ -330,14 +337,25 @@ extension RoutineFormat {
     case .timedOut: return run.error?.message ?? String(localized: "It reached its time limit.")
     case .cancelled: return String(localized: "Stopped by you.")
     case .interrupted: return String(localized: "Interrupted: Kettu closed on the computer.")
-    case .skipped:
-      return run.reason == "plan_limit"
-        ? String(localized: "Skipped, near the plan limit.")
-        : String(localized: "Skipped, the run before was still going.")
+    case .skipped: return skipped(run)
     default:
       let first = run.output?.split(whereSeparator: \.isNewline).lazy
         .map { plain(String($0)) }.first { !$0.isEmpty }
       return first ?? String(localized: "Finished with nothing to say.")
+    }
+  }
+
+  /// Why a run was skipped, in the desktop's words. For a Bot's reasons, and ones the app does
+  /// not know, what the computer says.
+  private static func skipped(_ run: RoutineRun) -> String {
+    let said = run.error?.message ?? ""
+    switch run.reason {
+    case "plan_limit": return String(localized: "Skipped: near the plan limit.")
+    case "overlap": return String(localized: "Skipped: the last run was still working.")
+    case _ where !said.isEmpty: return String(localized: "Skipped: \(said)")
+    case "bot_limit": return String(localized: "Skipped: its Bot reached a limit.")
+    case "bot_unavailable": return String(localized: "Skipped: its Bot can’t work right now.")
+    default: return String(localized: "Skipped.")
     }
   }
 

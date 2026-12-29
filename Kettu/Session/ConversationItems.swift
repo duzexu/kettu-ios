@@ -22,9 +22,16 @@ indirect enum ConversationItem: Identifiable, Equatable {
   case workflowCreated(ToolEntry)
   case subagent(SubagentEntry)
   case notice(NoticeEntry)
+  /// Over what an external Bot's assistant sent while nobody asked.
+  case proactive(id: String, at: Double?)
+  /// Work that assistant set going beside the conversation.
+  case subtask(ToolEntry, ExternalSubtask)
   /// How a turn ended other than on its own, in place of its closing line; on the right under the
   /// message when nothing came between.
   case turnEnd(TurnEndEntry, afterUser: Bool)
+  /// Under a turn that ended normally with nothing, keyed by its `turn_end`. `retryable` says the
+  /// turn itself allows Retry, which shows only while no later message starts another.
+  case emptyReply(endId: String, promptId: String, retryable: Bool)
   case git(GitEntry)
   case artifact(ArtifactEntry)
   case compaction(CompactionEntry)
@@ -98,7 +105,10 @@ indirect enum ConversationItem: Identifiable, Equatable {
     case .workflowSuggestion(let e), .workflowCreated(let e): e.id
     case .subagent(let e): e.id
     case .notice(let e): e.id
+    case .proactive(let id, _): id
+    case .subtask(let e, _): e.id
     case .turnEnd(let e, _): e.id
+    case .emptyReply(let endId, _, _): "emptyReply:" + endId
     case .git(let e): e.id
     case .artifact(let e): e.id
     case .compaction(let e): e.id
@@ -158,7 +168,10 @@ indirect enum ConversationItem: Identifiable, Equatable {
     for entry in entries {
       switch entry {
       case .tool(let tool):
-        if tool.permission != nil {
+        if tool.unanswered != nil {
+          flush()
+          items.append(.answered(tool))
+        } else if tool.permission != nil {
           flush()
           items.append(.permission(tool))
         } else if let card = WorkflowCall.of(tool) {
@@ -173,6 +186,9 @@ indirect enum ConversationItem: Identifiable, Equatable {
         } else if let check = StepCheck.of(tool) {
           flush()
           items.append(.stepCheck(tool, check))
+        } else if let subtask = tool.subtask {
+          flush()
+          items.append(.subtask(tool, subtask))
         } else {
           work.append(.tool(tool))
         }
@@ -192,10 +208,20 @@ indirect enum ConversationItem: Identifiable, Equatable {
       // Kettu's answer for a card the thread already shows draws nothing.
       case .user(let e) where e.approval == true: break
       case .user(let e): items.append(.user(e))
-      case .agent(let e): items.append(contentsOf: reply(e))
+      case .agent(let e):
+        // Once for several in a row.
+        if e.proactive == true, items.last?.reply?.proactive != true {
+          items.append(.proactive(id: "proactive:" + e.id, at: e.at))
+        }
+        items.append(contentsOf: reply(e))
       case .subagent(let e): items.append(.subagent(e))
       case .notice(let e): items.append(.notice(e))
       case .turnEnd(let e):
+        // The latest turn stays open while its background work runs, and can go on with a reply.
+        if runState != .waitingBackground, let prompt = EmptyReply.prompt(endingAt: e.id, in: entries) {
+          let retryable = EmptyReply.retryPrompt(endingAt: e.id, in: entries, origin: nil) != nil
+          items.append(.emptyReply(endId: e.id, promptId: prompt.id, retryable: retryable))
+        }
         if allowsClosing {
           endTurn(e, &items)
         } else if e.stopReason != .endTurn {

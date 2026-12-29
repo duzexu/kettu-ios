@@ -6,6 +6,13 @@
   /// Bot can be in, `-KettuGallery bots-empty` none. The whole-app demo takes its Bots from here.
   /// `-KettuBotsAsk YES` has Dev ask for a project instead of working on, and `-KettuBotsAsk work`
   /// pass on what a work session of its asks, after a question answered before.
+  /// `-KettuBotsLong YES` gives Dev's main chat earlier turns, so it scrolls.
+  /// `-KettuBotsMany YES` gives Dev sixteen more chats, most with long names; with `asks`, an old
+  /// one waits for the user.
+  /// `-KettuBotsExternal YES` adds Bots whose assistants live in accounts at Muse, cue and dots, and
+  /// `-KettuBotsExternal away` has those accounts signed out, out of reach and paused. With `ask` Muse
+  /// waits for an approval and dots for one in its own app, and with `handoff` Dev asks to hand Muse
+  /// a job. `-KettuBotsConnect duplicate` and `failed` end a sign-in that way.
   /// `-KettuBotsMacs YES` makes every computer a Mac, whose marks are told apart by dots.
   enum BotsGallery {
     static var page: String? {
@@ -67,14 +74,35 @@
     func messages() -> AsyncStream<ChannelMessage> { stream }
 
     func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+      if method == "bots.externalConnect" { return signIn(params) }
       if let answer = try state.withLock({ try $0.answer(method, params) }) { return answer }
       if let answer = base[method] { return answer }
       throw HostRequestError(code: "unknown_method", message: method)
     }
   }
 
+  extension BotsGalleryChannel {
+    /// A sign-in that takes a few seconds, as if the user went to the computer for it.
+    private func signIn(_ params: JSONValue) -> JSONValue {
+      let id = "connect-\(UUID().uuidString)"
+      state.withLock { $0.signIns[id] = ["connectId": .string(id), "phase": "preparing", "percent": nil] }
+      Task { [self] in
+        for (seconds, step) in BotsFixture.signInSteps(params) {
+          try? await Task.kettuSleep(for: .seconds(seconds))
+          let phase = state.withLock { $0.signIn(id, step, params) }
+          guard case .object(let fields) = phase else { return }
+          events.yield(.event(["type": "bot.externalConnect", "state": .object(fields)]))
+          if let botId = fields["botId"]?.stringValue, let bot = state.withLock({ $0.encoded(botId) }) {
+            events.yield(.event(["type": "bot.changed", "bot": bot]))
+          }
+        }
+      }
+      return ["connectId": .string(id)]
+    }
+  }
+
   // Made-up people, projects and paths under /Users/me.
-  private nonisolated struct BotsFixture {
+  nonisolated struct BotsFixture {
     nonisolated enum Computer: CaseIterable { case mac, box, studio }
 
     let now = Date.now.timeIntervalSince1970 * 1000
@@ -95,6 +123,7 @@
     var memories: [String: [MemoryEntry]] = [:]
     var proposals: [String: [BotMemoryProposal]] = [:]
     var routines: [JSONValue] = []
+    var signIns: [String: JSONValue] = [:]
 
     init(computer: Computer, empty: Bool) {
       self.computer = computer
@@ -123,6 +152,9 @@
         guard let index else { throw HostRequestError(code: "not_found", message: botId) }
         return try JSONValue(encoding: bots[index])
       case "bots.channelsList": return try JSONValue(encoding: channels)
+      case "bots.externalOptions", "bots.externalConnectState", "bots.externalConnectCancel",
+        "bots.externalConversations", "bots.externalOpen", "bots.externalUpdate", "bots.externalRetry":
+        return try external(method, params, at: index)
       case "bots.listTargets": return ["targets": try JSONValue(encoding: Self.targets)]
       case "bots.readAvatar": return .null
       case "bots.checkFolder":
@@ -172,7 +204,10 @@
         switch method {
         case "bots.archiveChat": bots[index].chats?[at].archived = true
         case "bots.restoreChat": bots[index].chats?[at].archived = false
-        case "bots.renameChat": bots[index].chats?[at].title = params["title"]?.stringValue ?? ""
+        case "bots.renameChat":
+          let nextTitle = (params["title"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          bots[index].chats?[at].title = nextTitle
+          bots[index].chats?[at].titleManuallySet = nextTitle.isEmpty ? nil : true
         case "bots.setDefaultChat": bots[index].defaultChatId = id
         default: bots[index].chats?.remove(at: at)
         }
@@ -286,6 +321,11 @@
           id: "c-a2", kind: .user, sessionId: "s-a2", title: "0.3 checklist", archived: true,
           updatedAt: now - 15 * Self.day),
       ]
+      let many = Self.many.enumerated().map { index, title in
+        BotChat(
+          id: "c-m\(index)", kind: .user, sessionId: "s-m\(index)", title: title,
+          updatedAt: now - Double(index + 2) * 5 * Self.hour)
+      }
       bots = [
         BotView(
           id: "b-dev", name: "Dev", handle: "dev", description: "Ships code",
@@ -303,7 +343,7 @@
               id: "w-crash", name: "Crash report", instruction: "Group it with what we know and tell me if it is new.",
               maxLevel: .read, enabled: false, authMode: .token, createdAt: now - 6 * Self.day),
           ],
-          defaultChatId: "main", chats: chats, chatLevel: .commands, notify: BotNotify(),
+          defaultChatId: "main", chats: chats + many, chatLevel: .commands, notify: BotNotify(),
           collab: BotCollab(acceptHandoffs: true), roleChangedAt: now - 2 * Self.day, createdAt: now - 60 * Self.day,
           updatedAt: now,
           roleMarkdown: """
@@ -338,6 +378,7 @@
         bot("b-atlas", "Atlas", .penguin, .cyan, chat: "s-atlas"),
         bot("b-nova", "Nova", .rabbit, .amber, chat: nil),
       ]
+      addExternal()
       requests = Self.requests(now, asks: asks)
       proposals["b-dev"] = [
         BotMemoryProposal(
@@ -346,7 +387,10 @@
       ]
       memories["b-dev"] = Self.memories(now)
       routines = Self.routines(now)
-      add("s-dev", "Main chat", bot: bots[0], working: true, asks: asks, entries: dev(asks: asks))
+      let handsOver = Self.externalMode == "handoff"
+      add(
+        "s-dev", "Main chat", bot: bots[0], working: !handsOver, asks: asks || handsOver,
+        entries: handsOver ? handingOver() : earlier() + dev(asks: asks))
       add(
         "s-widget", "Widget ideas", bot: bots[0], unread: true,
         entries: [
@@ -355,6 +399,11 @@
             "Three layouts are ready to look at:\n\n1. One habit, with its streak.\n2. Today’s habits, ticked off in place.\n3. The week as a grid.\n\nI’d start with the second: it saves opening the app. Which one do you want to try?"
           ),
         ])
+      for (index, title) in Self.many.enumerated() {
+        add(
+          "s-m\(index)", title, bot: bots[0], unread: index == 8, asks: index == 11 && Self.manyAsks,
+          entries: [said(title), wrote("That is done, and the notes are in the workspace.")])
+      }
       add(
         "s-streak", "Streak bug triage", bot: bots[0],
         entries: [
@@ -440,13 +489,44 @@
         roleMarkdown: "Split work into jobs, hand each to a session, and report back here.", lastActivityAt: now)
     }
 
+    /// The names of the chats `-KettuBotsMany` adds.
+    private static var many: [String] {
+      guard manyAsks || UserDefaults.standard.bool(forKey: "KettuBotsMany") else { return [] }
+      return [
+        "Week view 2.1.1 | keep the grid aligned when a habit starts in the middle of the week",
+        "CSV export, second try: one row for each day, with notes and time zones", "Sticker ideas",
+        "Reminder sounds that fade in, and a quiet mode for the night (v1.4.2)",
+        "Sync two phones over the local network without an account", "Year in review",
+        "Compare the old and the new onboarding", "Move the settings page to the new form parts, one card at a time",
+        "Crash on launch after a restore from a backup made on an older system", "DNS notes",
+        "习惯小组件 v2.0.71 | 修复跨时区后连续天数与提醒时间不一致的问题", "Release notes for 0.3, short and long version",
+        "Battery use of the widget while the screen is always on", "Icon colors", "把导出的表格改成每天一行，并带上备注",
+        "Translate the store page and check every screenshot again",
+      ]
+    }
+
+    private static var manyAsks: Bool { UserDefaults.standard.string(forKey: "KettuBotsMany") == "asks" }
+
     // MARK: Threads
 
-    private func said(_ text: String) -> JSONValue {
+    /// Turns before the ones on screen, so the chat has something to scroll.
+    private func earlier() -> [JSONValue] {
+      guard UserDefaults.standard.bool(forKey: "KettuBotsLong") else { return [] }
+      return (180..<192).flatMap { number in
+        [
+          said("Take #\(number) next. Tell me what changed before you open a pull request."),
+          wrote(
+            "#\(number) is done on a branch of its own.\n\n- The streak counts days, not weeks, so a late Sunday no longer breaks it.\n- The export writes one row for each day, with the habit’s name first.\n- Two tests cover a change of time zone.\n\nNothing else in the app reads that count, so I left the widget as it is. Shall I open the pull request?"
+          ),
+        ]
+      }
+    }
+
+    func said(_ text: String) -> JSONValue {
       ["kind": "user", "id": .string("u-\(text.hashValue)"), "content": [["type": "text", "text": .string(text)]]]
     }
 
-    private func wrote(_ text: String, after: Double = 0) -> JSONValue {
+    func wrote(_ text: String, after: Double = 0) -> JSONValue {
       [
         "kind": "agent", "id": .string("a-\(text.hashValue)"), "markdown": .string(text), "attachments": [],
         "streaming": false,
@@ -522,7 +602,8 @@
         ]
         : [
           "id": "e-work", "toolTitle": "Run npm test", "toolKind": "execute",
-          "rawInput": "npm test -- streak --runInBand --repeat 200 && git push origin fix/flaky-streak",
+          "rawInput":
+            "npm test -- streak --runInBand --repeat 200\nnode scripts/report.mjs --out report.json\ngit add report.json\ngit push origin fix/flaky-streak",
           "reason": "Runs the streak test 200 times, then pushes the fix.",
           "permission": [
             "requestId": "r-work",
@@ -550,12 +631,15 @@
       ]
     }
 
-    private mutating func add(
+    mutating func add(
       _ id: String, _ title: String, bot: BotView, working: Bool = false, unread: Bool = false, asks: Bool = false,
       entries: [JSONValue]
     ) {
       var row = summary(id, title, bot: bot, role: "main", working: working)
       if unread { row["attention"] = "unread" }
+      if bot.isExternal, let said = entries.last(where: { $0["kind"]?.stringValue == "agent" })?["markdown"] {
+        row["lastTurn"] = ["reason": "end_turn", "endedAt": .double(bot.lastActivityAt ?? now), "summary": said]
+      }
       if asks {
         row["attention"] = "permission"
         row["permissionCount"] = 1

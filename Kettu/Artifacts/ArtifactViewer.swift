@@ -22,7 +22,7 @@ final class ArtifactViewerModel {
       case document(String)
       case slides(SlideDeck)
       case sheet(Workbook)
-      /// Made from a type, or a format of one, this app has no viewer for.
+      /// Made from a type, or a format of one, this app has no viewer for, named by the host or not.
       case unknownType
       /// Its content does not read as its format says.
       case unreadable
@@ -221,12 +221,15 @@ final class ArtifactViewerModel {
   }
 
   /// Runs a comment change and reports a failure; the host's `artifacts.comments` brings the rest.
-  func comments(_ action: @escaping () async throws -> Void) async {
+  @discardableResult
+  func comments(_ action: @escaping () async throws -> Void) async -> Bool {
     do {
       try await action()
       await loadComments()
+      return true
     } catch {
       actionError = host.words(for: error)
+      return false
     }
   }
 
@@ -262,8 +265,8 @@ final class ArtifactViewerModel {
   /// What the version is, from its files: a type's content, a canvas document, or pages its entry
   /// marks. Content that does not read as its format is said so, as the desktop's viewers do.
   private func kind(of content: ArtifactContent) async throws -> Shown.Kind {
-    if let type = content.type {
-      guard let name = ArtifactTypeName(rawValue: type.name), type.format == name.format else { return .unknownType }
+    if content.isUnknown { return .unknownType }
+    if let name = content.type.flatMap({ ArtifactTypeName(rawValue: $0.name) }) {
       let data = try await handler.file(content.version, path: name.entry)
       switch name {
       case .document: return .document(String(decoding: data, as: UTF8.self))
@@ -396,12 +399,14 @@ struct ArtifactViewer: View {
   @EnvironmentObject private var app: AppModel
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
+  @Environment(\.isSplitRoot) private var isSplitRoot
   @State private var model: ArtifactViewerModel
   @State private var controls = CanvasControls()
   @State private var sheet: ViewerSheet?
+  /// The color of the page itself, as the web view reads it from the page.
+  @State private var pageColor: UIColor?
   @State private var renaming = false
   @State private var showDocumentSource = false
-  @State private var openSession: SessionRef?
   /// More's menu, open under its button.
   @State private var menuOpen = false
   /// An export's share sheet is up: the menu steps out of sight but stays, since the share sheet
@@ -419,6 +424,7 @@ struct ArtifactViewer: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @Environment(\.colorScheme) private var colorScheme
 
   /// True on portrait-locked phones where a manual rotation override button is helpful
   /// (hidden on iPad and unfolded iPhone Duo where all orientations rotate freely).
@@ -453,7 +459,7 @@ struct ArtifactViewer: View {
         model.$configuration, model.$sessions, model.$threads, model.$publishes, model.$sharing,
         model.$failure, model.$stopped, model.$blocked, model.$actionError, model.$reloads, model.$desktopView,
         model.$asks, model.$answering, model.$answerFailure, model.$waitingForHost, model.$sheet, model.$canvas,
-        host.$state, host.$info, host.$projects, host.$summaries, host.$agents,
+        host.clock.measuredChanges, host.$state, host.$info, host.$projects, host.$summaries, host.$agents,
         controls.$chromeHidden, controls.$focused, controls.$selected, controls.$drawingRect,
       ]
     ) { viewer }
@@ -484,7 +490,7 @@ struct ArtifactViewer: View {
       .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.25), value: chromeHidden)
     }
     .overlay(alignment: .topTrailing) {
-      if supportsRotationButton, !chromeHidden, !model.inTrash {
+      if supportsRotationButton, !isWorkbookSheet, !chromeHidden, !model.inTrash {
         rotationButton
           .padding(.trailing, isLandscape ? 6 : 16)
           .padding(.top, isLandscape ? 2 : 4)
@@ -530,6 +536,8 @@ struct ArtifactViewer: View {
       }
     }
     .animation(.easeOut(duration: 0.2), value: offline)
+    // No inline text input here; ignore keyboard bottom insets so bottom overlays stay at the foot.
+    .ignoresSafeArea(.keyboard, edges: .bottom)
     .allowsHitTesting(!(menuOpen && !menuHidden))
     .overlay {
       // A tap or drag outside the open menu closes it and does not reach the page.
@@ -585,6 +593,7 @@ struct ArtifactViewer: View {
     .kettuHiddenTabBar()
     .kettuNavigationBarHidden(chromeHidden)
     .statusBarHidden(chromeHidden)
+    .kettuScrollEdgeSoftTop()
     .navigationTitle(model.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { toolbar }
@@ -616,21 +625,25 @@ struct ArtifactViewer: View {
         .accessibilityLabel("More")
       }
     }
-    .kettuNavigationDestination(item: $openSession) { ref in
-      observingReads {
-        if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
-      }
-    }
-    .kettuOnChange(of: openSession) { _, next in if next != nil { menuOpen = false } }
     .onDisappear { menuOpen = false }
     .drawer(item: $sheet) { sheet in
-      switch sheet {
-      case .versions: VersionsSheet(model: model)
-      case .comments:
-        CommentsSheet(model: model, page: commentPage?.page, path: commentPage?.path ?? ArtifactPaths.entry) {
-          openSession = $0
+      Group {
+        switch sheet {
+        case .versions: VersionsSheet(model: model)
+        case .comments:
+          CommentsSheet(model: model, page: commentPage?.page, path: commentPage?.path ?? ArtifactPaths.entry) {
+            jumpToSession($0)
+          }
+        case .share: ShareSheet(model: model)
         }
-      case .share: ShareSheet(model: model)
+      }
+      .alert(
+        "Something went wrong",
+        isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })
+      ) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(model.actionError ?? "")
       }
     }
     .task {
@@ -650,7 +663,8 @@ struct ArtifactViewer: View {
     }
     .alert(
       "Something went wrong",
-      isPresented: Binding(get: { model.actionError != nil }, set: { _ in model.actionError = nil })
+      isPresented: Binding(
+        get: { sheet == nil && model.actionError != nil }, set: { if !$0 { model.actionError = nil } })
     ) {
       Button("OK", role: .cancel) {}
     } message: {
@@ -785,6 +799,7 @@ struct ArtifactViewer: View {
         ArtifactPage(
           configuration: configuration, origin: model.handler.origin, url: model.handler.url(version: shown.version),
           onBlocked: { model.blocked = $0 }, onStopped: { model.stopped = true }, onScroll: scrolled,
+          onColor: { pageColor = $0 },
           pins: sheet == .comments ? Comments.pins(model.threads ?? []) : [],
           mark: { [handler = model.handler] in handler.marks[ArtifactPaths.entry] }
         )
@@ -800,12 +815,14 @@ struct ArtifactViewer: View {
       case .slides(let deck):
         SlidesViewer(deck: deck, version: shown.version, files: model.handler, top: topRoom)
       case .sheet(let workbook):
-        SheetArtifactView(workbook: workbook, top: topRoom)
+        SheetArtifactView(
+          workbook: workbook, top: topRoom,
+          rotated: supportsRotationButton && !model.inTrash ? isLandscape : nil)
       case .unknownType:
         KettuUnavailableView {
           Label("This Kettu can't show it yet", image: .alert)
         } description: {
-          Text("It was made with a newer Kettu. Update this app to see it.")
+          Text("It was made with a newer Kettu. Update this app to see it, or open it on your computer.")
         }
       case .unreadable:
         KettuUnavailableView {
@@ -830,6 +847,13 @@ struct ArtifactViewer: View {
   }
 
   // MARK: Bars
+
+  /// What the title lies on: the page's own color, or the app's where the title could not be read on it.
+  private var titleGround: Color {
+    guard case .page? = model.shown?.kind else { return Palette.desk }
+    guard let pageColor, pageColor.isDark == (colorScheme == .dark) else { return Palette.app }
+    return Color(pageColor)
+  }
 
   @ToolbarContentBuilder private var toolbar: some ToolbarContent {
     ToolbarItem(placement: .principal) {
@@ -862,6 +886,7 @@ struct ArtifactViewer: View {
             .lineLimit(1)
           }
         }
+        .modifier(TitleGround(color: titleGround))
         .frame(maxWidth: 232)
       }
       .buttonStyle(.plain)
@@ -966,7 +991,7 @@ struct ArtifactViewer: View {
         } lead: {
           MenuIcon(.history)
         }
-        exports(summary)
+        if model.shown?.kind != .unknownType { exports(summary) }
         MenuRule()
         MenuButton(title: Text("Rename…")) {
           closeMenu()
@@ -976,21 +1001,22 @@ struct ArtifactViewer: View {
         }
         if host.summaries[summary.sessionId] != nil {
           MenuButton(title: Text("Open its session")) {
-            closeMenu()
-            openSession = SessionRef(hostId: host.id, sessionId: summary.sessionId)
+            jumpToSession(SessionRef(hostId: host.id, sessionId: summary.sessionId))
           } lead: {
             MenuIcon(.chat)
           }
         }
-        MenuButton(title: Text("Reload")) {
-          closeMenu()
-          if model.shown?.kind == .page || model.canvas != nil {
-            model.reload()
-          } else {
-            Task { await model.retry() }
+        if model.shown?.kind != .unknownType {
+          MenuButton(title: Text("Reload")) {
+            closeMenu()
+            if model.shown?.kind == .page || model.canvas != nil {
+              model.reload()
+            } else {
+              Task { await model.retry() }
+            }
+          } lead: {
+            MenuIcon(.refresh)
           }
-        } lead: {
-          MenuIcon(.refresh)
         }
         MenuRule()
         MenuButton(title: Text("Move to Recently deleted"), tint: Palette.dangerStrong) {
@@ -1085,7 +1111,7 @@ struct ArtifactViewer: View {
   private var topBars: some View {
     VStack(spacing: isLandscape ? 4 : 8) {
       if model.inTrash, let deletedAt = model.summary?.deletedAt {
-        let days = Artifacts.daysLeft(deletedAt: deletedAt, now: Date.now.timeIntervalSince1970 * 1000)
+        let days = Artifacts.daysLeft(deletedAt: deletedAt, now: host.clock.hostMs())
         StatusCapsule(lead: Text("In Recently deleted · \(days) days left"), action: Text("Restore")) {
           Task { await model.undelete() }
         }
@@ -1126,6 +1152,7 @@ struct ArtifactViewer: View {
   }
 
   /// iPhone 右上角快捷横竖屏切换按钮，系统开启竖排锁定时也能一键横屏预览宽稿。
+  /// A sheet has it at the end of its formula bar instead, which lies in the same corner.
   private var rotationButton: some View {
     Button {
       OrientationLock.toggleOrientation()
@@ -1239,11 +1266,28 @@ struct ArtifactViewer: View {
     return parts.joined(separator: " · ")
   }
 
+  /// Routes session jumps through the single root NavigationStack path instead of a nested
+  /// `.navigationDestination(item:)` modifier, closing any open overlay or drawer first so iOS 18
+  /// navigation transitions never wedge on concurrent presentation state changes.
+  private func jumpToSession(_ ref: SessionRef) {
+    menuOpen = false
+    let hasBack = !isSplitRoot
+    if sheet != nil {
+      sheet = nil
+      Task { @MainActor in
+        try? await Task.kettuSleep(for: .milliseconds(50))
+        app.openSessionFromArtifact(hostId: ref.hostId, sessionId: ref.sessionId, hasBackButton: hasBack)
+      }
+    } else {
+      app.openSessionFromArtifact(hostId: ref.hostId, sessionId: ref.sessionId, hasBackButton: hasBack)
+    }
+  }
+
   /// The agent changing it now, as an ink name tag; it opens the agent's session.
   private func writingTag(_ active: ArtifactSession) -> some View {
     let summary = host.summaries[active.sessionId]
     return Button {
-      openSession = SessionRef(hostId: host.id, sessionId: active.sessionId)
+      jumpToSession(SessionRef(hostId: host.id, sessionId: active.sessionId))
     } label: {
       HStack(spacing: 5) {
         if let agentId = summary?.agentId {
@@ -1569,6 +1613,15 @@ private struct StatusCapsule: View {
   }
 }
 
+extension UIColor {
+  /// Whether light words are the ones to read on it.
+  fileprivate var isDark: Bool {
+    var white: CGFloat = 1
+    getWhite(&white, alpha: nil)
+    return white < 0.5
+  }
+}
+
 /// A single page filling the screen, live and interactive.
 struct ArtifactPage: UIViewRepresentable {
   let configuration: WKWebViewConfiguration
@@ -1578,6 +1631,8 @@ struct ArtifactPage: UIViewRepresentable {
   let onStopped: () -> Void
   /// How far the page moved down since the last call; up is negative.
   var onScroll: ((CGFloat) -> Void)?
+  /// The page's own color, once it draws and whenever it changes.
+  var onColor: ((UIColor) -> Void)?
   /// The open comments' pins, while the comments show.
   var pins: [CommentPinPlace] = []
   /// The mark the page's elements were served with.
@@ -1590,7 +1645,11 @@ struct ArtifactPage: UIViewRepresentable {
     // The app's ground until the page draws, so a dark viewer does not flash white while it loads.
     view.isOpaque = false
     view.backgroundColor = UIColor(Palette.app)
+    if #available(iOS 26.0, *) { view.scrollView.topEdgeEffect.style = .soft }
     let guardian = context.coordinator
+    guardian.coloring = view.observe(\.underPageBackgroundColor) { view, _ in
+      MainActor.assumeIsolated { if let color = view.underPageBackgroundColor { guardian.onColor?(color) } }
+    }
     var last: CGFloat = 0
     guardian.scrolling = view.scrollView.observe(\.contentOffset, options: [.new]) { scrollView, _ in
       let y = scrollView.contentOffset.y
@@ -1608,6 +1667,7 @@ struct ArtifactPage: UIViewRepresentable {
     context.coordinator.onBlocked = onBlocked
     context.coordinator.onStopped = onStopped
     context.coordinator.onScroll = onScroll
+    context.coordinator.onColor = onColor
     context.coordinator.pinMark = mark
     if context.coordinator.home != url { load(view, context.coordinator) }
     let style: UIUserInterfaceStyle = context.environment.colorScheme == .dark ? .dark : .light
@@ -1616,6 +1676,21 @@ struct ArtifactPage: UIViewRepresentable {
       context.coordinator.pinStyle = style
       context.coordinator.showPins(view)
     }
+  }
+
+  static func dismantleUIView(_ view: WKWebView, coordinator: ArtifactWebGuard) {
+    coordinator.coloring?.invalidate()
+    coordinator.coloring = nil
+    coordinator.scrolling?.invalidate()
+    coordinator.scrolling = nil
+    coordinator.onBlocked = nil
+    coordinator.onStopped = nil
+    coordinator.onScroll = nil
+    coordinator.onColor = nil
+    coordinator.onLoaded = nil
+    view.navigationDelegate = nil
+    view.uiDelegate = nil
+    view.stopLoading()
   }
 
   private func load(_ view: WKWebView, _ guardian: ArtifactWebGuard) {

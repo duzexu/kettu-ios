@@ -180,7 +180,11 @@ struct TaskListRow: View {
         DeskChevron()
       }
     case .running:
-      TimelineView(.periodic(from: .now, by: 30)) { context in DeskChevron(value: line.ran(context.date)) }
+      TimelineView(.periodic(from: .now, by: 30)) { context in
+        observingReads {
+          DeskChevron(value: line.ran(line.host.clock.hostTime(context.date)))
+        }
+      }
     case .stopped:
       Button("Continue") { line.carryOn(app) }.buttonStyle(.secondary(.small)).fixedSize()
     case .finished:

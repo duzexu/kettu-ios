@@ -36,6 +36,8 @@ struct LiveShown {
     host = content.flatMap { content in
       AppGroup.container.flatMap { AppGroupFile.pushHosts(in: $0).read()?.host(content.host) }
     }
+    // The host sealed its own time; the app's own cards, above, have this device's already.
+    shown.facts.turnStartedAt = shown.facts.turnStartedAt.map { host?.local($0) ?? $0 }
     localPlatform = nil
     url = Self.link(shown, appId: host?.appId, isStale: isStale)
   }
@@ -80,20 +82,15 @@ struct LiveShown {
   }
 
   /// What to draw: a state that is out of date, empty or cannot be opened says that the computer
-  /// went quiet, so nothing blank ever stays up.
+  /// went quiet, except an expired confirmation which stays `.feedback` instead of claiming half an
+  /// hour without news.
   var effectiveKind: LiveActivityShown.Kind {
-    if isStale {
-      return .paused
-    }
-    switch shown.kind {
-    case .requests:
-      guard let count = shown.count, count > 0 else { return .paused }
-      return .requests
-    case .unavailable, .paused:
-      return .paused
-    case .error, .running, .ended, .limit, .feedback:
-      return shown.kind
-    }
+    shown.resolvedKind(isStale: isStale)
+  }
+
+  /// How many requests still wait once a confirmation expires without a follow-up push.
+  var staleWaitingCount: Int? {
+    shown.staleWaitingCount(isStale: isStale)
   }
 
   /// Whether the state says only that something waits: the user keeps details off the Lock Screen.
@@ -102,7 +99,7 @@ struct LiveShown {
     switch effectiveKind {
     case .requests: return shown.text == nil && shown.title == nil
     case .running, .error, .ended: return shown.title == nil && shown.text == nil && shown.facts.agentId == nil
-    case .limit, .feedback, .paused, .unavailable: return false
+    case .background, .limit, .feedback, .paused, .unavailable: return false
     }
   }
 
@@ -126,30 +123,37 @@ struct LiveShown {
 
   /// What it asks, in words: the agent's, the question, or what kind of thing it wants to do.
   var heading: String {
-    if let ask = shown.facts.ask { return ask }
-    guard let text = shown.text else { return shown.title ?? String(localized: "Waiting for you") }
-    switch shown.facts.actionKind {
-    case "question", "review": return text
-    case "edit": return String(localized: "Change a file")
-    case "execute": return String(localized: "Run a command")
-    default: return text
-    }
+    shown.requestHeading(
+      runCommand: String(localized: "Run a command"),
+      changeFile: String(localized: "Change a file"),
+      waitingForYou: String(localized: "Waiting for you"))
   }
 
   /// The line under the heading is a command or a file, not the agent's words.
-  var isCode: Bool { ["execute", "edit"].contains(shown.facts.actionKind) }
+  var isCode: Bool { shown.isCodeRequest }
 
   /// A question whose answers take the room the folder and the computer have elsewhere.
-  var hasOptions: Bool { shown.facts.quickOptions?.target == .question && shown.answer != nil }
+  var hasOptions: Bool { shown.hasQuestionOptions }
 
   /// The command or the file under the heading.
-  var command: String? {
-    guard let text = shown.text, text != heading else { return nil }
-    for lead in ["Run ", "Edit "] where text.hasPrefix(lead) { return String(text.dropFirst(lead.count)) }
-    return text
+  var command: String? { shown.requestCommand(heading: heading) }
+
+  /// Layout fit for a command or file path in either the expanded Dynamic Island or the Lock Screen card.
+  func commandFit(inIsland: Bool) -> AskedSubject.CardCommandFit {
+    shown.commandFit(heading: heading, inIsland: inIsland)
   }
 
-  var isDestructive: Bool { shown.facts.risk == .destructive }
+  /// Whether all of a command or file path is drawn at a readable size, so Allow may be offered.
+  func isShownWhole(inIsland: Bool) -> Bool {
+    shown.isShownWhole(heading: heading, inIsland: inIsland)
+  }
+
+  /// Primary action offered beside Deny on the Lock Screen card or expanded Dynamic Island.
+  func primaryAction(inIsland: Bool) -> LiveActivityPrimaryAction {
+    shown.primaryAction(heading: heading, inIsland: inIsland)
+  }
+
+  var isDestructive: Bool { shown.isDestructiveRequest }
 
   /// What to know before allowing.
   var caution: String? {
@@ -175,6 +179,7 @@ struct LiveCard: View {
       case .requests: request
       case .error: failed
       case .running: running
+      case .background: background
       case .ended: ended
       case .limit: limit
       case .feedback: answered
@@ -196,16 +201,13 @@ struct LiveCard: View {
         WaitMark()
       }
     } else if let bot {
-      LiveWho(
-        title: Text(verbatim: shown.heading),
-        line: shown.command.map { Text(verbatim: $0) } ?? Text(verbatim: bot.face.name)
-      ) {
-        FaceView(key: bot.key, mood: .needs, size: 58)
+      // A command takes a line of its own under a smaller face, within the system's 160 points.
+      LiveWho(title: Text(verbatim: shown.heading), line: Text(verbatim: bot.face.name)) {
+        FaceView(key: bot.key, mood: .needs, size: shown.command == nil ? 58 : 42)
       } end: {
         NeedCount(count: count)
       }
-      place.padding(.top, 5)
-      LiveAnswers.Buttons(shown: shown).padding(.top, 10)
+      asked
     } else {
       // With nothing said about the request the title stands below, so the agent's name stands here.
       LiveHead(
@@ -218,22 +220,28 @@ struct LiveCard: View {
         facts.actionKind == "question" && facts.quickOptions == nil ? 2 : 1
       )
       .padding(.top, 7)
-      if let command = shown.command {
-        HStack(spacing: 8) {
-          CodeLine(text: command, isCode: shown.isCode)
-          CardLineCounts(added: facts.diffAdded, removed: facts.diffRemoved)
-        }
-        .padding(.top, 1)
-      }
-      if let caution = shown.caution {
-        Text(verbatim: caution).font(.system(size: 13, weight: .medium)).lineLimit(1)
-          .foregroundStyle(shown.isDestructive ? inks.danger : inks.caution)
-          .padding(.top, 1)
-      } else if !shown.hasOptions {
-        place.padding(.top, 3)
-      }
-      LiveAnswers.Buttons(shown: shown).padding(.top, 10)
+      asked
     }
+  }
+
+  /// What a request would do, what to know before allowing it, and its answers.
+  @ViewBuilder private var asked: some View {
+    if let command = shown.command {
+      let fit = shown.commandFit(inIsland: false)
+      HStack(spacing: 8) {
+        CodeLine(text: command, isCode: shown.isCode, maxLines: 1, fitsWhole: fit.fitsWhole)
+        CardLineCounts(added: shown.shown.facts.diffAdded, removed: shown.shown.facts.diffRemoved)
+      }
+      .padding(.top, 1)
+    }
+    if let caution = shown.caution {
+      Text(verbatim: caution).font(.system(size: 13, weight: .medium)).lineLimit(1)
+        .foregroundStyle(shown.isDestructive ? inks.danger : inks.caution)
+        .padding(.top, 1)
+    } else if !shown.hasOptions {
+      place.padding(.top, 3)
+    }
+    LiveAnswers.Buttons(shown: shown).padding(.top, 10)
   }
 
   private var place: some View {
@@ -246,23 +254,65 @@ struct LiveCard: View {
   }
 
   @ViewBuilder private var answered: some View {
-    let denied = shown.shown.feedbackTone == "deny"
-    HStack(spacing: 8) {
-      Image(icon: denied ? .close : .checkCircle).font(.system(size: 17, weight: .semibold))
-      Text(verbatim: shown.shown.title ?? "").font(.system(size: 14, weight: .semibold))
-      Spacer(minLength: 0)
-      if let pill = shown.shown.facts.feedbackPill {
-        Text(verbatim: pill).font(.system(size: 13)).foregroundStyle(inks.third)
+    if let waiting = shown.staleWaitingCount {
+      VStack(alignment: .leading, spacing: 10) {
+        LiveWho(
+          title: Text("\(waiting) need you"),
+          line: shown.shown.hostName.flatMap { $0.isEmpty ? nil : Text(verbatim: $0) }
+        ) {
+          FoxMark(size: 38)
+        } end: {
+          WaitMark()
+        }
+        HStack(spacing: 8) {
+          if #available(iOS 17.0, *) {
+            Button(intent: DismissActivityIntent()) { CardButtonLabel("Close", role: .plain) }.buttonStyle(.plain)
+          }
+          Link(destination: CardLink.home) { CardButtonLabel("Open Kettu", role: .open) }
+        }
       }
-    }
-    .foregroundStyle(denied ? inks.danger : inks.allowInk)
-    .frame(height: 20)
-    if let text = shown.shown.text {
-      Text(verbatim: text).font(.system(size: 13, design: .monospaced)).tracking(-0.25).foregroundStyle(inks.second)
-        .lineLimit(1).padding(.top, 7)
-    }
-    if let note = shown.shown.facts.feedbackSubnote {
-      Text(verbatim: note).liveNote().padding(.top, 3)
+    } else {
+      let tone = shown.shown.resolvedFeedbackTone
+      let headingColor: Color =
+        switch tone {
+        case .deny: inks.danger
+        case .allow, .option: inks.allowInk
+        case .sending, .gone: inks.second
+        }
+      HStack(spacing: 8) {
+        switch tone {
+        case .sending:
+          StillDots(size: 14)
+        case .gone:
+          Image(icon: .info).font(.system(size: 17, weight: .semibold))
+        case .deny:
+          Image(icon: .close).font(.system(size: 17, weight: .semibold))
+        case .allow, .option:
+          Image(icon: .checkCircle).font(.system(size: 17, weight: .semibold))
+        }
+        Text(verbatim: shown.shown.title ?? "").font(.system(size: 14, weight: .semibold)).lineLimit(2)
+        Spacer(minLength: 0)
+        if !shown.isStale, let pill = shown.shown.facts.feedbackPill {
+          Text(verbatim: pill).font(.system(size: 13)).foregroundStyle(inks.third)
+        }
+      }
+      .foregroundStyle(headingColor)
+      .frame(minHeight: 20)
+      if let text = shown.shown.text {
+        Text(verbatim: text).font(.system(size: 13, design: .monospaced)).tracking(-0.25).foregroundStyle(inks.second)
+          .lineLimit(1).padding(.top, 7)
+      } else if let hostName = shown.shown.hostName, !hostName.isEmpty {
+        Text(verbatim: hostName).liveNote().lineLimit(1).padding(.top, 7)
+      }
+      if !shown.isStale, let note = shown.shown.facts.feedbackSubnote {
+        Text(verbatim: note).liveNote().padding(.top, 3)
+      }
+      if #available(iOS 17.0, *), shown.isStale {
+        HStack(spacing: 8) {
+          Button(intent: DismissActivityIntent()) { CardButtonLabel("Close", role: .plain) }.buttonStyle(.plain)
+        }
+        .padding(.top, 10)
+      }
     }
   }
 
@@ -314,6 +364,34 @@ struct LiveCard: View {
       }
       .liveNote()
       .padding(.top, 3)
+    }
+  }
+
+  /// It replied, and what it left running goes on: not done, and not at work either.
+  @ViewBuilder private var background: some View {
+    let facts = shown.shown.facts
+    let words = BackgroundWords.replied(tasks: facts.backgroundTasks)
+    if shown.isHidden {
+      LiveWho(title: Text(verbatim: "Kettu"), line: Text(verbatim: words), lines: 2) {
+        FoxMark(size: 38)
+      } end: {
+        BackgroundDots()
+      }
+    } else if let bot {
+      LiveWho(title: Text(verbatim: bot.face.name), line: Text(verbatim: words), lines: 2) {
+        FaceView(key: bot.key, mood: .idle, size: 58)
+      } end: {
+        BackgroundDots()
+      }
+    } else {
+      LiveHead(agentId: facts.agentId, title: shown.shown.title ?? String(localized: "A session")) {
+        BackgroundDots()
+      }
+      Text(verbatim: words).liveTitle().lineLimit(2).padding(.top, 7)
+      if let text = shown.shown.text {
+        Text(verbatim: text).font(.system(size: 14)).foregroundStyle(inks.second).lineLimit(1).padding(.top, 1)
+      }
+      place.padding(.top, 3)
     }
   }
 
@@ -427,14 +505,19 @@ private struct LiveNote: ViewModifier {
 private struct CodeLine: View {
   let text: String
   let isCode: Bool
+  var maxLines: Int = 1
+  var fitsWhole: Bool = false
   @Environment(\.inks) private var inks
 
   var body: some View {
     Text(verbatim: text)
-      .font(.system(size: 13, design: isCode ? .monospaced : .default))
-      .tracking(isCode ? -0.25 : 0)
+      .font(.system(size: AskedSubject.CardCommandFit.fontSize, design: isCode ? .monospaced : .default))
+      .tracking(isCode ? AskedSubject.CardCommandFit.tracking : 0)
       .foregroundStyle(inks.second)
-      .lineLimit(1)
+      .lineLimit(isCode ? (fitsWhole ? maxLines : 1) : 1)
+      // A command short enough to allow from here stays readable (at least 11pt), never shrinking to ~8pt.
+      .minimumScaleFactor(isCode && fitsWhole ? AskedSubject.CardCommandFit.minScaleFactor : 1)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -586,23 +669,27 @@ extension LiveAnswers {
             more: max(0, quick.total - quick.items.count),
             notice: answer, url: url, height: height - 4, inIsland: inIsland)
         } else {
+          let primary = shown.primaryAction(inIsland: inIsland)
           HStack(spacing: 8) {
             if answer.deny != nil {
               Button(intent: DenyRequestIntent(answer)) {
                 CardButtonLabel("Deny", icon: .close, role: .deny, height: height)
               }
             }
-            if answer.allow != nil {
+            switch primary {
+            case .allowOnce:
               Button(intent: AllowRequestIntent(answer)) {
                 CardButtonLabel("Allow once", icon: .check, role: .allow, height: height)
               }
-            } else if let url = shown.url {
-              Link(destination: url) {
-                if facts.requireFaceIDToAllow {
+            case .allowOnceWithFaceID:
+              if let url = shown.url {
+                Link(destination: url) {
                   CardButtonLabel("Allow once", icon: .face, role: .allow, height: height)
-                } else {
-                  open
                 }
+              }
+            case .open:
+              if let url = shown.url {
+                Link(destination: url) { open }
               }
             }
           }
@@ -646,7 +733,7 @@ struct IslandWho: View {
     if shown.effectiveKind == .limit {
       ShareRing(share: 1, color: Palette.limitBad, size: size, width: 2.6)
     } else if !opened && (shown.shown.count ?? 1) > 1 || shown.manyRunning != nil || shown.isHidden
-      || shown.effectiveKind == .paused
+      || shown.effectiveKind == .paused || shown.staleWaitingCount != nil
     {
       FoxMark(size: size)
     } else if let id = shown.shown.sessionId, let bot = faces.index.face(forSession: id) {
@@ -687,25 +774,50 @@ struct IslandHow: View {
         } else {
           IslandDots(size: 14)
         }
+      case .background: BackgroundDots(size: 16)
       case .ended: Image(icon: .check).font(.system(size: 17, weight: .bold)).foregroundStyle(inks.done)
       case .error: Image(icon: .alert).font(.system(size: 16, weight: .semibold)).foregroundStyle(inks.danger)
       case .feedback:
-        let denied = shown.shown.feedbackTone == "deny"
-        Image(icon: denied ? .close : .check).font(.system(size: 17, weight: .bold))
-          .foregroundStyle(denied ? inks.danger : inks.done)
+        if let waiting = shown.staleWaitingCount {
+          if waiting > 1 {
+            IslandCount(count: waiting) { WaitMark() }.foregroundStyle(inks.hot)
+          } else {
+            WaitMark()
+          }
+        } else {
+          switch shown.shown.resolvedFeedbackTone {
+          case .sending:
+            IslandDots(size: 14)
+          case .gone:
+            Image(icon: .info).font(.system(size: 16, weight: .semibold)).foregroundStyle(inks.second)
+          case .deny:
+            Image(icon: .close).font(.system(size: 17, weight: .bold)).foregroundStyle(inks.danger)
+          case .allow, .option:
+            Image(icon: .check).font(.system(size: 17, weight: .bold)).foregroundStyle(inks.done)
+          }
+        }
       case .limit:
         if let at = shown.shown.facts.resetsAt, at > .now {
           if at.timeIntervalSinceNow < 3600 {
-            IslandWidth { isNarrow in
-              if isNarrow {
+            let range = Date.now...at
+            IslandWidth(count: 3, skipFirstWhenNarrow: true) { index in
+              if index == 0 {
+                LiveInterval(range: range, countsDown: true, showsHours: false).monospacedDigit()
+                  .multilineTextAlignment(.trailing).frame(maxWidth: 44, alignment: .trailing)
+              } else if index == 1 {
                 Text(verbatim: "\(Int((at.timeIntervalSinceNow / 60).rounded(.up)))m").monospacedDigit().fixedSize()
               } else {
-                LiveInterval(range: Date.now...at, countsDown: true, showsHours: false).monospacedDigit()
-                  .multilineTextAlignment(.trailing).frame(maxWidth: 44, alignment: .trailing)
+                Image(icon: .timer).font(.system(size: 16, weight: .semibold))
               }
             }
           } else {
-            Text(verbatim: LiveTime.brief(until: at)).monospacedDigit().fixedSize()
+            IslandWidth(count: 2) { index in
+              if index == 0 {
+                Text(verbatim: LiveTime.brief(until: at)).monospacedDigit().fixedSize()
+              } else {
+                Image(icon: .timer).font(.system(size: 16, weight: .semibold))
+              }
+            }
           }
         } else {
           Image(icon: .timer).font(.system(size: 16, weight: .semibold))
@@ -727,28 +839,83 @@ extension LiveTime {
   }
 }
 
-/// Tells its content whether the closed island is narrow, as the upright one of iPhone Duo, which
-/// has room for about 35 points: four digits of a clock are cut off there.
+/// Draws the first of its views that the closed island has room for, widest first, so none is cut
+/// off: the upright island of iPhone Duo has about 35 points. Where iOS says that the island is
+/// narrow the content leaves out what is known to be too wide; the measuring stands for where iOS
+/// does not say so.
 struct IslandWidth<Content: View>: View {
-  @ViewBuilder let content: (_ isNarrow: Bool) -> Content
+  let count: Int
+  var skipFirstWhenNarrow = false
+  @ViewBuilder let content: (_ index: Int) -> Content
 
   var body: some View {
     #if compiler(>=6.4)
-      if #available(iOS 27.0, *) { Reader(content: content) } else { content(false) }
+      if #available(iOS 27.0, *) { Reader(choices: self) } else { measured }
     #else
-      content(false)
+      measured
     #endif
   }
 
   #if compiler(>=6.4)
     @available(iOS 27.0, *)
     private struct Reader: View {
-      let content: (Bool) -> Content
+      let choices: IslandWidth
       @Environment(\.isDynamicIslandLimitedInWidth) private var isNarrow
 
-      var body: some View { content(isNarrow) }
+      var body: some View { choices.fitted(isNarrow: isNarrow) }
     }
   #endif
+
+  @ViewBuilder private var measured: some View {
+    if #available(iOS 16.0, *) {
+      fitted(isNarrow: false)
+    } else {
+      // App previews on iOS 15 have a real width but no island environment.
+      // Measure the same labels without starting another clock or flipbook.
+      LegacyHorizontalChoices(count: count - 1) { index in
+        content(index).environment(\.measuringIsland, true).environment(\.islandMotion, .still)
+      } content: { index in
+        content(index ?? (count - 1))
+      }
+    }
+  }
+
+  @available(iOS 16.0, *)
+  private func fitted(isNarrow: Bool) -> some View {
+    IslandSlot {
+      ViewThatFits(in: .horizontal) {
+        if !isNarrow || !skipFirstWhenNarrow { content(0) }
+        if count == 3 { content(1) }
+        content(count - 1)
+      }
+    }
+  }
+}
+
+private extension EnvironmentValues {
+  @Entry var measuringIsland = false
+}
+
+/// The island first asks for the least width its content can take, which would get the narrowest
+/// view and a slot of that size. Less than any slot is answered with the widest view instead; a
+/// real slot goes on to the content as it is.
+@available(iOS 16.0, *)
+private struct IslandSlot: Layout {
+  private static let leastSlot: CGFloat = 16
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    subviews.first?.sizeThatFits(asked(proposal)) ?? .zero
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(
+      at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(bounds.size))
+  }
+
+  private func asked(_ proposal: ProposedViewSize) -> ProposedViewSize {
+    guard let width = proposal.width, width < Self.leastSlot else { return proposal }
+    return ProposedViewSize(width: nil, height: proposal.height)
+  }
 }
 
 /// How long one session has worked, or that it works where a clock has no room.
@@ -757,13 +924,18 @@ private struct IslandClock: View {
   @Environment(\.inks) private var inks
 
   var body: some View {
-    IslandWidth { isNarrow in
-      if isNarrow { IslandDots(size: 14) } else { LiveClock(since: since).foregroundStyle(inks.hot) }
+    IslandWidth(count: 2, skipFirstWhenNarrow: true) { index in
+      if index == 0 {
+        LiveClock(since: since).foregroundStyle(inks.hot)
+      } else {
+        IslandDots(size: 14)
+      }
     }
   }
 }
 
-/// A mark and a number where there is room for both, the number alone where there is not.
+/// A mark and a number where there is room for both, the mark alone where there is not, and at the
+/// least a dot.
 struct IslandCount<Mark: View>: View {
   let text: String
   private let markLast: Bool
@@ -782,15 +954,21 @@ struct IslandCount<Mark: View>: View {
   }
 
   var body: some View {
-    // The island asks for the least width first, so nothing here may give way to fit it.
-    IslandWidth { isNarrow in
-      HStack(spacing: 5) {
-        if markLast { number }
-        if !isNarrow || text.count == 1 { mark }
-        if !markLast { number }
+    IslandWidth(count: 3, skipFirstWhenNarrow: text.count != 1) { index in
+      if index == 0 {
+        HStack(spacing: 5) {
+          if markLast { number }
+          mark
+          if !markLast { number }
+        }
+      } else if index == 1 {
+        mark
+      } else {
+        Circle().frame(width: 8, height: 8).accessibilityHidden(true)
       }
-      .fixedSize()
     }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: text))
   }
 
   private var number: some View {
@@ -815,6 +993,12 @@ struct IslandMinimal: View {
       }
     } else if shown.effectiveKind == .limit {
       ShareRing(share: 1, color: Palette.limitBad, size: 20, width: 2.6)
+    } else if let waiting = shown.staleWaitingCount {
+      if waiting > 1 {
+        Text(waiting, format: .number).font(.system(size: 14, weight: .semibold)).foregroundStyle(inks.hot)
+      } else {
+        WaitMark()
+      }
     } else if shown.manyRunning != nil {
       IslandDots(size: 16)
     } else if shown.effectiveKind == .running, let plan = shown.shown.facts.plan {
@@ -846,9 +1030,15 @@ struct IslandCorner: View {
         case .ended:
           Image(icon: .check).font(.system(size: 15, weight: .bold)).foregroundStyle(inks.done)
           Text("Done").foregroundStyle(inks.done)
+        case .feedback:
+          if let waiting = shown.staleWaitingCount {
+            NeedCount(count: waiting)
+          } else {
+            IslandHow(shown: shown)
+          }
         default: IslandHow(shown: shown)
         }
-      } else if shown.manyRunning != nil {
+      } else if shown.manyRunning != nil || shown.staleWaitingCount != nil {
         FoxMark(size: 21)
         Text(verbatim: "Kettu")
       } else if let id = shown.shown.sessionId, let bot = faces.index.face(forSession: id) {
@@ -928,8 +1118,11 @@ struct IslandBody: View {
           Text("Unlock to see them").liveNote()
         } else {
           // The system shows 160 points: where it runs stands beside the heading, and only what to
-          // know before allowing takes a line of its own, over lower buttons.
+          // know before allowing takes a line of its own, over lower buttons. Without a caution, a
+          // readable command may use two lines over the same lower buttons.
           let caution = shown.hasOptions ? nil : shown.caution
+          let fit = shown.commandFit(inIsland: true)
+          let compactButtons = caution != nil || (fit.fitsWhole && fit.lines > 1)
           HStack(spacing: 10) {
             Text(verbatim: shown.heading).liveTitle().lineLimit(1).layoutPriority(1)
             if !shown.hasOptions && caution == nil {
@@ -938,7 +1131,7 @@ struct IslandBody: View {
             }
           }
           if let command = shown.command {
-            CodeLine(text: command, isCode: shown.isCode)
+            CodeLine(text: command, isCode: shown.isCode, maxLines: caution == nil ? 2 : 1, fitsWhole: fit.fitsWhole)
           }
           if let caution {
             HStack(spacing: 8) {
@@ -949,8 +1142,8 @@ struct IslandBody: View {
             }
             .padding(.top, 2)
           }
-          LiveAnswers.Buttons(shown: shown, height: caution == nil ? 36 : 32, inIsland: true)
-            .padding(.top, caution == nil && !shown.hasOptions ? 10 : 8)
+          LiveAnswers.Buttons(shown: shown, height: compactButtons ? 32 : 36, inIsland: true)
+            .padding(.top, compactButtons || shown.hasOptions ? 8 : 10)
         }
       case .running:
         // A Bot is named above it, and what it does says more than the name of its chat.
@@ -965,6 +1158,11 @@ struct IslandBody: View {
         PlanLine(
           line: facts.plan?.current ?? shown.shown.text, done: facts.plan?.done, total: facts.plan?.total,
           isNote: !isNamed)
+      case .background:
+        Text(verbatim: BackgroundWords.replied(tasks: facts.backgroundTasks)).liveTitle().lineLimit(2)
+        if !shown.isHidden {
+          (shown.shown.text ?? shown.shown.title).map { Text(verbatim: $0) }?.liveNote().lineLimit(1)
+        }
       case .ended:
         let bot = shown.shown.sessionId.flatMap { faces.index.face(forSession: $0) }
         (shown.shown.text ?? shown.shown.title).map { Text(verbatim: $0) }?.font(.system(size: 15))
@@ -981,8 +1179,18 @@ struct IslandBody: View {
           Text("Back at \(PlanLimit.moment(at.timeIntervalSince1970 * 1000, now: .now))").liveNote()
         }
       case .feedback:
-        Text(verbatim: shown.shown.title ?? "").liveTitle().lineLimit(1)
-        if let text = shown.shown.text { Text(verbatim: text).liveNote().lineLimit(1) }
+        if let waiting = shown.staleWaitingCount {
+          Text("\(waiting) need you").liveTitle().lineLimit(1)
+          if let host = shown.shown.hostName, !host.isEmpty { Text(verbatim: host).liveNote().lineLimit(1) }
+        } else {
+          Text(verbatim: shown.shown.title ?? "").liveTitle()
+            .lineLimit(shown.shown.resolvedFeedbackTone == .gone ? 2 : 1)
+          if let text = shown.shown.text {
+            Text(verbatim: text).liveNote().lineLimit(1)
+          } else if let host = shown.shown.hostName, !host.isEmpty {
+            Text(verbatim: host).liveNote().lineLimit(1)
+          }
+        }
       case .paused, .unavailable:
         Text("\(shown.shown.hostName ?? String(localized: "Your computer")) went quiet").liveTitle().lineLimit(1)
         Text("Nothing heard for half an hour").liveNote()
@@ -991,6 +1199,31 @@ struct IslandBody: View {
     .frame(maxWidth: .infinity, minHeight: IslandRoom.leastBody, alignment: .leading)
     .foregroundStyle(inks.ink)
     .dynamicTypeSize(.large)
+  }
+}
+
+// MARK: Background tasks
+
+enum BackgroundWords {
+  /// What stands where "Done" would, while tasks the reply left still run.
+  static func replied(tasks: Int?) -> String {
+    tasks.map { String(localized: "Replied, \($0) background tasks still running") }
+      ?? String(localized: "Replied, still waiting on background tasks")
+  }
+}
+
+/// Three gray dots in a row: work goes on that is not the agent's own.
+struct BackgroundDots: View {
+  var size: CGFloat = 15
+  @Environment(\.inks) private var inks
+
+  var body: some View {
+    HStack(spacing: size * 0.14) {
+      ForEach(0..<3, id: \.self) { _ in Circle().frame(width: size * 0.24, height: size * 0.24) }
+    }
+    .frame(width: size, height: size)
+    .foregroundStyle(inks.second)
+    .accessibilityHidden(true)
   }
 }
 
@@ -1023,6 +1256,7 @@ struct FollowCard: View {
     } end: {
       if state.phase == .working { LiveClock(since: state.since, size: 13).foregroundStyle(inks.third) }
       if state.phase == .needsYou { WaitMark() }
+      if state.phase == .background { BackgroundDots() }
     }
     if state.phase != .done { FollowLines(lines: Array(state.lines.prefix(2))).padding(.top, 4) }
   }
@@ -1036,6 +1270,7 @@ struct FollowCard: View {
       case .done: Image(icon: .checkCircle).font(.system(size: 18, weight: .semibold)).foregroundStyle(inks.done)
       case .needsYou: NeedCount(count: max(1, state.count))
       case .working: Text("\(state.count) working").liveNote()
+      case .background: BackgroundDots()
       default: EmptyView()
       }
     }
@@ -1063,6 +1298,7 @@ struct FollowCard: View {
       switch state.phase {
       case .working: LiveClock(since: state.since)
       case .needsYou: WaitMark()
+      case .background: BackgroundDots()
       case .failed: Image(icon: .alert).font(.system(size: 16, weight: .medium)).foregroundStyle(inks.danger)
       default: EmptyView()
       }
@@ -1096,7 +1332,7 @@ extension FollowState {
     case .working: .working
     case .needsYou, .failed: .needs
     case .done: .done
-    case .resting, .quiet: .idle
+    case .background, .resting, .quiet: .idle
     }
   }
 
@@ -1106,6 +1342,7 @@ extension FollowState {
     switch phase {
     case .working: return count > 1 ? Text("Working on \(count)") : Text("Working")
     case .needsYou: return Text("Needs you")
+    case .background: return Text(verbatim: BackgroundWords.replied(tasks: count > 0 ? count : nil))
     case .done: return Text("Done")
     case .failed: return Text("It stopped")
     case .resting: return Text("Nothing running")
@@ -1195,7 +1432,13 @@ struct FollowHow: View {
         }
       case .working:
         if let steps = state.steps, !steps.isEmpty {
-          Text(verbatim: "\(min(steps.count { $0 == .done } + 1, steps.count))/\(steps.count)")
+          IslandWidth(count: 2) { index in
+            if index == 0 {
+              Text(verbatim: "\(min(steps.count { $0 == .done } + 1, steps.count))/\(steps.count)").fixedSize()
+            } else {
+              StepsRing(states: steps, size: 16)
+            }
+          }
         } else if let done = state.done, let total = state.total, total > 0 {
           IslandCount(text: "\(min(done + 1, total))/\(total)") { PlanRing(done: done, total: total) }
         } else if state.count > 1 {
@@ -1205,6 +1448,7 @@ struct FollowHow: View {
         } else {
           IslandDots(size: 14)
         }
+      case .background: BackgroundDots(size: 16)
       case .done: Image(icon: .check).font(.system(size: 17, weight: .bold)).foregroundStyle(inks.done)
       case .failed: Image(icon: .alert).font(.system(size: 16, weight: .semibold)).foregroundStyle(inks.danger)
       case .resting: Image(icon: .pause).font(.system(size: 14, weight: .semibold)).foregroundStyle(inks.third)
@@ -1293,20 +1537,23 @@ private struct LiveInterval: View {
   let range: ClosedRange<Date>
   let countsDown: Bool
   var showsHours = true
+  @Environment(\.measuringIsland) private var measuringIsland
 
   var body: some View {
     if #available(iOS 16.0, *) {
       Text(timerInterval: range, countsDown: countsDown, showsHours: showsHours)
+    } else if measuringIsland {
+      Text(verbatim: clock(at: .now))
     } else {
       TimelineView(.periodic(from: .now, by: 1)) { tick in
-        let now = min(range.upperBound, max(range.lowerBound, tick.date))
-        let seconds = countsDown ? range.upperBound.timeIntervalSince(now) : now.timeIntervalSince(range.lowerBound)
-        Text(verbatim: clock(seconds))
+        Text(verbatim: clock(at: tick.date))
       }
     }
   }
 
-  private func clock(_ seconds: Double) -> String {
+  private func clock(at date: Date) -> String {
+    let now = min(range.upperBound, max(range.lowerBound, date))
+    let seconds = countsDown ? range.upperBound.timeIntervalSince(now) : now.timeIntervalSince(range.lowerBound)
     let value = countsDown ? seconds.rounded(.up) : seconds.rounded(.down)
     if showsHours, value >= 3600 {
       let formatter = DateComponentsFormatter()

@@ -79,6 +79,7 @@ struct McpChangeCard: View {
 struct McpChangeLine: View {
   let entry: McpChangeEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @EnvironmentObject private var app: AppModel
   @State private var open = false
   @State private var undoing = false
@@ -95,7 +96,7 @@ struct McpChangeLine: View {
           .accessibilityHidden(true)
         if entry.items.count > 1 {
           Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            openInPlace { open.toggle() }
           } label: {
             HStack(spacing: 7) {
               words.lineLimit(1)
@@ -193,24 +194,24 @@ struct McpChangeLine: View {
     if let server = entry.server {
       let name = Text(verbatim: server.title).fontWeight(.medium).kettuTextColor(Palette.threadText)
       if outcomeKind == .done {
-        return Text(
-          "\(Text("Added the MCP server \(name)"))\(checkWords.map { Text(verbatim: " · \($0)") } ?? Text(verbatim: ""))\(notes)"
-        )
+        return Text.kettuJoined(
+          Text("Added the MCP server \(name)"), checkWords.map { Text(verbatim: " · \($0)") } ?? Text(verbatim: ""),
+          notes)
       }
-      return Text("\(Text("Didn’t add the MCP server \(name)"))\(notes)")
+      return Text.kettuJoined(Text("Didn’t add the MCP server \(name)"), notes)
     }
     if entry.items.count == 1, let item = entry.items.first {
       switch outcomeKind {
-      case .done?: return Text("\(switched(item))\(notes)")
-      case .undone?: return Text("\(Text("Undid: \(row(item))"))\(notes)")
-      default: return Text("\(Text("Didn’t change: \(row(item))"))\(notes)")
+      case .done?: return Text.kettuJoined(switched(item), notes)
+      case .undone?: return Text.kettuJoined(Text("Undid: \(row(item))"), notes)
+      default: return Text.kettuJoined(Text("Didn’t change: \(row(item))"), notes)
       }
     }
     let count = entry.items.count
     switch outcomeKind {
-    case .done?: return Text("\(Text("Changed \(count) MCP server switches"))\(notes)")
-    case .undone?: return Text("\(Text("Undid \(count) MCP server switches"))\(notes)")
-    default: return Text("\(Text("Didn’t change \(count) MCP server switches"))\(notes)")
+    case .done?: return Text.kettuJoined(Text("Changed \(count) MCP server switches"), notes)
+    case .undone?: return Text.kettuJoined(Text("Undid \(count) MCP server switches"), notes)
+    default: return Text.kettuJoined(Text("Didn’t change \(count) MCP server switches"), notes)
     }
   }
 

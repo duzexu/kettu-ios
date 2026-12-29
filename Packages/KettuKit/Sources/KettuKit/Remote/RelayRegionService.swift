@@ -186,6 +186,10 @@ public actor RelayRegionService {
   private var regionFailures: [String: [Date]] = [:]
   /// Per-origin 15-minute repeated-failure cooldown deadlines (>= 2 failures within 10 minutes).
   private var regionRepeatedCooldownUntil: [String: Date] = [:]
+  /// Monotonic sequence number of the latest failure per origin, for round-robin rotation while
+  /// every candidate region is in cooldown (independent of wall-clock resolution or frozen clocks).
+  private var lastFailureSequence: [String: Int] = [:]
+  private var failureSequenceCounter = 0
   /// Every verified region by its origin alongside the newest serial it came from.
   private var known: [String: KnownRegion] = [:]
   /// Bounded list of verified host-forwarded signed lists ordered newest serial first.
@@ -208,7 +212,8 @@ public actor RelayRegionService {
     exchange: @escaping @Sendable () async throws -> RelayToken, fetch: Fetch? = nil,
     pinnedFetch: PinnedFetch? = nil, ping: Ping? = nil,
     timing: Timing = Timing(), now: @escaping @Sendable () -> Date = Date.init,
-    preference: RelayPreference = .automatic
+    preference: RelayPreference = .automatic,
+    active: Bool = false
   ) {
     self.main = main
     self.keys = keys
@@ -222,6 +227,7 @@ public actor RelayRegionService {
     self.timing = timing
     self.now = now
     self.preference = preference
+    self.active = active
     if let file, let data = try? Data(contentsOf: file) {
       do {
         let kept = try JSONDecoder().decode(Saved.self, from: data)
@@ -430,13 +436,18 @@ public actor RelayRegionService {
   // MARK: Tokens
 
   /// What the relays get now: the relay token where the main relay takes them, else the access
-  /// token; nil while signed out. `refused` is the token a relay just refused, which is renewed
-  /// rather than given again.
+  /// token; nil while inactive or signed out. `refused` is the token a relay just refused, which
+  /// is renewed rather than given again.
   public func token(refused: String?) async -> String? {
+    guard active else { return nil }
     guard let access = await accessToken(relay?.token == refused ? nil : refused) else { return nil }
+    guard active else { return nil }
     await readFeatures()
+    guard active else { return nil }
     if let refused, refused == relay?.token { relay = nil }
-    return await relayTokenNow() ?? access
+    let relayToken = await relayTokenNow()
+    guard active else { return nil }
+    return relayToken ?? access
   }
 
   /// The relay token, renewed once under `renew` is left of it; nil where the main relay takes
@@ -790,6 +801,9 @@ public actor RelayRegionService {
       failures: { recentFailureCount($0.origin, at: at) })
     let healthy = ranked.filter { !isDrained($0.origin, at: at) && !isCoolingDown($0.origin, at: at) }
     let coolingDown = ranked.filter { !isDrained($0.origin, at: at) && isCoolingDown($0.origin, at: at) }
+      .sorted { lhs, rhs in
+        (lastFailureSequence[lhs.origin] ?? 0) < (lastFailureSequence[rhs.origin] ?? 0)
+      }
     let draining = ranked.filter { isDrained($0.origin, at: at) }
     return healthy + coolingDown + draining
   }
@@ -861,7 +875,7 @@ public actor RelayRegionService {
     guard !configured.isEmpty, let live = hostOwn[hostId], !live.entries.isEmpty else {
       return configured
     }
-    let liveByUrl = Dictionary(uniqueKeysWithValues: live.entries.map { ($0.url, $0.endpoint) })
+    let liveByUrl = Dictionary(live.entries.map { ($0.url, $0.endpoint) }, uniquingKeysWith: { _, last in last })
     return configured.map { ep in
       guard let liveEp = liveByUrl[ep.url] else { return ep }
       return OwnRelayEndpoint(
@@ -1139,6 +1153,13 @@ public actor RelayRegionService {
       let leftTier = healthTier(for: lhs.endpoint)
       let rightTier = healthTier(for: rhs.endpoint)
       if leftTier != rightTier { return leftTier < rightTier }
+      // While every endpoint in a comparison is cooling down, rotate least-recently-failed first
+      // so a region with an unknown host leg (fullScore == nil) is never starved behind failing ones.
+      if leftTier == 1 {
+        let leftSeq = lastFailureSequence[lhs.endpoint.origin] ?? 0
+        let rightSeq = lastFailureSequence[rhs.endpoint.origin] ?? 0
+        if leftSeq != rightSeq { return leftSeq < rightSeq }
+      }
       let a = scores(for: lhs.endpoint)
       let b = scores(for: rhs.endpoint)
       switch (a.full, b.full) {
@@ -1464,6 +1485,8 @@ public actor RelayRegionService {
     var kept = retainedFailures(normalized, at: at)
     kept.append(at)
     regionFailures[normalized] = kept
+    failureSequenceCounter += 1
+    lastFailureSequence[normalized] = failureSequenceCounter
     let inWindow = kept.reduce(0) { count, recorded in
       let age = at.timeIntervalSince(recorded)
       return count + (age >= 0 && age <= Self.failureWindowSeconds ? 1 : 0)

@@ -422,6 +422,7 @@ public enum RemoteDesktopViewerToHostControl: Hashable, Sendable {
   case sessionSetLocalCursor(localCursor: Bool)
   case sessionTakeOver
   case sessionPing(id: Int, sentAtMs: Int64)
+  case clipboard(RemoteDesktopClipboardPart)
 
   public var json: JSONValue {
     switch self {
@@ -449,6 +450,8 @@ public enum RemoteDesktopViewerToHostControl: Hashable, Sendable {
       return ["type": "session.takeOver"]
     case .sessionPing(let id, let sentAtMs):
       return ["type": "session.ping", "id": .int(id), "sentAtMs": .int(Int(sentAtMs))]
+    case .clipboard(let part):
+      return part.json
     }
   }
 }
@@ -465,7 +468,9 @@ public enum RemoteDesktopHostToViewerControl: Hashable, Sendable {
     width: Int,
     height: Int,
     activeController: RemoteDesktopControllerInfo?,
-    agentOperator: RemoteDesktopAgentOperator?
+    agentOperator: RemoteDesktopAgentOperator?,
+    /// The computer shares its clipboard with the device that controls it.
+    clipboard: Bool
   )
   case displaysChanged(displays: [RemoteDesktopDisplay], activeDisplayIndex: Int)
   case cursorState(RemoteDesktopCursorState)
@@ -474,6 +479,9 @@ public enum RemoteDesktopHostToViewerControl: Hashable, Sendable {
   case sessionStats(RemoteDesktopSessionStats)
   case sessionClosed(viewerId: String, reason: RemoteDesktopCloseReason, rawReason: String)
   case sessionPong(id: Int, sentAtMs: Int64, hostTimeMs: Int64)
+  case clipboard(RemoteDesktopClipboardPart)
+  /// Something was copied there that is too long to be carried over.
+  case clipboardLong
   case unknown(type: String)
 
   public init?(json value: JSONValue) {
@@ -515,7 +523,8 @@ public enum RemoteDesktopHostToViewerControl: Hashable, Sendable {
         width: width,
         height: height,
         activeController: activeController,
-        agentOperator: agentOperator
+        agentOperator: agentOperator,
+        clipboard: obj["clipboard"]?.boolValue == true
       )
 
     case "displays.changed":
@@ -563,6 +572,13 @@ public enum RemoteDesktopHostToViewerControl: Hashable, Sendable {
       let sentAtMs = Self.int64(obj["sentAtMs"]) ?? 0
       let hostTimeMs = Self.int64(obj["hostTimeMs"]) ?? 0
       self = .sessionPong(id: id, sentAtMs: sentAtMs, hostTimeMs: hostTimeMs)
+
+    case "clipboard":
+      guard let part = RemoteDesktopClipboardPart(json: obj) else { return nil }
+      self = .clipboard(part)
+
+    case "clipboard.long":
+      self = .clipboardLong
 
     default:
       self = .unknown(type: type)
@@ -652,6 +668,8 @@ public struct RemoteDesktopBinaryOpenParams: Hashable, Sendable {
   public var displayIndex: Int?
   public var mapPrimaryModifier: Bool?
   public var localCursor: Bool?
+  /// This device can take part in sharing the clipboard.
+  public var clipboard: Bool
   public var bypassP2pBackoff: Bool
 
   public init(
@@ -662,6 +680,7 @@ public struct RemoteDesktopBinaryOpenParams: Hashable, Sendable {
     displayIndex: Int? = nil,
     mapPrimaryModifier: Bool? = nil,
     localCursor: Bool? = true,
+    clipboard: Bool = false,
     bypassP2pBackoff: Bool = false
   ) {
     self.mode = mode
@@ -671,6 +690,7 @@ public struct RemoteDesktopBinaryOpenParams: Hashable, Sendable {
     self.displayIndex = displayIndex
     self.mapPrimaryModifier = mapPrimaryModifier
     self.localCursor = localCursor
+    self.clipboard = clipboard
     self.bypassP2pBackoff = bypassP2pBackoff
   }
 }
@@ -1061,6 +1081,7 @@ public final class RemoteDesktopBinarySession: Sendable {
     if let localCursor = params.localCursor {
       meta["localCursor"] = .bool(localCursor)
     }
+    if params.clipboard { meta["clipboard"] = .bool(true) }
     return meta
   }
 

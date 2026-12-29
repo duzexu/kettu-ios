@@ -75,8 +75,10 @@ public final class ClientDataLane: Sendable {
     var heardAt: KettuClock.Instant = .now
     var pingedAt: KettuClock.Instant?
     var idleTimer: Task<Void, Never>?
+    var idleTimerToken: UInt64 = 0
     var keepaliveTask: Task<Void, Never>?
     var readTask: Task<Void, Never>?
+    var onActiveCountChangeForTesting: (@Sendable (_ count: Int, _ apply: @Sendable () -> Void) -> Void)?
   }
 
   public let routeKind: DataLaneRouteKind
@@ -151,6 +153,16 @@ public final class ClientDataLane: Sendable {
 
   public var closingReason: ClosingReason? {
     state.withLock { $0.closingReason }
+  }
+
+  var hasIdleTimer: Bool {
+    state.withLock { $0.idleTimer != nil }
+  }
+
+  func setActiveCountChangeHookForTesting(
+    _ hook: (@Sendable (_ count: Int, _ apply: @Sendable () -> Void) -> Void)?
+  ) {
+    state.withLock { $0.onActiveCountChangeForTesting = hook }
   }
 
   /// Opens a logical stream over this Data Lane.
@@ -564,7 +576,7 @@ public final class ClientDataLane: Sendable {
     HostRequestError(
       code: "restricted",
       message:
-        "Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay (Pro), or a self-hosted relay.",
+        "Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay, or a self-hosted relay.",
       key: "remoteDesktop.officialRelayRestricted",
       officialRelayRestricted: true,
       p2pReason: p2pReason,
@@ -829,7 +841,18 @@ public final class ClientDataLane: Sendable {
 
   private func handleActiveCountChange(_ count: Int) {
     guard !isClosed else { return }
-    if count > 0 {
+    if let hook = state.withLock({ $0.onActiveCountChangeForTesting }) {
+      hook(count) { [self] in
+        self.applyActiveCountChange()
+      }
+    } else {
+      applyActiveCountChange()
+    }
+  }
+
+  private func applyActiveCountChange() {
+    guard !isClosed else { return }
+    if mux.activeCount > 0 {
       cancelIdleTimer()
     } else {
       armIdleTimerIfNeeded()
@@ -837,22 +860,41 @@ public final class ClientDataLane: Sendable {
   }
 
   private func armIdleTimerIfNeeded() {
+    let token: UInt64? = state.withLock { state in
+      guard !state.closed, state.idleTimer == nil, mux.activeCount == 0 else { return nil }
+      state.idleTimerToken += 1
+      return state.idleTimerToken
+    }
+    guard let token else { return }
     let timer = Task { [weak self, idleTimeout] in
       guard (try? await Task.kettuSleep(for: idleTimeout)) != nil, let self else { return }
-      if !self.isClosed, self.mux.activeCount == 0 {
+      let shouldClose = self.state.withLock { state -> Bool in
+        if state.idleTimerToken == token {
+          state.idleTimer = nil
+        }
+        return !state.closed && self.mux.activeCount == 0
+      }
+      if shouldClose {
         self.end()
+      } else if !self.isClosed, self.mux.activeCount == 0 {
+        self.armIdleTimerIfNeeded()
       }
     }
-    let replaced = state.withLock { state -> Task<Void, Never>? in
-      guard !state.closed, state.idleTimer == nil, mux.activeCount == 0 else { return timer }
+    let installed = state.withLock { state -> Bool in
+      guard !state.closed, state.idleTimerToken == token, state.idleTimer == nil, mux.activeCount == 0 else {
+        return false
+      }
       state.idleTimer = timer
-      return nil
+      return true
     }
-    replaced?.cancel()
+    if !installed {
+      timer.cancel()
+    }
   }
 
   private func cancelIdleTimer() {
     let timer = state.withLock { state -> Task<Void, Never>? in
+      state.idleTimerToken += 1
       let t = state.idleTimer
       state.idleTimer = nil
       return t
@@ -871,6 +913,7 @@ public final class ClientDataLane: Sendable {
       state.idleTimer = nil
       state.keepaliveTask = nil
       state.readTask = nil
+      state.onActiveCountChangeForTesting = nil
       return info
     }
     guard let teardown else { return }

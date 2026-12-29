@@ -635,7 +635,12 @@ private struct SessionToolsGrid: View {
         } else if let count = summary.changedFiles, count > 0 {
           Text("\(count) changed")
         } else if pr == nil {
-          Text("No changes")
+          if summary.changedFiles == 0 {
+            Text("No changes")
+          } else {
+            // Not read yet, or no repository: say nothing, and keep the line's height.
+            Text(verbatim: " ").accessibilityHidden(true)
+          }
         }
         if let pr {
           Text(
@@ -712,7 +717,12 @@ private struct SessionToolsGrid: View {
     return SessionToolTile(.artifacts, Text("Artifacts")) {
       onSelectPanel(.artifacts)
     } note: {
-      if shown > 0 { Text(shown, format: .number) } else { Text("None") }
+      if shown > 0 {
+        Text(shown, format: .number)
+      } else {
+        // "None" is also the choice of none, which other languages word differently.
+        Text(KettuTextResource("artifacts.tile.none", defaultValue: "None"))
+      }
     }
   }
 
@@ -907,9 +917,9 @@ struct SessionArtifactsPane: View {
   typealias Filter = SessionArtifactsFilter
 
   let session: SessionModel
+  @EnvironmentObject private var app: AppModel
   @State private var model: ArtifactsModel
   @State private var filter: Filter = .project
-  @State private var opened: ArtifactRef?
   @Environment(\.horizontalSizeClass) private var sizeClass
 
   init(session: SessionModel) {
@@ -977,7 +987,7 @@ struct SessionArtifactsPane: View {
           LazyVGrid(columns: gridColumns, spacing: 12) {
             ForEach(snapshot.shownArtifacts) { artifact in
               Button {
-                opened = ArtifactRef(hostId: host.id, id: artifact.id)
+                app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
               } label: {
                 observingReads {
                   ArtifactCard(
@@ -998,9 +1008,6 @@ struct SessionArtifactsPane: View {
     }
     .kettuScrollRefreshable { await model.load(host, includeDeleted: false) }
     .panelPage(Text("Artifacts"), subtitle: projectPath.map { host.projectName($0) }, gradient: false)
-    .kettuNavigationDestination(item: $opened) { ref in
-      ArtifactViewer(host: host, id: ref.id)
-    }
     .task(id: "\(host.id):\(host.state.isConnected)") {
       await Task.yield()
       if host.state.isConnected {

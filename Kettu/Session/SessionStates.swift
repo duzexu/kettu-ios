@@ -64,13 +64,12 @@ private struct PreparingCard: View {
   @State private var showingOutput = false
 
   private var since: Date {
-    Date(
-      timeIntervalSince1970: (model.host.summary(model.id)?.createdAt ?? Date.now.timeIntervalSince1970 * 1000) / 1000
-    )
+    guard let created = model.host.summary(model.id)?.createdAt else { return .now }
+    return Date(timeIntervalSince1970: model.host.clock.local(created) / 1000)
   }
 
   var body: some View {
-    observingProperties([log.$text]) { preparing }
+    observingProperties([log.$text, model.host.clock.measuredChanges]) { preparing }
   }
 
   @ViewBuilder private var preparing: some View {
@@ -236,7 +235,7 @@ private struct SetupFailedCard: View {
       Text(verbatim: (index > 0 ? "\n" : "") + line)
         .kettuTextColor(line.hasPrefix("$ ") ? Palette.threadInk : Palette.dangerStrong)
     }
-    let combined = BalancedReduce.reduce(lines) { Text("\($0)\($1)") } ?? Text(verbatim: "")
+    let combined = BalancedReduce.reduce(lines) { Text.kettuJoined($0, $1) } ?? Text(verbatim: "")
     return
       combined
       .font(.system(size: 12, design: .monospaced))
@@ -319,7 +318,7 @@ private struct SetupOutputSheet: View {
       }
       // Short output sits at the top; longer output opens and follows at its end.
       .kettuScrollAnchors(initial: .bottom, changes: .bottom, alignment: .top)
-      .navigationTitle("Worktree setup output")
+      .kettuNavigationTitle(Text("Worktree setup output"), ground: Color(.systemBackground))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
@@ -343,19 +342,15 @@ private struct SetupOutputSheet: View {
 struct WorktreeGoneBar: View {
   let model: SessionModel
   let summary: SessionSummary
-  @EnvironmentObject private var app: AppModel
-  @Environment(\.dismiss) private var dismiss
+  let archive: () -> Void
 
   var body: some View {
     NoComposerBar(icon: .branch) {
       Text("This session's worktree and its branch were removed, so it can't continue.")
     } action: {
       if summary.parentId == nil {
-        Button("Archive") {
-          app.archive(model.host, summary)
-          dismiss()
-        }
-        .buttonStyle(.secondary(.small))
+        Button("Archive", action: archive)
+          .buttonStyle(.secondary(.small))
       }
     }
   }

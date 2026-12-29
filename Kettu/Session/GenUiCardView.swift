@@ -10,6 +10,7 @@ struct GenUiCardView: View {
   let entry: GenUiEntry
   let model: SessionModel
 
+  @Environment(\.openInPlace) private var openInPlace
   @EnvironmentObject private var app: AppModel
   @State private var draftState: GenUiState
   @State private var busy = false
@@ -86,7 +87,7 @@ struct GenUiCardView: View {
 
     return VStack(alignment: .leading, spacing: 0) {
       Button {
-        withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
+        openInPlace { expanded.toggle() }
       } label: {
         HStack(spacing: 8) {
           Image(icon: isSubmitted ? .checkCircle : .xCircle)
@@ -125,7 +126,7 @@ struct GenUiCardView: View {
         VStack(alignment: .leading, spacing: 10) {
           if entry.mode == .html, let html = entry.html {
             GenUiHtmlView(
-              entryId: entry.id, html: html, state: draftState, readOnly: true,
+              entryId: entry.id, html: html, state: draftState, readOnly: true, isSettled: entry.isSettled,
               initialHeight: entry.height, onStatePatch: { _ in }, onSubmit: { _, _, _, _, _ in },
               onDismiss: {})
             if let artifactId = effectiveArtifactId {
@@ -222,6 +223,7 @@ struct GenUiCardView: View {
             html: html,
             state: draftState,
             readOnly: readOnly || !connected,
+            isSettled: entry.isSettled,
             initialHeight: entry.height,
             onStatePatch: { patch in handleStatePatch(patch) },
             onSubmit: { action, label, summary, submittedState, payload in
@@ -343,12 +345,14 @@ struct GenUiCardView: View {
   }
 
   private func handleFieldChange(key: String, value: GenUiValue) {
+    guard !readOnly, connected else { return }
     errorMessage = nil
     draftState[key] = value
     scheduleSave(draftState)
   }
 
   private func handleStatePatch(_ patch: GenUiState) {
+    guard !readOnly, connected else { return }
     errorMessage = nil
     for (key, value) in patch {
       draftState[key] = value
@@ -357,6 +361,7 @@ struct GenUiCardView: View {
   }
 
   private func handleReset() {
+    guard !readOnly, connected else { return }
     let base = entry.initialState ?? entry.state
     draftState = base
     errorMessage = nil
@@ -384,7 +389,7 @@ struct GenUiCardView: View {
       UIPasteboard.general.string = text
       model.flash(String(localized: "Copied"))
     case .submit:
-      guard !busy, connected else { return }
+      guard !readOnly, !busy, connected else { return }
       saveTask?.cancel()
       saveTask = nil
       busy = true
@@ -415,7 +420,7 @@ struct GenUiCardView: View {
   private func handleHtmlSubmit(
     action: String, label: String?, summary: String?, state: GenUiState, payload: GenUiState?
   ) {
-    guard !busy, connected else { return }
+    guard !readOnly, !busy, connected else { return }
     saveTask?.cancel()
     saveTask = nil
     busy = true
@@ -437,7 +442,7 @@ struct GenUiCardView: View {
   }
 
   private func handleDismiss() {
-    guard !busy, connected else { return }
+    guard !readOnly, !busy, connected else { return }
     saveTask?.cancel()
     saveTask = nil
     busy = true
@@ -499,6 +504,7 @@ private struct GenUiWaitingDot: View {
 /// Quiet semantic action line rendered inside user turns in place of raw JSON passive GenUI bubbles.
 struct GenUiActionRow: View {
   let notice: GenUiActionNotice
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
 
   private var formattedPayload: String {
@@ -534,7 +540,7 @@ struct GenUiActionRow: View {
           .lineLimit(2)
           .multilineTextAlignment(.leading)
         Button {
-          withAnimation(.snappy(duration: 0.2)) { open.toggle() }
+          openInPlace { open.toggle() }
         } label: {
           HStack(spacing: 2) {
             Text(open ? "Hide" : "Parameters")

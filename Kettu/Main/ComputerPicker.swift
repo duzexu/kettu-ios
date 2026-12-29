@@ -146,6 +146,8 @@ struct ComputerDrawer: View {
   @EnvironmentObject private var app: AppModel
   @Environment(\.putAway) private var putAway
   @State private var pulledUp = false
+  @State private var draggingHost: String?
+  @State private var pressedHost: String?
 
   private var several: Bool { app.hosts.count > 1 }
 
@@ -184,15 +186,68 @@ struct ComputerDrawer: View {
                 if host.id != hosts.first?.id {
                   Palette.line.frame(height: 0.5).padding(.leading, 48)
                 }
-                choice(host.id, on: several && picked == host.id) {
+                if several {
                   ComputerDrawerRow(
-                    host: host, needs: waiting[host.id] ?? 0, on: several && picked == host.id, full: full)
+                    host: host, needs: waiting[host.id] ?? 0, on: picked == host.id, full: full
+                  )
+                  .background(pressedHost == host.id ? Palette.hover : .clear)
+                  .opacity(draggingHost == host.id ? 0.5 : 1)
+                  .contentShape(Rectangle())
+                  .overlay {
+                    DirectDragReorder(
+                      scope: "drawer.computer",
+                      id: host.id,
+                      enabled: true,
+                      cornerRadius: 16,
+                      onPressChange: { pressed in
+                        if pressed {
+                          pressedHost = host.id
+                        } else if pressedHost == host.id {
+                          pressedHost = nil
+                        }
+                      },
+                      onDragging: { active in
+                        withAnimation(.snappy(duration: 0.2)) {
+                          if active {
+                            draggingHost = host.id
+                          } else if draggingHost == host.id {
+                            draggingHost = nil
+                          }
+                        }
+                      },
+                      onTap: {
+                        putAway()
+                        app.pickComputer(host.id)
+                      },
+                      contextMenu: { drawerOrderMenu(host) }
+                    ) { source in
+                      withAnimation(.snappy(duration: 0.2)) {
+                        app.moveHost(source, to: host.id)
+                      }
+                    }
+                  }
+                  .accessibilityAddTraits(picked == host.id ? [.isButton, .isSelected] : .isButton)
+                  .accessibilityAction {
+                    putAway()
+                    app.pickComputer(host.id)
+                  }
+                  .modifier(DrawerMoves(host: host))
+                } else {
+                  choice(host.id, on: false) {
+                    ComputerDrawerRow(
+                      host: host, needs: waiting[host.id] ?? 0, on: false, full: full)
+                  }
+                  .contextMenu { order(host) }
                 }
-                .contextMenu { order(host) }
               }
             }
           }
-          if !several {
+          if several {
+            Text("Hold and drag to set the order they appear in.")
+              .font(Typography.facts).foregroundStyle(Palette.ink3)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 16)
+          } else {
             Text("Add another computer to see its sessions here too.")
               .font(Typography.facts).foregroundStyle(Palette.ink3)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,13 +275,13 @@ struct ComputerDrawer: View {
       }
     }
     .animation(.snappy, value: full)
-    .drawerHeight(size(hosts), pulledUp: $pulledUp)
+    .drawerHeight(size(hosts), pulledUp: $pulledUp, dragLocked: draggingHost != nil)
   }
 
   /// Half shows every computer's meters, or as many as fit; pulled up it says more about each.
   private func size(_ hosts: [HostModel]) -> DrawerHeight {
     guard several else { return .fit }
-    let bottom: CGFloat = 46
+    let bottom: CGFloat = 70
     let measured = hosts.count { $0.state.isConnected && $0.load.offered }
     let plain = CGFloat(hosts.count - measured) * 59
     let half = 72 + 66 + CGFloat(measured) * 93 + plain + bottom
@@ -290,9 +345,71 @@ struct ComputerDrawer: View {
     }
   }
 
+  private func drawerOrderMenu(_ host: HostModel) -> UIMenu {
+    var actions: [UIMenuElement] = []
+    if let index = app.hosts.firstIndex(where: { $0.id == host.id }) {
+      var orderActions: [UIAction] = []
+      if index > 0 {
+        orderActions.append(
+          UIAction(title: String(localized: "Move up"), image: UIImage(resource: .arrowUp)) { _ in
+            withAnimation(.snappy) { app.moveHosts(from: IndexSet(integer: index), to: index - 1) }
+          })
+      }
+      if index < app.hosts.count - 1 {
+        orderActions.append(
+          UIAction(title: String(localized: "Move down"), image: UIImage(resource: .arrowDown)) { _ in
+            withAnimation(.snappy) { app.moveHosts(from: IndexSet(integer: index), to: index + 2) }
+          })
+      }
+      if !orderActions.isEmpty {
+        actions.append(UIMenu(options: .displayInline, children: orderActions))
+      }
+    }
+    actions.append(
+      UIAction(title: String(localized: "Open \(host.displayName)"), image: UIImage(resource: .laptop)) { _ in
+        go(to: .host(host.id))
+      })
+    return UIMenu(children: actions)
+  }
+
   private func go(to route: AppRoute) {
     putAway()
     app.open(route)
+  }
+}
+
+/// Expose the same available reorder commands where accessibilityActions is unavailable.
+private struct DrawerMoves: ViewModifier {
+  let host: HostModel
+  @EnvironmentObject private var app: AppModel
+
+  func body(content: Content) -> some View {
+    if let index = app.hosts.firstIndex(where: { $0.id == host.id }) {
+      let up = index > 0
+      let down = index < app.hosts.count - 1
+      if #available(iOS 16.0, *) {
+        content.accessibilityActions {
+          if up { Button("Move up") { move(index, to: index - 1) } }
+          if down { Button("Move down") { move(index, to: index + 2) } }
+        }
+      } else if up && down {
+        content
+          .accessibilityAction(named: Text("Move up")) { move(index, to: index - 1) }
+          .accessibilityAction(named: Text("Move down")) { move(index, to: index + 2) }
+      } else if up {
+        content.accessibilityAction(named: Text("Move up")) { move(index, to: index - 1) }
+      } else if down {
+        content.accessibilityAction(named: Text("Move down")) { move(index, to: index + 2) }
+      } else {
+        content
+      }
+    } else {
+      content
+    }
+  }
+
+  private func move(_ index: Int, to target: Int) {
+    withAnimation(.snappy) { app.moveHosts(from: IndexSet(integer: index), to: target) }
   }
 }
 
@@ -553,7 +670,7 @@ enum HomeViewMenu {
             }
           }))
     }
-    if !HostBot.idle(on: hosts).isEmpty {
+    if !HostBot.idle(on: hosts, routines: app.requests.routines).isEmpty {
       items.append(
         .row(String(localized: "Clean up unused Bots…"), icon: .bot) {
           leave()

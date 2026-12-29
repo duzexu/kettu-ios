@@ -443,7 +443,7 @@ struct ConnectionView: View {
           let tone: Tone = active.isFailover ? .warn : ((regions.roundTripMs(origin) ?? Int.max) < 80 ? .ok : .fox)
           return (detail, Text(verbatim: rtt), tone)
         }
-        return (detail, Text("Pro"), active.isFailover ? .warn : .fox)
+        return (detail, Text("Official"), active.isFailover ? .warn : .fox)
       case .communityRelay(let origin, let region, let regionNames):
         let label = regions.regionLabel(origin, main: main, fallbackRegion: region, fallbackNames: regionNames)
         let base = label.map { String(localized: "Community pool · \($0)") } ?? String(localized: "Community pool")
@@ -552,13 +552,13 @@ private struct OfficialRelayRegionDrawer: View {
           Section {
             ForEach(grouped.official, id: \.self) { origin in observingReads { region(origin, locked: !paid) } }
           } header: {
-            SetHead(title: Text("Official relay"), count: nil) { Pill("Pro", tone: .fox) }
+            Text("Official relay")
           } footer: {
             FormFootnoteMark {
               if paid {
                 Text("Dedicated low-latency nodes that also support Remote Desktop.")
               } else {
-                Text("Requires Kettu Pro. Supports Remote Desktop video streaming.")
+                Text("Supports Remote Desktop. Unlock it with points or by sponsoring a quality server.")
               }
             }
           }
@@ -567,7 +567,7 @@ private struct OfficialRelayRegionDrawer: View {
           Section {
             ForEach(grouped.community, id: \.self) { origin in observingReads { region(origin, locked: false) } }
           } header: {
-            SetHead(title: Text("Community pool"), count: nil) { Pill("Free", tone: .ok) }
+            Text("Community pool")
           }
         }
       }

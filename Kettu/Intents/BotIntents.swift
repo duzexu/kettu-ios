@@ -66,6 +66,7 @@ struct ProjectSessionsIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "View sessions in \(project.name)"))
     guard let card = Glance.sessions()?.projects?.first(where: { $0.id == project.id }) else {
       throw HostActions.Failure.gone(project.name)
     }
@@ -90,12 +91,20 @@ struct ProjectSessionsIntent: AppIntent {
 @MainActor
 enum HostActions {
   enum Failure: LocalizedError {
-    case gone(String), offline(String)
+    case gone(String), offline(String), unsure(String)
+
+    /// Why a message did not go, or that it may have.
+    init(_ error: any Error, to name: String) {
+      self = PendingSend.mayHaveArrived(error) ? .unsure(name) : .offline(name)
+    }
 
     var errorDescription: String? {
       switch self {
       case .gone(let name): String(localized: "Kettu can't find \(name). Open Kettu once, then try again.")
       case .offline(let name): String(localized: "\(name) didn't answer. Check that its computer is on.")
+      case .unsure(let name):
+        String(
+          localized: "\(name) didn't answer, so your message may have arrived. Look in Kettu before you send it again.")
       }
     }
   }
@@ -104,37 +113,38 @@ enum HostActions {
   private nonisolated static let answerWithin: Duration = .seconds(18)
 
   static func message(_ bot: BotChoice, _ text: String) async throws -> String? {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Message \(bot.name)"))
     let place = bot.id.split(separator: "/", maxSplits: 1).map(String.init)
     guard place.count == 2, let signingId = signingId(place[0]) else { throw Failure.gone(bot.name) }
     let botId = place[1]
     do {
-      return try await BackgroundResponder.withHostClient(
-        signingHostId: signingId, app: NotificationsModel.shared.app, timeout: .seconds(27)
+      return try await BackgroundResponder.sendMessage(
+        signingHostId: signingId, app: NotificationsModel.shared.app, timeout: .seconds(27), to: botId
       ) { client, _ in
         let sent = try await client.sendBotMain(botId: botId, text: text)
         return await answer(in: sent.sessionId, client: client)
       }
     } catch {
-      throw Failure.offline(bot.name)
+      throw Failure(error, to: bot.name)
     }
   }
 
   static func start(_ text: String, in project: ProjectChoice) async throws {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Start a session in \(project.name)"))
     let place = project.id.split(separator: "\n", maxSplits: 1).map(String.init)
     let choices = AppGroup.container.flatMap { AppGroupFile.shareChoices(in: $0).read() }
     guard place.count == 2, let signingId = signingId(place[0]),
-      let agentId = choices?.sessions.first(where: { $0.hostId == place[0] && $0.projectName == project.name })?.agentId
-        ?? choices?.host(place[0])?.agents?.first?.id
+      let agentId = choices?.agentId(hostId: place[0], projectPath: place[1], projectName: project.name)
     else { throw Failure.gone(project.name) }
     let path = place[1]
     do {
-      _ = try await BackgroundResponder.withHostClient(
-        signingHostId: signingId, app: NotificationsModel.shared.app, timeout: .seconds(25)
+      _ = try await BackgroundResponder.sendMessage(
+        signingHostId: signingId, app: NotificationsModel.shared.app, timeout: .seconds(25), to: path
       ) { client, _ in
         try await client.createSession(agentId: agentId, projectPath: path, prompt: [.text(text)]).id
       }
     } catch {
-      throw Failure.offline(project.name)
+      throw Failure(error, to: project.name)
     }
   }
 
@@ -152,7 +162,7 @@ enum HostActions {
       guard !thread.session.status.isRunning else { continue }
       for id in thread.order.reversed() {
         switch thread.byId[id] {
-        case .agent(let entry) where !entry.markdown.isEmpty: return plain(entry.markdown)
+        case .agent(let entry) where !entry.markdown.isEmpty: return plain(ReplyCard.plain(entry.markdown))
         case .user: return nil
         default: continue
         }

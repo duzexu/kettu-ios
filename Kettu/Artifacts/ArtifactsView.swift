@@ -25,15 +25,6 @@ struct ArtifactsView: View {
   @State private var projectFilter: Set<String> = []
   /// The order holds from one visit to the next.
   @AppStorage("artifacts.sort") private var sort = ArtifactSort.recent
-  private struct OpenedArtifact: Hashable {
-    var hostId: String
-    var id: String
-    var opening: ViewerSheet? = nil
-  }
-
-  @State private var opened: OpenedArtifact?
-  @State private var showDeleted = false
-  @State private var openSession: SessionRef?
   @State private var renaming: ArtifactRef?
   @State private var newTitle = ""
   /// 批量多选删除状态（对齐归档会话的原生多选交互）。
@@ -245,21 +236,6 @@ struct ArtifactsView: View {
         requestDelete: { confirmingBatchDelete = true }
       )
     )
-    .kettuNavigationDestination(item: $opened) { ref in
-      observingReads {
-        if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id, opening: ref.opening) }
-      }
-    }
-    .kettuNavigationDestination(isPresented: $showDeleted) {
-      observingReads {
-        RecentlyDeletedView(model: model, hosts: connected, scope: scope)
-      }
-    }
-    .kettuNavigationDestination(item: $openSession) { ref in
-      observingReads {
-        if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
-      }
-    }
     .kettuOnChange(of: app.section) { if selecting { exitSelection() } }
     .kettuOnChange(of: selectableItems.isEmpty) { _, isEmpty in
       if isEmpty && selecting { exitSelection() }
@@ -389,7 +365,7 @@ struct ArtifactsView: View {
     if !connected.isEmpty {
       items.append(
         .row(String(localized: "Recently deleted"), icon: .trash, value: deletedCount.formatted()) {
-          showDeleted = true
+          app.open(.recentlyDeletedArtifacts(hostId: hostPick, scope: scope))
         })
     }
     return items
@@ -494,7 +470,7 @@ struct ArtifactsView: View {
             toggleSelection(item.id)
           } else {
             ArtifactOpens.opened(item.host.id, item.artifact.id)
-            opened = OpenedArtifact(hostId: item.host.id, id: item.artifact.id)
+            app.open(.artifact(hostId: item.host.id, id: item.artifact.id, sheet: nil))
           }
         } label: {
           ArtifactCard(
@@ -526,7 +502,7 @@ struct ArtifactsView: View {
   /// Recently deleted at the library's end.
   private var libraryDeletedLink: some View {
     Button {
-      showDeleted = true
+      app.open(.recentlyDeletedArtifacts(hostId: hostPick, scope: scope))
     } label: {
       HStack(spacing: 12) {
         Tile(icon: .trash, size: .small)
@@ -550,21 +526,21 @@ struct ArtifactsView: View {
       host: host, artifact: artifact, menuShare: menuShare, published: model.sharing[host.id]?.page(artifact.id),
       share: {
         ArtifactOpens.opened(host.id, artifact.id)
-        opened = OpenedArtifact(hostId: host.id, id: artifact.id, opening: .share)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: .share))
       },
       versions: {
         ArtifactOpens.opened(host.id, artifact.id)
-        opened = OpenedArtifact(hostId: host.id, id: artifact.id, opening: .versions)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: .versions))
       },
       comments: {
         ArtifactOpens.opened(host.id, artifact.id)
-        opened = OpenedArtifact(hostId: host.id, id: artifact.id, opening: .comments)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: .comments))
       },
       rename: {
         newTitle = artifact.title
         renaming = ArtifactRef(hostId: host.id, id: artifact.id)
       },
-      openSession: { openSession = SessionRef(hostId: host.id, sessionId: $0) },
+      openSession: { app.openSessionFromArtifact(hostId: host.id, sessionId: $0, hasBackButton: false) },
       select: { enterSelection(preselecting: item.id) })
   }
 
@@ -785,7 +761,9 @@ private struct ArtifactsChrome: ViewModifier {
     } else {
       content
         .deskGround()
-        .kettuNavigationTitle(selecting ? selectionNavTitle : Text("Artifacts"), subtitle: selecting ? nil : counts)
+        .kettuNavigationTitle(
+          selecting ? selectionNavTitle : Text("Artifacts"), subtitle: selecting ? nil : counts, ground: Palette.desk
+        )
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(selecting)
         .toolbar { selectionToolbarItems }

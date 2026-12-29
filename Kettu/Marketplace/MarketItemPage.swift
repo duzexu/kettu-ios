@@ -105,7 +105,7 @@ struct MarketItemPage: View {
     }
     .deskForm()
     .kettuListMargin(.top, -6)
-    .navigationTitle(Text(verbatim: ""))
+    .kettuNavigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
     .kettuTrailingIcon {
       if let link = shareLink {
