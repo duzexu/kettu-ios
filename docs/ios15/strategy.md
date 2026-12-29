@@ -2,7 +2,7 @@
 
 [更新与适配计划](plan.md) · [通用控件查询手册](controls.md) · [工程规则](../../AGENTS.md)
 
-在选定的官方源码上维护 iPhone 与 iPad 的低版本支持。用户应能从相同入口完成相同操作，获得相同结果。保留 iOS 18 及以上版本的原有界面和交互。适配覆盖所有相关目标，默认修改范围限于界面兼容和必要的部署版本声明。
+在选定的官方源码上维护 iPhone 与 iPad 的低版本支持。用户应能从相同入口完成相同操作，获得相同结果。保留 iOS 18 及以上版本的原有界面和交互。适配覆盖所有相关目标，常规范围包括界面兼容、已有封装的等效复用和必要的部署版本声明。
 
 ## 系统与目标
 
@@ -28,29 +28,34 @@
 | 对象 | 允许范围 | 不可越过的边界 |
 |---|---|---|
 | 原版界面 | 直接复用原页面、布局和组件，仅替换目标系统无法使用的最小界面部分。 | 不另建一套应用入口、页面树或平行业务流程。不借适配改版、精简功能或重构无关代码。 |
-| 模型与状态 | 只兼容界面观察、显示和回传原有数据的方式。 | 不改动或复制模型、状态来源、业务判断、状态迁移及读写时机。界面不得维护第二份业务状态。 |
+| 模型与状态 | 兼容界面观察、显示和回传原有数据的方式。模型内受限的系统 API 可按下文等效复用已有封装。 | 保留原模型、状态来源、业务判断、状态迁移、隔离域及读写时机。界面不得维护第二份业务状态。 |
 | 导航与交互 | 仅适配页面和控件的系统呈现方式。 | 保留入口条件、路由、参数、返回关系、操作结果、回调时机与次数。不得为适应布局改变原有流程。 |
-| 业务与底层 | 只读核对原有行为，直接调用原有业务能力。 | 不修改、复制或重写业务逻辑。认证、配对、协议、网络、存储、缓存、权限判断和错误处理均受此约束，写在界面文件中的逻辑也一样。 |
+| 业务与底层 | 沿用官方业务实现。遇到目标系统不可用的 API，可直接接入行为等效的已有封装，包括上游新增的非界面调用点。 | 不修改、复制或重写业务逻辑。认证、配对、协议、网络、存储、缓存、权限判断和错误处理均受此约束，写在界面文件中的逻辑也一样。 |
 | 工程与依赖 | 只允许调整实现目标系统兼容所必需的最低版本声明。 | 不擅自更换依赖、修改签名或权限、移除工程目标、关闭兼容性检查或提高最低系统要求。 |
 
 原版已有缺陷保持原状，不修复、不记录、不建立缺陷清单。适配改动造成的行为偏差必须在本次适配范围内消除，不能归为原版行为。
 
 ## 已有系统调用的边界
 
-下列实现解决特定调用点的系统可用性问题。复查时对照原有输入、输出、调用顺序和失败处理。增加非界面调用点、改变业务或数据语义、替换自定义动画、增加扩展或依赖时，先说明受限 API、系统版本、影响和最小改动，单独确认后再做该部分。已有实现只覆盖原调用范围。
+以本次选定的官方版本为行为基准。上游新增、迁移或改变用途的调用，正式代码与 Debug 代码，都按同一标准判断。
+
+1. **直接复用。** 已有封装能保持官方行为时，无需另行确认。只替换受限 API，按需接入配套类型和导入。即使等待后会发请求、保存草稿或重试上传，只要这些动作由上游定义且适配不改变其条件、顺序和结果，就直接复用。
+2. **自行核实。** 先查封装定义、实际调用和下游读写，对照输入输出、时序、取消、失败与副作用。按风险补充 SDK 核对、边界样例或针对性测试。编译通过只说明接口可用。交接时简述等效依据和验证范围。
+3. **只问剩余差异。** 需要新建或扩展非界面兼容实现、核实后仍无法证明等效、可能改变业务或数据语义时，暂停相关部分，说明受限 API、系统版本、影响和最小方案。同一功能中已证实等效的部分继续实施。相同决策合并询问，保留对自定义动画替换、新增目标或依赖、签名及权限变更的单独授权要求。
 
 | 复查入口 | 需要保持的行为 |
 |---|---|
 | [属性观察](../../Kettu/Common/PropertyObservation.swift)、[读取跟踪](../../Packages/KettuKit/Sources/KettuKit/KettuTracked.swift) | 在实际读取处观察原实例。异步操作、延迟标签和绑定分开核对，保留旧值、新值、初次触发、取消和回调次数。 |
-| [锁](../../Packages/KettuKit/Sources/KettuKit/KettuMutex.swift)、[计时](../../Packages/KettuKit/Sources/KettuKit/KettuClock.swift) | 保留临界区、时钟语义、时长、截止时间、比较、重试和任务取消。 |
-| [本地文件](../../Packages/KettuKit/Sources/KettuKit/KettuLocalURL.swift)、[链接分量](../../Packages/KettuKit/Sources/KettuKit/KettuURLComponents.swift)、[文本匹配](../../Packages/KettuKit/Sources/KettuKit/KettuRegex.swift) | 分开核对本地路径、网络 URL 的编码和空值、正则捕获与替换。沿用原目录、命名、匹配范围和校验。 |
+| [计时](../../Packages/KettuKit/Sources/KettuKit/KettuClock.swift) | `Task.sleep(for:)` 可等效接入 `Task.kettuSleep(for:)` 和 `KettuDuration`。保留时钟、时长、精度、截止时间、重试、取消和原 `try` 或 `try?` 处理。原调用指定的容差或时钟无法表达时，不能静默丢弃参数。 |
+| [KettuMutex 和 KettuUnfairLock](../../Packages/KettuKit/Sources/KettuKit/KettuMutex.swift) | 对照实例生命周期、共享范围、受保护状态、临界区、锁顺序与隔离域。保留上游已有同步关系，不能借替换新增或拆分共享状态。 |
+| [本地文件](../../Packages/KettuKit/Sources/KettuKit/KettuLocalURL.swift)、[链接分量](../../Packages/KettuKit/Sources/KettuKit/KettuURLComponents.swift)、[文本匹配](../../Packages/KettuKit/Sources/KettuKit/KettuRegex.swift) | 核对路径组件、目录标记、文件保护、读写和清理顺序。网络 URL 保留编码、空值和准入结果。文本匹配核对范围、捕获、替换及边界输入的判断结果。 |
 | [登录呈现](../../Kettu/Account/KettuWebAuthenticationSession.swift)、[扫码](../../Kettu/Pairing/QRScanner.swift) | 保留登录、取消、错误回传、扫码识别和手动输入的原路径。系统版本与硬件支持分别判断。 |
 | [相册选择](../../Kettu/Common/CompatibilityPhotos.swift)、[按需分享](../../Kettu/Files/QuickLookPreview.swift)、[分享扩展](../../KettuShare/ShareModel.swift) | 保留选择顺序、类型、数量、权限和大小限制。文件提供器的临时 URL 在原回调内使用，导出仍由系统请求触发。 |
 | [实时活动](../../Kettu/Notifications/Following.swift)、[扩展同步](../../Kettu/AppGroup/AppGroupSync.swift) | 保留普通推送、原请求目标、快照、刷新顺序和原页面的审批流程。链接不能直接授权或批准请求。 |
 
 ## 复用边界的核对
 
-- 先沿现有调用查到真实读写对象。原调用移入新封装时，对照输入、输出、超时、取消、失败和副作用。新建跨任务共享状态、为新请求计时或增加落盘用途前单独确认。
+- 例如，官方在文件编辑器里新增了 500 毫秒防抖。复用等待接口时保留取消旧任务、检查取消状态和写回草稿的顺序。若适配需要另建存储或改动写回条件，只就该差异请求确认。
 - [主机时差](../../Packages/KettuKit/Sources/KettuKit/HostClock.swift)只在主线程观察原 `measured`，保持非隔离初始化。相对时间、延迟行和计时视图各查实际读值位置。[令牌单位](../../Packages/KettuKit/Sources/KettuKit/TokenUnit.swift)保留非隔离读取和原 App Group 键，旧版只在界面层订阅设置变化。
 - 沿[画廊](../../Kettu/Session/ReplyGalleryCard.swift)分开检查网址准入、图标请求、域名和路径展示。检查[外部 Bot](../../Kettu/Bots/ExternalSignIn.swift)粘贴时，只在用户点按后读取文本，沿用原绑定和提交动作。
 - [原位展开](../../Kettu/Session/OpenInPlace.swift)仅适配测量与放置。保留原插值、裁切、滚动锚点、中断处理与减弱动态设置。对照 [ThreadListScroller](../../Kettu/Session/ThreadListScroller.swift) 复核行高和列表位置。
