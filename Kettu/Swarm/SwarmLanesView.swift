@@ -450,7 +450,7 @@ struct SwarmLanesView: View {
       isPresented: isOpen, arrowEdge: .top, background: task.status == .waiting ? nil : SwarmPalette.tooltipBg
     ) {
       if task.status == .waiting {
-        approvalPopover(task)
+        approvalPopover(task, agent: agent)
       } else {
         detailsTooltip(task, agent: agent, endTs: endTs)
       }
@@ -478,8 +478,19 @@ struct SwarmLanesView: View {
     .accessibilityHidden(true)
   }
 
-  private func approvalPopover(_ task: SwarmLaneTask) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+  private func approvalPopover(_ task: SwarmLaneTask, agent: SwarmLaneAgent) -> some View {
+    let rawMemberName = task.approval?.memberName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let shownMember = rawMemberName.isEmpty ? agent.name : rawMemberName
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        SwarmMemberMark(name: shownMember, colorKey: agent.colorKey, size: 16)
+        Text(verbatim: shownMember)
+          .font(Typography.scaled(12, .medium, relativeTo: .caption))
+          .foregroundStyle(Palette.ink2)
+          .lineLimit(1)
+          .truncationMode(.tail)
+      }
+
       if let subject = task.approval?.subject {
         subjectTitle(subject)
           .font(Typography.scaled(13.5, .medium, relativeTo: .subheadline))

@@ -138,8 +138,29 @@ struct KettuMenuHeight<Content: View>: View {
     if #available(iOS 16.0, *) {
       MenuMaxHeightCapLayout(maxHeight: maxHeight) { content() }
     } else {
-      let cap = GeometrySafety.nonNegativeFinite(maxHeight)
-      content().frame(idealHeight: cap, maxHeight: cap, alignment: .top)
+      LegacyMenuHeight(cap: GeometrySafety.nonNegativeFinite(maxHeight), content: content())
+    }
+  }
+}
+
+/// Offer the cap to the rows, but size the glass from the padded stack inside the flexible frame.
+/// Keep the same rows mounted when their height changes, including any active share presenter.
+private struct LegacyMenuHeight<Content: View>: View {
+  let cap: CGFloat
+  let content: Content
+  @State private var size: CGSize?
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      content
+        .kettuGeometry(for: CGSize.self, of: { $0.size }) { size = $0 }
+        .frame(idealHeight: cap, maxHeight: cap, alignment: .top)
+        .layoutPriority(-1)
+      if let size {
+        Color.clear.frame(width: size.width, height: min(size.height, cap))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
     }
   }
 }

@@ -19,9 +19,14 @@ final class LinkConfirmation {
     let url: URL
   }
 
+  /// Whether `url` is an http/https web link with a non-empty host requiring confirmation.
+  static func isWebLink(_ url: URL) -> Bool {
+    ReplyLinkSafety.isConfirmableWebLink(url)
+  }
+
   /// Asks about a web link; anything else is not for this page.
   func ask(_ url: URL) -> Bool {
-    guard url.scheme == "http" || url.scheme == "https", url.kettuHost() != nil else { return false }
+    guard Self.isWebLink(url) else { return false }
     pending = PendingLink(url: url)
     return true
   }

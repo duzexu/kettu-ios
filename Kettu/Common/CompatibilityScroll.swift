@@ -458,10 +458,15 @@ struct KettuScrollPosition {
   private var storage: Any?
   fileprivate var request = 0
   fileprivate var point: CGPoint?
+  fileprivate var x: CGFloat?
   fileprivate var y: CGFloat?
 
-  init() {
-    if #available(iOS 18.0, *) { native = ScrollPosition(edge: .top) }
+  init(edge: Edge = .top) {
+    if #available(iOS 18.0, *) {
+      native = ScrollPosition(edge: edge)
+    } else if edge == .leading {
+      x = 0
+    }
   }
 
   @available(iOS 18.0, *)
@@ -476,6 +481,18 @@ struct KettuScrollPosition {
     } else {
       request += 1
       self.point = point
+      x = nil
+      y = nil
+    }
+  }
+
+  mutating func scrollTo(x: CGFloat) {
+    if #available(iOS 18.0, *) {
+      native.scrollTo(x: x)
+    } else {
+      request += 1
+      point = nil
+      self.x = x
       y = nil
     }
   }
@@ -486,6 +503,7 @@ struct KettuScrollPosition {
     } else {
       request += 1
       point = nil
+      x = nil
       self.y = y
     }
   }
@@ -496,6 +514,7 @@ struct KettuScrollPosition {
     } else {
       request += 1
       point = nil
+      x = nil
       y = nil
     }
   }
@@ -511,10 +530,15 @@ extension View {
         ScrollProbe(sample: { probe, scroll in
           let value = position.wrappedValue
           guard probe.lastValue as? Int != value.request, scroll.contentSize.height > 0 else { return }
+          if value.x != nil, scroll.contentSize.width <= 0 || scroll.bounds.width <= 0 { return }
           probe.lastValue = value.request
           var target = value.point ?? scroll.contentOffset
           let inset = scroll.adjustedContentInset
-          if value.point == nil { target.y = value.y ?? -inset.top }
+          if let x = value.x {
+            target.x = x - inset.left
+          } else if value.point == nil {
+            target.y = value.y ?? -inset.top
+          }
           target.x = max(-inset.left, min(target.x, scroll.contentSize.width - scroll.bounds.width + inset.right))
           target.y = max(-inset.top, min(target.y, scroll.contentSize.height - scroll.bounds.height + inset.bottom))
           scroll.setContentOffset(target, animated: probe.animated)

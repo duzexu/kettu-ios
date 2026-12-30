@@ -136,3 +136,53 @@ public struct PlanLimitReadTracker: Sendable {
     states = states.filter { $0.value != .failed }
   }
 }
+
+/// Observable shared store wrapping `PlanLimitReadTracker` so every active Usage view or window
+/// sees `.reading`, `.failed`, and completion updates even when a refresh outlives the view that
+/// started it.
+@MainActor
+public final class PlanLimitReadStore {
+  private var tracker: PlanLimitReadTracker
+  @KettuTracked public private(set) var states: [String: PlanLimitReadTracker.State] = [:]
+
+  public init(autoCooldown: Double = 15) {
+    self.tracker = PlanLimitReadTracker(autoCooldown: autoCooldown)
+  }
+
+  public func isAsking(_ key: String) -> Bool {
+    tracker.isAsking(key)
+  }
+
+  public func isCoolingDown(_ key: String, now: Double = Date.now.timeIntervalSince1970) -> Bool {
+    tracker.isCoolingDown(key, now: now)
+  }
+
+  @discardableResult
+  public func start(
+    _ keys: [String], force: Bool, quiet: Bool, bypassCooldown: Bool = false,
+    now: Double = Date.now.timeIntervalSince1970
+  ) -> [String] {
+    let started = tracker.start(keys, force: force, quiet: quiet, bypassCooldown: bypassCooldown, now: now)
+    syncStates()
+    return started
+  }
+
+  public func finish(
+    _ key: String, ok: Bool, quiet: Bool, cancelled: Bool,
+    now: Double = Date.now.timeIntervalSince1970
+  ) {
+    tracker.finish(key, ok: ok, quiet: quiet, cancelled: cancelled, now: now)
+    syncStates()
+  }
+
+  public func clearFailures() {
+    tracker.clearFailures()
+    syncStates()
+  }
+
+  private func syncStates() {
+    if states != tracker.states {
+      states = tracker.states
+    }
+  }
+}

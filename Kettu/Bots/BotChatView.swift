@@ -306,6 +306,13 @@ struct BotChatView: View {
               }
             }
           }
+          .kettuGeometry(for: CGFloat.self) {
+            GeometrySafety.nonNegativeFinite($0.size.height)
+          } action: { height in
+            if abs(height - header.insetHeight) > 0.5 || (height == 0 && header.insetHeight != 0) {
+              header.insetHeight = height
+            }
+          }
         }
         .environment(\.botHeader, header)
         .kettuOnChange(of: resolvedSessionId) { header.startOver() }

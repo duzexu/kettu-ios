@@ -1,5 +1,6 @@
 import KettuKit
 import SwiftUI
+import UIKit
 
 /// Whether the header over a Bot's chat is drawn in: once a finger moves the thread up, until one
 /// moves it down again, and while the user types. A class of its own, so a flip redraws the header
@@ -9,8 +10,14 @@ final class BotHeaderState {
   @KettuTracked private(set) var tight = false
   /// How much lower the header ends when it is not drawn in.
   @KettuTracked var lift: CGFloat = 0
+  /// Measured height of the top `safeAreaInset` stack reserved for the header and any state bar,
+  /// used to pull the underlying `List` up into the inset so touches below a drawn-in header land
+  /// inside the list's hit-testing frame.
+  @KettuTracked var insetHeight: CGFloat = 0
   /// The middle of the bar's buttons on the screen, which the header is level with once drawn in.
-  @KettuTracked var barMiddle: CGFloat? = nil
+  @KettuTracked private(set) var barMiddle: CGFloat? = nil
+  /// The clear button in the bar, whose place says where the bar's buttons are.
+  fileprivate weak var barButton: UIView?
   /// How wide the picture and the name are next to each other.
   @KettuTracked var rowWidth: CGFloat = 0
   private var movedUp = false
@@ -57,7 +64,17 @@ final class BotHeaderState {
 
   private func settle() {
     let next = (movedUp || typing) && !atTop
-    if tight != next { tight = next }
+    guard tight != next else { return }
+    // The bar moves its buttons while a page comes in or the phone is folded and says nothing after,
+    // so where they are is read as the header goes there.
+    if next { readBar() }
+    tight = next
+  }
+
+  fileprivate func readBar() {
+    guard let barButton, barButton.window != nil else { return }
+    let middle = barButton.convert(barButton.bounds, to: nil).midY
+    if middle > 0, abs(middle - (barMiddle ?? 0)) > 0.5 { barMiddle = middle }
   }
 
   static func motion(calm: Bool) -> Animation {
@@ -136,6 +153,7 @@ struct BotChatHeader: View {
   @ViewBuilder private var chatHeader: some View {
     let tight = state.tight
     Color.clear
+      .allowsHitTesting(false)
       .frame(height: max(0, tallHeight + 13 - barHeight))
       .frame(maxWidth: .infinity)
       .kettuGeometry(for: CGRect.self) {
@@ -154,6 +172,9 @@ struct BotChatHeader: View {
         }
         .offset(y: -barHeight)
         .animation(BotHeaderState.motion(calm: reduceMotion), value: tight)
+        // Drawn in, it lies under the bar, whose clear button takes its touches (`BotNavTitleView`);
+        // what is below belongs to the thread.
+        .allowsHitTesting(!tight)
       }
       .kettuOnChange(of: tallHeight - tightHeight, initial: true) { _, less in state.lift = less - 1 }
       .kettuOnChange(of: nameSize.width, initial: true) { _, name in
@@ -229,6 +250,8 @@ struct BotChatHeader: View {
     .accessibilityLabel(line.text.isEmpty ? Text(verbatim: bot.name) : Text(verbatim: "\(bot.name), \(line.text)"))
     .accessibilityHint("Opens what this Bot is and can do")
     .accessibilityAddTraits(.isButton)
+    // VoiceOver opens it drawn in too, where it takes no touches.
+    .accessibilityAction { open() }
   }
 
   /// The status bar's height, or the cutout's.
@@ -320,14 +343,28 @@ struct BotNavTitleView: View {
         Color.clear.frame(width: head.tight ? max(120, head.rowWidth) : 120, height: 44).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .background { BarButtonSpot(head: head) }
       .kettuGeometry(for: CGFloat.self) {
         $0.frame(in: .global).midY
-      } action: {
-        if $0 > 0 { head.barMiddle = $0 }
+      } action: { _ in
+        head.readBar()
       }
       .accessibilityHidden(true)
     }
   }
+}
+
+/// Stands where the clear button in the bar is, for the header to ask UIKit where that is now.
+private struct BarButtonSpot: UIViewRepresentable {
+  let head: BotHeaderState
+
+  func makeUIView(context: Context) -> UIView {
+    let view = UIView()
+    view.isUserInteractionEnabled = false
+    return view
+  }
+
+  func updateUIView(_ view: UIView, context: Context) { head.barButton = view }
 }
 
 /// The chats button at the bar's end, a blue dot on it while another chat has something new. An

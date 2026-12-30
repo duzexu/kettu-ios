@@ -42,7 +42,7 @@ struct UsageView: View {
   var body: some View {
     observingProperties(
       [
-        model.$board, model.$tile, model.$isImporting, model.$used, model.$limitReads, model.$focus,
+        model.$board, model.$tile, model.$isImporting, model.$used, model.limitReadChanges, model.$focus,
         model.$refusal, QuotaSources.shared.$byHost, QuotaSources.shared.$ring,
       ]
     ) { observingReads { usageContent } }
@@ -105,7 +105,11 @@ struct UsageView: View {
       if front { now = .now }
     }
     .kettuOnChange(of: quota.cards.map(\.id), initial: true) { find(quota) }
-    .kettuOnChange(of: hostId) { opened = nil }
+    .kettuOnChange(of: hostId) { old, _ in
+      opened = nil
+      if old != nil { wanted = nil }
+      model.resetFiltersForHostChange()
+    }
     .kettuOnChange(of: sort) { old, new in
       // The own order starts as the one that showed.
       guard new == .custom, order.isEmpty else { return }
@@ -296,7 +300,9 @@ private struct UsageBar: ViewModifier {
   @Environment(\.accessibilityReduceMotion) private var still
 
   func body(content: Content) -> some View {
-    observingProperties([model.$limitReads, model.$syncing, model.$readAt]) { observingReads { usageBar(content) } }
+    observingProperties([model.limitReadChanges, model.$syncing, model.$readAt]) {
+      observingReads { usageBar(content) }
+    }
   }
 
   @ViewBuilder private func usageBar(_ content: Content) -> some View {

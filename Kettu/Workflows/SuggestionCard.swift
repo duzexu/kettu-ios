@@ -108,6 +108,7 @@ struct SuggestionCard: View {
   @Environment(\.answersInDock) private var inDock
   @EnvironmentObject private var app: AppModel
   @State private var details = false
+  @State private var reconsidering = false
 
   private var host: HostModel { model.host }
   private var agent: String { host.harnessName(card.agentId) }
@@ -188,6 +189,13 @@ struct SuggestionCard: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .requestCard()
       .waitingCard(!starting)
+    }
+    .task(
+      id: card.answer.isWaiting && !save && !card.tools.isEmpty
+        ? "\(card.id)/\(host.state.isConnected)" : nil
+    ) {
+      guard card.answer.isWaiting, !save, !card.tools.isEmpty, host.state.isConnected else { return }
+      await cards.ensureToolsLoaded(for: card)
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(Text("Workflow suggestion"))
@@ -370,8 +378,13 @@ struct SuggestionCard: View {
   }
 
   private var declined: some View {
-    answered(icon: .flow, Text("Doing it here, without a workflow"), action: Text("Use it instead")) {
+    answered(
+      icon: .flow, Text("Doing it here, without a workflow"), action: Text("Use it instead"), disabled: reconsidering
+    ) {
+      guard !reconsidering else { return }
+      reconsidering = true
       Task {
+        defer { reconsidering = false }
         do {
           try await cards.answer(card, .reconsider, session: model.session)
         } catch {
@@ -382,7 +395,8 @@ struct SuggestionCard: View {
   }
 
   private func answered(
-    icon: ImageResource, tint: Color? = nil, _ text: Text, action: Text? = nil, run: @escaping () -> Void = {}
+    icon: ImageResource, tint: Color? = nil, _ text: Text, action: Text? = nil, disabled: Bool = false,
+    run: @escaping () -> Void = {}
   ) -> some View {
     HStack(spacing: 8) {
       Image(icon: icon).font(Typography.icon(15)).foregroundStyle(tint ?? Palette.ink3).frame(
@@ -394,7 +408,7 @@ struct SuggestionCard: View {
           action.foregroundStyle(Palette.control).frame(minHeight: 36).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!host.state.isConnected)
+        .disabled(!host.state.isConnected || disabled)
       }
     }
     .threadFont(14, relativeTo: .subheadline)

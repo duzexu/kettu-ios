@@ -141,7 +141,8 @@ struct ArtifactMenuItems: View {
       typedPdfLink(version: version)
     case .web, .canvas:
       KettuFileShareLink(
-        item: ArtifactPDF(client: host.client, id: artifact.id, version: version, title: artifact.title),
+        item: ArtifactPDF(
+          client: host.client, hostId: host.id, id: artifact.id, version: version, title: artifact.title),
         preview: artifact.title,
         menuShare: menuShare
       ) {
@@ -212,9 +213,11 @@ struct ArtifactMenuItems: View {
 /// shows it, when the share sheet asks for it.
 nonisolated struct ArtifactPDF: KettuFileExport {
   let client: HostClient
+  var hostId: String? = nil
   let id: String
   let version: Int
   let title: String
+  var strict = false
 
   static let contentType: UTType = .pdf
 
@@ -226,9 +229,11 @@ nonisolated struct ArtifactPDF: KettuFileExport {
 
   /// The page in a locked-down web view inside the window, under the app's views, then printed.
   @MainActor private func render() async throws -> Data {
-    let handler = ArtifactSchemeHandler(client: client, artifactId: id)
+    let handler = ArtifactSchemeHandler(client: client, artifactId: id, hostId: hostId, strict: strict)
+    // Read version metadata before configuring WebKit so strict artifacts start with `ownRuleList`.
+    let content = try await handler.content(version)
     // One with no page to print would come out as an empty sheet.
-    guard try await !handler.content(version).isUnknown,
+    guard !content.isUnknown,
       let configuration = await ArtifactWeb.configuration(handler),
       let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
     else { throw ArtifactFiles.failure }
@@ -238,7 +243,10 @@ nonisolated struct ArtifactPDF: KettuFileExport {
     view.isUserInteractionEnabled = false
     // Behind the app's own views, so it draws unseen; a snapshot keeps a lowered alpha.
     window.insertSubview(view, at: 0)
-    defer { view.removeFromSuperview() }
+    defer {
+      view.stopLoading()
+      view.removeFromSuperview()
+    }
     let url = handler.url(version: version)
     guardian.home = url
     let loaded = AsyncStream<Void> { continuation in
@@ -254,7 +262,7 @@ nonisolated struct ArtifactPDF: KettuFileExport {
       group.cancelAll()
     }
     if #available(iOS 16.0, *) {
-      try? await Task.sleep(for: .milliseconds(500))
+      try? await Task.kettuSleep(for: .milliseconds(500))
     } else {
       try? await Task.sleep(nanoseconds: 500_000_000)
     }
@@ -271,10 +279,12 @@ nonisolated struct ArtifactPDF: KettuFileExport {
 /// share sheet asks for it; the page reads through the computer as it does on screen.
 nonisolated struct ArtifactPNG: KettuFileExport {
   let client: HostClient
+  var hostId: String? = nil
   let id: String
   let version: Int
   let page: CanvasPage
   let title: String
+  var strict = false
 
   static let contentType: UTType = .png
 
@@ -285,11 +295,14 @@ nonisolated struct ArtifactPNG: KettuFileExport {
   }
 
   @MainActor private func render() async throws -> Data {
-    let handler = ArtifactSchemeHandler(client: client, artifactId: id)
+    let handler = ArtifactSchemeHandler(client: client, artifactId: id, hostId: hostId, strict: strict)
     handler.runtime = true
     handler.reachable = { true }
     defer { handler.closeFrame() }
-    guard let configuration = await ArtifactWeb.configuration(handler),
+    // Read version metadata before configuring WebKit so strict artifacts start with `ownRuleList`.
+    let content = try await handler.content(version)
+    guard !content.isUnknown,
+      let configuration = await ArtifactWeb.configuration(handler),
       let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
     else { throw ArtifactFiles.failure }
     let guardian = ArtifactWebGuard(origin: handler.origin)
@@ -299,7 +312,10 @@ nonisolated struct ArtifactPNG: KettuFileExport {
     view.scrollView.contentInsetAdjustmentBehavior = .never
     // Behind the app's own views, so it draws unseen; a snapshot keeps a lowered alpha.
     window.insertSubview(view, at: 0)
-    defer { view.removeFromSuperview() }
+    defer {
+      view.stopLoading()
+      view.removeFromSuperview()
+    }
     let url = handler.url(version: version, page: page)
     guardian.home = url
     let loaded = AsyncStream<Void> { continuation in
@@ -315,7 +331,7 @@ nonisolated struct ArtifactPNG: KettuFileExport {
     }
     // Time for what the page reads through the computer to be drawn.
     if #available(iOS 16.0, *) {
-      try? await Task.sleep(for: .seconds(1))
+      try? await Task.kettuSleep(for: .seconds(1))
     } else {
       try? await Task.sleep(nanoseconds: 1_000_000_000)
     }
@@ -369,7 +385,7 @@ nonisolated enum ArtifactFiles {
 
   static func waitForLoadTimeout() async {
     if #available(iOS 16.0, *) {
-      try? await Task.sleep(for: .seconds(8))
+      try? await Task.kettuSleep(for: .seconds(8))
     } else {
       try? await Task.sleep(nanoseconds: 8_000_000_000)
     }

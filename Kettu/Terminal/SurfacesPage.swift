@@ -230,7 +230,12 @@ struct SurfacesPage: View {
     }
     .drawer(isPresented: $keysOpen) {
       if let device = streaming {
-        DeviceKeysPanel(device: device) { devices.stream?.send(.button($0)) }
+        DeviceKeysPanel(device: device) {
+          guard isOnScreen, scenePhase == .active, let stream = devices.stream,
+            stream.deviceId == device.id, stream.watching
+          else { return }
+          stream.send(.button($0))
+        }
       }
     }
     .task {
@@ -293,12 +298,15 @@ struct SurfacesPage: View {
       if lock.sceneChanged(from: old, to: phase, appLocked: appLocked) {
         Task { await lock.unlock(automatic: true) }
       }
+      if phase == .inactive {
+        devices.stream?.clearPendingInputs()
+      }
       if phase == .background {
         // Frames decoded in the background would be thrown away, and the system ends the decoder.
         devices.stream?.stop()
       }
       if phase == .active {
-        if let stream = devices.stream, !stream.watching { stream.start() }
+        if isOnScreen, streaming != nil, let stream = devices.stream, !stream.watching { stream.start() }
       }
     }
     .onAppear {
@@ -454,6 +462,9 @@ struct SurfacesPage: View {
   }
 
   private func choose(_ surface: SessionSurface) {
+    if let stream = devices.stream, surface != .device(stream.deviceId) {
+      stream.clearPendingInputs()
+    }
     choice = surface
     lastShown[sessionId] = surface
   }
@@ -929,7 +940,11 @@ struct SurfacesPage: View {
       }
     }
     .kettuOnChange(of: device.operatedBy?.user) { _, isUser in
-      if isUser != false { deviceTapBubble = nil }
+      if isUser == false {
+        devices.stream?.clearPendingInputs()
+      } else {
+        deviceTapBubble = nil
+      }
     }
     // Under the screen rather than over it, so the bar hides none of what the agent does.
     .safeAreaInset(edge: .bottom, spacing: 0) {

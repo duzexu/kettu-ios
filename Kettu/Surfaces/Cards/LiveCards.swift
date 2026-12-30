@@ -928,7 +928,7 @@ private struct IslandClock: View {
       if index == 0 {
         LiveClock(since: since).foregroundStyle(inks.hot)
       } else {
-        IslandDots(size: 14)
+        StillDots(size: 14)
       }
     }
   }
@@ -962,7 +962,8 @@ struct IslandCount<Mark: View>: View {
           if !markLast { number }
         }
       } else if index == 1 {
-        mark
+        // Avoid archiving a second set of flipbook timers in the narrow fallback.
+        mark.environment(\.islandMotion, .still)
       } else {
         Circle().frame(width: 8, height: 8).accessibilityHidden(true)
       }

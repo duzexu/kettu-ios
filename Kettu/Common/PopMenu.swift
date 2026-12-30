@@ -1,5 +1,6 @@
 import KettuKit
 import SwiftUI
+import UIKit
 
 // Every small menu that opens at its button: one line a row, the icon first, the value and the
 // check at the end, and no text under a name. The one in use sits on a wash with its name in
@@ -138,7 +139,7 @@ struct PopButton<Label: View>: View {
         // The finger may lift outside the button, which then never fires.
         Task {
           if #available(iOS 16.0, *) {
-            try? await Task.sleep(for: .seconds(0.8))
+            try? await Task.kettuSleep(for: .seconds(0.8))
           } else {
             try? await Task.sleep(nanoseconds: 800_000_000)
           }
@@ -176,38 +177,132 @@ private struct PopHost: ViewModifier {
   private static let widest: CGFloat = 400
 
   func body(content: Content) -> some View {
-    content.environment(\.popState, pop).kettuGeometry(for: CGFloat.self) {
-      max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing)
-    } action: {
-      side = $0
-    }
-    .overlay {
-      observingProperties([pop.$open]) {
-        if pop.open {
-          GeometryReader { proxy in
-            observingProperties([pop.$frame]) { card(in: proxy.frame(in: .global)) }
+    content.environment(\.popState, pop)
+      .onAppear { PopKeyboardTracker.shared.start() }
+      .kettuGeometry(for: CGFloat.self) {
+        max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing)
+      } action: {
+        side = $0
+      }
+      .overlay {
+        observingProperties([pop.$open]) {
+          if pop.open {
+            PopOverlay(pop: pop, side: side, widest: Self.widest)
+              .ignoresSafeArea()
           }
-          .ignoresSafeArea()
         }
+      }
+  }
+}
+
+/// Overlay mounted only while a `PopButton` menu is open, tracking live soft-keyboard geometry
+/// without triggering body updates on the enclosing window while no menu is shown.
+private struct PopOverlay: View {
+  let pop: PopState
+  let side: CGFloat
+  let widest: CGFloat
+  @State private var hostWindow: UIWindow?
+  @State private var guideOverlap: CGFloat = 0
+  @State private var keyboardRevision = 0
+  @State private var subscriptionToken: UUID?
+
+  var body: some View {
+    GeometryReader { proxy in
+      let _ = keyboardRevision
+      let windowFrame = proxy.frame(in: .global)
+      observingProperties([pop.$frame]) { card(in: windowFrame, safeArea: proxy.safeAreaInsets) }
+    }
+    .background {
+      PopKeyboardProbe { window, overlap in
+        if hostWindow !== window { hostWindow = window }
+        if abs(guideOverlap - overlap) > 0.5 || (overlap == 0 && guideOverlap != 0) {
+          guideOverlap = overlap
+        }
+      }
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
+    .onAppear {
+      if let existing = subscriptionToken {
+        PopKeyboardTracker.shared.unsubscribe(existing)
+      }
+      subscriptionToken = PopKeyboardTracker.shared.subscribe {
+        keyboardRevision &+= 1
+      }
+    }
+    .onDisappear {
+      if let token = subscriptionToken {
+        PopKeyboardTracker.shared.unsubscribe(token)
+        subscriptionToken = nil
       }
     }
   }
 
-  private func card(in window: CGRect) -> some View {
+  private static func activeKeyWindow() -> UIWindow? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    return scenes.first { $0.activationState == .foregroundActive }?.keyWindow ?? scenes.first?.keyWindow
+  }
+
+  private func card(in window: CGRect, safeArea: EdgeInsets) -> some View {
+    let resolvedWindow = hostWindow ?? Self.activeKeyWindow()
     let button = pop.frame.offsetBy(dx: -window.minX, dy: -window.minY)
-    let up = button.midY > window.height / 2
+    let hardwareTop =
+      resolvedWindow.map {
+        max(0, $0.safeAreaInsets.top - max(0, window.minY))
+      } ?? 0
+    let hardwareBottom =
+      resolvedWindow.map {
+        CGFloat(
+          KeyboardInsetState.effectiveBottomSafeArea(
+            containerFrame: KeyboardRect(
+              x: Double(window.minX), y: Double(window.minY),
+              width: Double(window.width), height: Double(window.height)
+            ),
+            windowHeight: Double($0.bounds.height),
+            windowBottomSafeArea: Double($0.safeAreaInsets.bottom)
+          )
+        )
+      } ?? 0
+    let topInset = max(safeArea.top, hardwareTop)
+    let trackedOverlap = PopKeyboardTracker.shared.keyboardOverlap(
+      in: window,
+      window: resolvedWindow,
+      hasGuideOverlap: guideOverlap > 0.5
+    )
+    // When an ancestor does not ignore `.keyboard`, SwiftUI's `safeArea.bottom` already includes
+    // the keyboard; otherwise UIKit's tracker and layout guide supply the live keyboard overlap.
+    let keyboardOverlap = max(trackedOverlap, guideOverlap)
+    let bottomInset = max(safeArea.bottom, hardwareBottom)
+    let placement = FloatingMenuLayout.popoverVerticalPlacement(
+      anchorMinY: button.minY,
+      anchorMaxY: button.maxY,
+      containerHeight: window.height,
+      topInset: topInset,
+      bottomInset: bottomInset,
+      keyboardOverlap: keyboardOverlap,
+      gap: 6,
+      topMargin: 8,
+      bottomMargin: 8
+    )
+    let up = placement.opensUpward
     // A whole row's menu opens under its value, at the row's end.
     let trailing = button.midX > window.width / 2 || button.width > 280
-    let room = (up ? button.minY : window.height - button.maxY) - 6 - 56
+    let viewportHeight = max(0, placement.maxY - placement.minY)
+    let room = min(viewportHeight, max(56, placement.availableHeight))
     let margin = max(10, side)
     return ZStack {
       Color.clear.contentShape(Rectangle()).onTapGesture { pop.close() }
         .accessibilityLabel("Close menu").accessibilityAddTraits(.isButton)
-      let menu = PopCard(pop: pop, room: max(160, room), widest: min(Self.widest, max(0, window.width - margin * 2)))
+      let menu = PopCard(pop: pop, room: room, widest: min(widest, max(0, window.width - margin * 2)))
       if #available(iOS 16.0, *) {
-        PopPlace(button: button, up: up, trailing: trailing, margin: margin, room: max(160, room)) { menu }
+        PopPlace(
+          button: button, up: up, trailing: trailing, margin: margin, room: room,
+          minY: placement.minY, maxY: placement.maxY
+        ) { menu }
       } else {
-        LegacyPopPlace(button: button, up: up, trailing: trailing, margin: margin, width: window.width, card: menu)
+        LegacyPopPlace(
+          button: button, up: up, trailing: trailing, margin: margin, width: window.width,
+          minY: placement.minY, maxY: placement.maxY, card: menu)
       }
     }
     .transition(
@@ -231,6 +326,8 @@ private struct LegacyPopPlace: View {
   let trailing: Bool
   let margin: CGFloat
   let width: CGFloat
+  let minY: CGFloat
+  let maxY: CGFloat
   let card: PopCard
   @State private var size = CGSize.zero
 
@@ -238,10 +335,186 @@ private struct LegacyPopPlace: View {
     let x = FloatingMenuLayout.leadingOffset(
       anchorMinX: trailing ? button.maxX + 4 - size.width : button.minX - 8, anchorLeadInset: 0,
       menuWidth: size.width, containerWidth: width, horizontalMargin: margin)
-    let y = up ? button.minY - 6 - size.height : button.maxY + 6
+    let y = FloatingMenuLayout.popoverOriginY(
+      anchorMinY: button.minY, anchorMaxY: button.maxY, menuHeight: size.height, opensUpward: up,
+      minY: minY, maxY: maxY, gap: 6)
     card
       .kettuGeometry(for: CGSize.self, of: \.size) { size = $0 }
       .position(x: x + size.width / 2, y: y + size.height / 2)
+  }
+}
+
+/// Tracks the latest software keyboard screen frame without publishing SwiftUI state until a
+/// `PopOverlay` is actually mounted, so composer menus know the active keyboard height on frame 1.
+@MainActor
+private final class PopKeyboardTracker: NSObject {
+  static let shared = PopKeyboardTracker()
+
+  private var started = false
+  private var keyboardScreenFrame: CGRect?
+  private var subscribers: [UUID: @MainActor () -> Void] = [:]
+
+  func start() {
+    guard !started else { return }
+    started = true
+    let center = NotificationCenter.default
+    for name in [
+      UIResponder.keyboardWillShowNotification,
+      UIResponder.keyboardDidShowNotification,
+      UIResponder.keyboardWillChangeFrameNotification,
+      UIResponder.keyboardDidChangeFrameNotification,
+    ] {
+      center.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: name, object: nil)
+    }
+    for name in [
+      UIResponder.keyboardWillHideNotification,
+      UIResponder.keyboardDidHideNotification,
+      UIApplication.didEnterBackgroundNotification,
+    ] {
+      center.addObserver(self, selector: #selector(keyboardHidden(_:)), name: name, object: nil)
+    }
+  }
+
+  func subscribe(_ onChange: @escaping @MainActor () -> Void) -> UUID {
+    start()
+    let id = UUID()
+    subscribers[id] = onChange
+    return id
+  }
+
+  func unsubscribe(_ id: UUID) {
+    subscribers.removeValue(forKey: id)
+  }
+
+  func keyboardOverlap(in hostGlobalFrame: CGRect, window: UIWindow?, hasGuideOverlap: Bool) -> CGFloat {
+    guard let screenFrame = keyboardScreenFrame, let window else { return 0 }
+    if !hasGuideOverlap && !UIResponder.hasActiveTextInputFirstResponder(in: window) {
+      return 0
+    }
+    let keyboardInWindow =
+      if let screenSpace = window.windowScene?.screen.coordinateSpace {
+        window.convert(screenFrame, from: screenSpace)
+      } else {
+        window.convert(screenFrame, from: nil)
+      }
+    guard keyboardInWindow.width > 0, keyboardInWindow.height > 0,
+      keyboardInWindow.minY < window.bounds.height - 0.5,
+      keyboardInWindow.maxY > 0.5,
+      keyboardInWindow.maxX > hostGlobalFrame.minX + 0.5,
+      keyboardInWindow.minX < hostGlobalFrame.maxX - 0.5
+    else {
+      return 0
+    }
+    let allowsFloating = OrientationLock.supportsFreeRotation(in: window)
+    let dockTolerance = allowsFloating ? KeyboardInsetState.floatingTolerance : KeyboardInsetState.phoneDockTolerance
+    guard Double(keyboardInWindow.maxY) >= Double(window.bounds.height) - dockTolerance else {
+      return 0
+    }
+    return min(hostGlobalFrame.height, max(0, hostGlobalFrame.maxY - keyboardInWindow.minY))
+  }
+
+  @objc private func keyboardFrameChanged(_ notification: Notification) {
+    guard let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else {
+      return
+    }
+    keyboardScreenFrame = frame
+    notifySubscribers()
+  }
+
+  @objc private func keyboardHidden(_ notification: Notification) {
+    keyboardScreenFrame = nil
+    notifySubscribers()
+  }
+
+  private func notifySubscribers() {
+    for callback in subscribers.values {
+      callback()
+    }
+  }
+}
+
+/// Lightweight UIKit probe attached only while `PopOverlay` is visible to read the hosting
+/// `UIWindow` and live `UIKeyboardLayoutGuide` overlap (capturing 9-key candidate-bar changes).
+private struct PopKeyboardProbe: UIViewRepresentable {
+  let onUpdate: (UIWindow?, CGFloat) -> Void
+
+  func makeUIView(context: Context) -> ProbeView {
+    let view = ProbeView()
+    view.onUpdate = onUpdate
+    return view
+  }
+
+  func updateUIView(_ view: ProbeView, context: Context) {
+    view.onUpdate = onUpdate
+    view.report()
+  }
+
+  final class ProbeView: UIView {
+    var onUpdate: ((UIWindow?, CGFloat) -> Void)?
+    private let spacer = UIView()
+    private weak var lastWindow: UIWindow?
+    private var lastOverlap: CGFloat = -1
+
+    override init(frame: CGRect) {
+      super.init(frame: frame)
+      backgroundColor = .clear
+      isUserInteractionEnabled = false
+      keyboardLayoutGuide.followsUndockedKeyboard = false
+      if #available(iOS 17.0, *) { keyboardLayoutGuide.usesBottomSafeArea = false }
+      spacer.backgroundColor = .clear
+      spacer.isUserInteractionEnabled = false
+      spacer.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(spacer)
+      NSLayoutConstraint.activate([
+        spacer.leadingAnchor.constraint(equalTo: leadingAnchor),
+        spacer.widthAnchor.constraint(equalToConstant: 1),
+        spacer.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+        spacer.bottomAnchor.constraint(equalTo: bottomAnchor),
+      ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      report()
+    }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      report()
+    }
+
+    func report() {
+      let currentWindow = window
+      let overlap = measuredOverlap(in: currentWindow)
+      guard currentWindow !== lastWindow || abs(overlap - lastOverlap) > 0.5 || (overlap == 0 && lastOverlap != 0)
+      else {
+        return
+      }
+      lastWindow = currentWindow
+      lastOverlap = overlap
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.onUpdate?(currentWindow, overlap)
+      }
+    }
+
+    private func measuredOverlap(in window: UIWindow?) -> CGFloat {
+      guard let window, bounds.height > 0, bounds.width > 0 else { return 0 }
+      let guide = keyboardLayoutGuide.layoutFrame
+      guard guide.width > 0, guide.height > 0.5,
+        guide.minY < bounds.height - 0.5,
+        guide.maxY > 0.5
+      else {
+        return 0
+      }
+      if #unavailable(iOS 17.0), guide.height <= safeAreaInsets.bottom + 0.5 { return 0 }
+      let allowsFloating = OrientationLock.supportsFreeRotation(in: window)
+      let dockTolerance = allowsFloating ? KeyboardInsetState.floatingTolerance : KeyboardInsetState.phoneDockTolerance
+      guard Double(guide.maxY) >= Double(bounds.height) - dockTolerance else { return 0 }
+      return min(bounds.height, max(0, bounds.height - guide.minY))
+    }
   }
 }
 
@@ -254,6 +527,8 @@ private struct PopPlace: Layout {
   let trailing: Bool
   let margin: CGFloat
   let room: CGFloat
+  let minY: CGFloat
+  let maxY: CGFloat
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     proposal.replacingUnspecifiedDimensions()
@@ -266,7 +541,15 @@ private struct PopPlace: Layout {
     let x = FloatingMenuLayout.leadingOffset(
       anchorMinX: trailing ? button.maxX + 4 - size.width : button.minX - 8, anchorLeadInset: 0,
       menuWidth: size.width, containerWidth: bounds.width, horizontalMargin: margin)
-    let y = up ? button.minY - 6 - size.height : button.maxY + 6
+    let y = FloatingMenuLayout.popoverOriginY(
+      anchorMinY: button.minY,
+      anchorMaxY: button.maxY,
+      menuHeight: size.height,
+      opensUpward: up,
+      minY: minY,
+      maxY: maxY,
+      gap: 6
+    )
     card.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading, proposal: offer)
   }
 }

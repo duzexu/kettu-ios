@@ -19,7 +19,7 @@ struct ConfirmOnComputerView: View {
 
   var body: some View {
     observingProperties([
-      model.$step, model.$code, model.app.$chosenDeviceName,
+      model.$step, model.$code, model.app.deviceNameChanges,
       model.app.account.$status, model.app.account.regionStatus.$snapshot,
     ]) { confirmation }
   }

@@ -508,7 +508,6 @@ private struct SessionToolsGrid: View {
   @State private var terminals: TerminalsModel?
   @State private var devices: MobileDevicesModel
   @State private var plugins: HostPlugins
-  @State private var swarm: SwarmSessionModel
   @State private var addingPanel = false
 
   init(
@@ -526,18 +525,25 @@ private struct SessionToolsGrid: View {
     _terminals = State(initialValue: TerminalsModel.of(session.host))
     _devices = State(initialValue: MobileDevicesModel.of(session.host))
     _plugins = State(initialValue: HostPlugins.of(session.host))
-    _swarm = State(initialValue: SwarmSessionModel.of(session))
   }
 
   private var host: HostModel { session.host }
   private var sessionId: String { session.id }
+
+  private var cachedSwarm: SwarmSessionModel? {
+    SwarmSessionModel.cached(host: session.host, sessionId: session.id)
+  }
 
   private var shouldFollowSwarm: Bool {
     session.hasSwarm
       || session.summary?.swarm != nil
       || session.session?.origin == .subagent
       || session.summary?.origin == .subagent
-      || swarm.hasSwarm
+      || cachedSwarm?.hasSwarm == true
+  }
+
+  private var swarm: SwarmSessionModel? {
+    shouldFollowSwarm ? SwarmSessionModel.of(session) : cachedSwarm
   }
 
   /// Three to a row, two in a narrow column or once the text is too large for three.
@@ -573,11 +579,15 @@ private struct SessionToolsGrid: View {
       async let loadDevices: Void = loadDevicesIfNeeded()
       async let loadTabs: Void = host.ensureBrowserTabs(for: sessionId)
       async let followPlugins: Void = plugins.follow()
-      async let followSwarm: Void = followSwarmIfNeeded()
-      _ = await (loadTerminals, loadDevices, loadTabs, followPlugins, followSwarm)
+      _ = await (loadTerminals, loadDevices, loadTabs, followPlugins)
     }
-    .task(id: shouldFollowSwarm ? swarm.waitingRequestsKey : nil) {
-      guard shouldFollowSwarm else { return }
+    .task(id: shouldFollowSwarm ? "\(session.host.id)/\(session.id)" : nil) {
+      guard shouldFollowSwarm, let swarm else { return }
+      await Task.yield()
+      await swarm.follow()
+    }
+    .task(id: shouldFollowSwarm ? swarm?.waitingRequestsKey : nil) {
+      guard shouldFollowSwarm, let swarm else { return }
       await swarm.refreshPendingApprovals()
     }
   }
@@ -594,11 +604,6 @@ private struct SessionToolsGrid: View {
     }
   }
 
-  private func followSwarmIfNeeded() async {
-    guard shouldFollowSwarm else { return }
-    await swarm.follow()
-  }
-
   private var tileGrid: some View {
     LazyVGrid(columns: columns, spacing: 9) {
       SessionToolTile(.folder, Text("Files")) {
@@ -611,7 +616,7 @@ private struct SessionToolsGrid: View {
       observingReads { pageTile }
       deviceTile
       computerTile
-      if swarm.hasSwarm { SwarmTile(swarm: swarm) { onSelectPanel(.swarm) } }
+      if let swarm, swarm.hasSwarm { SwarmTile(swarm: swarm) { onSelectPanel(.swarm) } }
       BoardTile(host: host, session: session) { onSelectPanel(.board) }
       artifactsTile
       PluginTiles(host: host, plugins: plugins, onSelectPanel: onSelectPanel)

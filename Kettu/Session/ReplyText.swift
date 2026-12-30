@@ -308,14 +308,14 @@ struct ReplyAttributes {
           }
           continue
         }
-        let web = url.scheme == "http" || url.scheme == "https"
+        let web = ReplyLinkSafety.isWebScheme(url)
         let (name, line) = web ? (string, "") : FileReference.split(string)
         out.append(NSAttributedString(string: name, attributes: attributes))
         if !line.isEmpty {
           attributes[.foregroundColor] = UIColor(Palette.ink3)
           out.append(NSAttributedString(string: line, attributes: attributes))
         }
-      } else if let imageURL = run.imageURL, imageURL.scheme == "http" || imageURL.scheme == "https" {
+      } else if let imageURL = run.imageURL, ReplyLinkSafety.isWebScheme(imageURL) {
         // Remote images are shown as confirmed web links rather than fetched automatically.
         out.append(linkIcon(imageURL))
         out.append(NSAttributedString(string: "\u{2009}", attributes: base))
@@ -450,7 +450,7 @@ struct ReplyAttributes {
     if let pr, url.absoluteString == pr.url {
       return symbol(PullRequestLook.icon(pr.state), PullRequestLook.color(pr.state), tag: "pr:\(pr.state)")
     }
-    let web = url.scheme == "http" || url.scheme == "https"
+    let web = ReplyLinkSafety.isWebScheme(url)
     if web { lookups?.sites.append(url) }
     if web, let site = SiteIcons.shared.icon(for: url) {
       let hostKey = SiteIcon.site(of: url) ?? url.absoluteString
@@ -525,6 +525,9 @@ private struct ReplyTextBridge: UIViewRepresentable {
   func makeUIView(context: Context) -> ReplyTextView {
     let view = ReplyTextView(coordinator: context.coordinator)
     if #unavailable(iOS 16.0) { view.preferredWidth = preferredWidth }
+    context.coordinator.onReply = onReply
+    context.coordinator.sideChat = context.environment.sideChatPassage
+    context.coordinator.openURL = context.environment.openURL
     context.coordinator.threadRefs = context.environment.threadRefs
     view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     view.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -609,15 +612,12 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
   func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
     guard case .link(let url) = textItem.content else { return defaultAction }
     guard opens(url) else { return nil }
-    // Through the reply's own action, which opens a pull request in its sheet.
-    guard let openURL else { return defaultAction }
-    return UIAction { [weak self] _ in self?.open(url, using: openURL) }
-  }
-
-  private func open(_ url: URL, using openURL: OpenURLAction) {
-    guard opened.byTextView || CACurrentMediaTime() - opened.at > 0.8 else { return }
-    opened = (CACurrentMediaTime(), true)
-    openURL(url)
+    // Through the reply's own action, which opens a pull request in its sheet or confirms web links.
+    return UIAction { [weak self] _ in
+      guard let self, opened.byTextView || CACurrentMediaTime() - opened.at > 0.8 else { return }
+      opened = (CACurrentMediaTime(), true)
+      open(url)
+    }
   }
 
   // On earlier systems the text view handles standard links. The overlay supplies
@@ -627,11 +627,11 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
   ) -> Bool {
     guard opens(url) else { return false }
     guard interaction == .invokeDefaultAction else {
-      return threadRefs?.card(url) == nil && !LocalFileLink.isLocalURL(url)
-        && Artifacts.id(link: url.absoluteString) == nil
+      return threadRefs?.card(url) == nil && ReplyLinkSafety.menuPolicy(for: url) == .systemMail
     }
-    guard let openURL else { return true }
-    open(url, using: openURL)
+    guard opened.byTextView || CACurrentMediaTime() - opened.at > 0.8 else { return false }
+    opened = (CACurrentMediaTime(), true)
+    open(url)
     return false
   }
 
@@ -644,13 +644,29 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
       return .init(
         preview: .view(card.preview(width: previewWidth(in: textView.window))), menu: referenceMenu(card, url))
     }
-    // An artifact link has no menu: the default one would hand its address to the system.
-    guard opens(url), Artifacts.id(link: url.absoluteString) == nil else { return nil }
-    if LocalFileLink.isLocalURL(url) {
+    switch ReplyLinkSafety.menuPolicy(for: url) {
+    case .suppress:
+      return nil
+    case .localFile:
       guard let menu = fileMenu(url) else { return nil }
-      return .init(menu: menu)
+      return .init(preview: nil, menu: menu)
+    case .confirmedWebLink:
+      return .init(preview: nil, menu: webLinkMenu(url))
+    case .systemMail:
+      return .init(preview: nil, menu: defaultMenu)
     }
-    return .init(menu: defaultMenu)
+  }
+
+  /// Opens a link through the reply's `openURL` handler, falling back to `LinkConfirmation` for
+  /// web URLs so web links can never bypass confirmation even if `openURL` is unset.
+  func open(_ url: URL) {
+    if let openURL {
+      openURL(url)
+    } else if LinkConfirmation.isWebLink(url) {
+      _ = LinkConfirmation.shared.ask(url)
+    } else if !LocalFileLink.isLocalURL(url) {
+      UIApplication.shared.open(url)
+    }
   }
 
   fileprivate func previewWidth(in window: UIWindow?) -> CGFloat {
@@ -680,6 +696,20 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
     ReplyTextView.opens(url)
       || threadRefs != nil
         && (ThreadRefs.parse(link: url.absoluteString) != nil || Artifacts.id(link: url.absoluteString) != nil)
+  }
+
+  /// Custom menu for web links with no automatic preview, so long-pressing neither leaks an
+  /// unconfirmed network fetch nor bypasses `LinkConfirmation`.
+  fileprivate func webLinkMenu(_ url: URL) -> UIMenu {
+    let actions: [UIMenuElement] = [
+      UIAction(title: String(localized: "Open"), image: UIImage(resource: .external)) { [weak self] _ in
+        self?.open(url)
+      },
+      UIAction(title: String(localized: "Copy link"), image: UIImage(resource: .copy)) { _ in
+        UIPasteboard.general.string = url.absoluteString
+      },
+    ]
+    return UIMenu(children: actions)
   }
 
   fileprivate func referenceMenu(_ card: ThreadRefCard, _ url: URL) -> UIMenu {
@@ -772,8 +802,13 @@ extension ReplyTextView: UIContextMenuInteractionDelegate {
         menu
       }
     }
-    guard coordinator.opens(url), LocalFileLink.isLocalURL(url), let menu = coordinator.fileMenu(url) else {
-      return nil
+    let menu: UIMenu
+    switch ReplyLinkSafety.menuPolicy(for: url) {
+    case .confirmedWebLink: menu = coordinator.webLinkMenu(url)
+    case .localFile:
+      guard let file = coordinator.fileMenu(url) else { return nil }
+      menu = file
+    case .suppress, .systemMail: return nil
     }
     return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
   }
@@ -810,9 +845,14 @@ final class ReplyTextView: UIView {
   private var startsLeft: Bool?
   /// The text changed since it was laid out at `laidWidth`.
   private var stale = false
+  /// Sub-pixel tolerance for width comparisons so floating-point jitter during narrow-screen
+  /// self-sizing passes does not repeatedly invalidate TextKit 2 layout or redraw paragraph layers.
+  private static let widthTolerance: CGFloat = 0.25
   /// The width and text the paragraph layers were placed for.
   private var placedWidth: CGFloat = -1
   private var placedText: NSAttributedString?
+  /// Guards against repeated intrinsic-size invalidation loops for identical clipped bounds.
+  private var lastInvalidatedClip: (width: CGFloat, height: CGFloat, required: CGFloat)?
   /// Draws every paragraph again at the next placing, as colors resolve anew for a new appearance.
   private var redrawsAll = false
   private var overlay: UITextView?
@@ -838,9 +878,19 @@ final class ReplyTextView: UIView {
     startsLeft = nil
     stale = true
     placedText = nil
+    lastInvalidatedClip = nil
     setNeedsLayout()
     if invalidateSize {
-      invalidateIntrinsicContentSize()
+      if bounds.width.isFinite, bounds.width > 0, bounds.height.isFinite, bounds.height > 0 {
+        // Avoid triggering a cell self-sizing pass when an async replacement (such as a site icon
+        // swapping in for the placeholder globe) leaves the measured paragraph height unchanged.
+        let requiredHeight = size(for: bounds.width).height
+        if abs(requiredHeight - bounds.height) > 0.5 {
+          invalidateIntrinsicContentSize()
+        }
+      } else {
+        invalidateIntrinsicContentSize()
+      }
     }
     accessibilityLabel = Self.spokenText(in: newValue)
     accessibilityCustomActions = linkActions()
@@ -938,12 +988,19 @@ final class ReplyTextView: UIView {
     return size(for: nil)
   }
 
+  /// Quantizes finite positive widths to `widthTolerance` steps so sub-pixel layout jitter hits
+  /// the cached measurement instead of running full TextKit 2 layout again.
+  private static func widthCacheKey(_ width: CGFloat) -> CGFloat {
+    let clamped = max(1, width)
+    return (clamped / widthTolerance).rounded() * widthTolerance
+  }
+
   /// The text's size at `width`, or its natural size for nil, kept until the text changes: each
   /// layout asks the same few widths again, and laying out the text is what costs.
   func size(for width: CGFloat?) -> CGSize {
     let finiteWidth: CGFloat? =
       if let width, width.isFinite { max(1, width) } else { nil }
-    let key = finiteWidth ?? -1
+    let key = finiteWidth.map(Self.widthCacheKey) ?? -1
     if let known = sizes[key] { return known }
     if let finiteWidth, let natural = sizes[-1], natural.width <= finiteWidth {
       sizes[key] = natural
@@ -994,7 +1051,8 @@ final class ReplyTextView: UIView {
   /// The first and the last line's baselines from the top at `width`, as a text view reports them.
   func baselines(at width: CGFloat) -> (first: CGFloat, last: CGFloat) {
     let width = max(GeometrySafety.nonNegativeFinite(width, fallback: 1), 1)
-    if let known = lines[width] { return known }
+    let key = Self.widthCacheKey(width)
+    if let known = lines[key] { return known }
     lay(width)
     var first: CGFloat?
     var last: CGFloat = 0
@@ -1011,7 +1069,7 @@ final class ReplyTextView: UIView {
       return true
     }
     let found = (first: first ?? 0, last: last)
-    lines[width] = found
+    lines[key] = found
     return found
   }
 
@@ -1032,10 +1090,11 @@ final class ReplyTextView: UIView {
   }
 
   private func lay(_ width: CGFloat) {
-    guard width.isFinite, width > 0, width != laidWidth || stale, let container = layout.textContainer else { return }
+    let widthChanged = laidWidth < 0 || abs(width - laidWidth) > Self.widthTolerance
+    guard width.isFinite, width > 0, widthChanged || stale, let container = layout.textContainer else { return }
     // A short text, most of a table's, is as it was laid out for its natural size.
     if !stale, laidWidth == Self.unbounded, let natural = sizes[-1], natural.width <= width, isLeftAligned { return }
-    if width != laidWidth {
+    if widthChanged {
       container.size = CGSize(width: width, height: 0)
       layout.invalidateLayout(for: layout.documentRange)
     }
@@ -1048,14 +1107,29 @@ final class ReplyTextView: UIView {
     super.layoutSubviews()
     overlay?.frame = bounds
     let width = bounds.width
-    guard width.isFinite, width > 0, width != placedWidth || placedText !== text else { return }
-    let changedColumn = preferredWidth > 0 && width != columnWidth
-    placedWidth = width
-    placedText = text
-    place()
+    guard width.isFinite, width > 0 else { return }
+    let widthChanged = placedWidth < 0 || abs(width - placedWidth) > Self.widthTolerance
+    let textChanged = placedText !== text
+    let changedColumn = preferredWidth > 0 && widthChanged
+    if widthChanged || textChanged {
+      placedWidth = width
+      placedText = text
+      place()
+    }
     let requiredHeight = size(for: width).height
-    if changedColumn || (bounds.height.isFinite && bounds.height + 1 < requiredHeight) {
-      invalidateIntrinsicContentSize()
+    if bounds.height.isFinite, bounds.height + 1 < requiredHeight {
+      let quantizedWidth = Self.widthCacheKey(width)
+      let quantizedHeight = bounds.height.rounded()
+      if lastInvalidatedClip?.width != quantizedWidth
+        || lastInvalidatedClip?.height != quantizedHeight
+        || lastInvalidatedClip?.required != requiredHeight
+      {
+        lastInvalidatedClip = (quantizedWidth, quantizedHeight, requiredHeight)
+        invalidateIntrinsicContentSize()
+      }
+    } else {
+      lastInvalidatedClip = nil
+      if changedColumn { invalidateIntrinsicContentSize() }
     }
   }
 
@@ -1099,7 +1173,7 @@ final class ReplyTextView: UIView {
       paragraph.shown = shown
       paragraph.offset = offset
       paragraph.contentsScale = scale
-      paragraph.frame = placed
+      if paragraph.frame != placed { paragraph.frame = placed }
       if !kept { paragraph.setNeedsDisplay() }
       return true
     }
@@ -1151,14 +1225,14 @@ final class ReplyTextView: UIView {
   /// The text view laid over for a touch does not see that touch as a tap on its link, so the first
   /// tap is opened from here, unless the text view did see it.
   @objc private func firstTap(_ tap: UITapGestureRecognizer) {
-    guard let url = link(at: tap.location(in: self)), coordinator.opens(url), let openURL = coordinator.openURL else {
+    guard let url = link(at: tap.location(in: self)), coordinator.opens(url) else {
       return
     }
     let now = CACurrentMediaTime()
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [coordinator] in
       guard coordinator.opened.at < now - 0.3 else { return }
       coordinator.opened = (CACurrentMediaTime(), false)
-      openURL(url)
+      coordinator.open(url)
     }
   }
 
@@ -1231,11 +1305,7 @@ final class ReplyTextView: UIView {
       actions.append(
         UIAccessibilityCustomAction(name: name.isEmpty ? url.absoluteString : name) { [weak self] _ in
           guard let self else { return false }
-          if let openURL = self.coordinator.openURL {
-            openURL(url)
-          } else if !LocalFileLink.isLocalURL(url) {
-            UIApplication.shared.open(url)
-          }
+          self.coordinator.open(url)
           return true
         })
     }
@@ -1245,7 +1315,7 @@ final class ReplyTextView: UIView {
   /// Links that open from a reply: web links, mailto links, and local file-path references routed
   /// to the media viewer or file preview.
   static func opens(_ url: URL) -> Bool {
-    ["http", "https", "mailto", LocalFileLink.scheme].contains(url.scheme ?? "") || LocalFileLink.isLocalURL(url)
+    ReplyLinkSafety.isReplyOpenable(url)
   }
 
   /// VoiceOver-readable text for `range` (or the whole text), substituting labeled attachments such
@@ -1287,7 +1357,9 @@ nonisolated private final class ParagraphLayer: PlainLayer {
   override init() {
     super.init()
     isOpaque = false
-    needsDisplayOnBoundsChange = true
+    // `ReplyTextView.place()` explicitly tracks size, scale, offset, and content changes and
+    // triggers `setNeedsDisplay()` only when a paragraph actually needs rasterizing again.
+    needsDisplayOnBoundsChange = false
   }
 
   override init(layer: Any) { super.init(layer: layer) }

@@ -55,10 +55,12 @@ final class ThreadListScroller {
     let generation: UInt64
     let isBottom: Bool
     let settle: Bool
+    let landing: Bool
     let position: UICollectionView.ScrollPosition
     let animated: Bool
     let stopIfUserDragging: Bool
     let onlyIf: () -> Bool
+    let onSettled: (() -> Void)?
     let resolveTarget: () -> ThreadListScrollPlan.Target?
   }
 
@@ -72,8 +74,15 @@ final class ThreadListScroller {
   /// 落地贴底收敛参数：处理下方自调整高度 cell 撑高 contentSize 与流式输出新增行。
   private static let maxSettlePasses = 12
   private static let settleInterval = KettuDuration.milliseconds(40)
+  /// Frame-paced settle cadence during initial session landing so narrow-width self-sizing
+  /// converges quickly before the landing veil lifts.
+  private static let maxLandingSettlePasses = 18
+  private static let landingSettleInterval = KettuDuration.milliseconds(16)
   private static let settleTolerance: Double = 2
   private static let requiredSettledChecks = 2
+  /// Distance from the prior bottom within which synchronous `contentSize` growth keeps the
+  /// viewport pinned to the bottom in the same Core Animation frame.
+  private static let synchronousPinTolerance: Double = 48
 
   /// Follows the finger that moves the thread, such as for the header over a Bot's chat.
   let drag = ThreadDrag()
@@ -82,11 +91,21 @@ final class ThreadListScroller {
     didSet {
       drag.follow(listView)
       tap.follow(listView)
+      observeContentSize(of: listView)
     }
   }
   /// Called as a row of the thread starts to open or close under the finger, and once it is done.
   var opening: ((_ now: Bool) -> Void)?
+  /// Returns true when synchronous bottom-pinning should follow `contentSize` expansions.
+  var shouldPinBottom: (() -> Bool)?
+  /// True while a settling bottom scroll request (landing or jump-to-bottom) is in progress.
+  private(set) var isSettlingBottom = false
+  /// True during the initial non-animated bottom landing when opening a session.
+  private(set) var isLanding = false
   private var open: OpenedRow?
+  private var contentSizeObservation: NSKeyValueObservation?
+  private var isAdjustingBottomOffset = false
+  private var pendingBottomSync = false
   private weak var containerProbeView: UIView?
   private var requestGeneration: UInt64 = 0
   private var pendingRequest: Request?
@@ -95,6 +114,8 @@ final class ThreadListScroller {
   private var sent: (to: CGFloat, until: CFTimeInterval)?
 
   isolated deinit {
+    contentSizeObservation?.invalidate()
+    contentSizeObservation = nil
     drag.follow(nil)
     tap.follow(nil)
     open?.link.invalidate()
@@ -127,6 +148,105 @@ final class ThreadListScroller {
   func isNearTop(_ screens: CGFloat) -> Bool {
     guard let list = resolveLiveList() else { return false }
     return list.contentOffset.y + list.adjustedContentInset.top < list.bounds.height * screens
+  }
+
+  /// True when the backing list is scrolled past its top edge (content lies above the
+  /// top bar), read directly from UIKit so stale SwiftUI geometry cannot trigger premature prepends.
+  var hasContentAboveTop: Bool {
+    guard let list = resolveLiveList() else { return false }
+    return list.contentOffset.y + list.adjustedContentInset.top > 4
+  }
+
+  /// True when the backing list currently rests within `settleTolerance` of its bottom.
+  var isAtBottom: Bool {
+    guard let list = resolveLiveList() else { return false }
+    let remaining = ThreadListScrollPlan.remainingToBottom(
+      currentOffsetY: Double(list.contentOffset.y),
+      contentHeight: Double(list.contentSize.height),
+      boundsHeight: Double(list.bounds.height),
+      topInset: Double(list.adjustedContentInset.top),
+      bottomInset: Double(list.adjustedContentInset.bottom)
+    )
+    return remaining <= Self.settleTolerance
+  }
+
+  /// Observes `contentSize` on the live list so self-sizing cells, late-arriving
+  /// formulas/icons, and top insertions while following advance `contentOffset.y` synchronously in
+  /// the same Core Animation frame instead of drifting upward and snapping back a frame later.
+  private func observeContentSize(of list: UIScrollView?) {
+    contentSizeObservation?.invalidate()
+    contentSizeObservation = nil
+    guard let list else { return }
+    contentSizeObservation = list.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+      MainActor.assumeIsolated {
+        self?.handleContentSizeChange(in: list, oldSize: change.oldValue, newSize: change.newValue)
+      }
+    }
+  }
+
+  private func handleContentSizeChange(in list: UIScrollView, oldSize: CGSize?, newSize: CGSize?) {
+    guard list.window != nil,
+      list.bounds.width.isFinite, list.bounds.height.isFinite,
+      list.bounds.width > 0, list.bounds.height > 0,
+      let newSize, newSize.height.isFinite, newSize.height > 0
+    else { return }
+    guard !isOpening,
+      !(list.isTracking || list.isDragging || list.isDecelerating),
+      shouldPinBottom?() == true
+    else { return }
+
+    // Earlier lists already require the observed scroll phase to be idle in shouldPinBottom.
+    if #available(iOS 17.4, *), list.isScrollAnimating { return }
+
+    let oldHeight = (oldSize?.height.isFinite == true && (oldSize?.height ?? 0) > 0) ? oldSize!.height : 0
+    let deltaH = newSize.height - oldHeight
+    guard abs(deltaH) > 0.5 else { return }
+
+    if isLanding || isSettlingBottom {
+      applyBottomOffsetSynchronously(in: list)
+      return
+    }
+
+    guard oldHeight > 0, deltaH > 0.5 else { return }
+    let oldRemaining = ThreadListScrollPlan.remainingToBottom(
+      currentOffsetY: Double(list.contentOffset.y),
+      contentHeight: Double(oldHeight),
+      boundsHeight: Double(list.bounds.height),
+      topInset: Double(list.adjustedContentInset.top),
+      bottomInset: Double(list.adjustedContentInset.bottom)
+    )
+    if oldRemaining <= Self.synchronousPinTolerance {
+      applyBottomOffsetSynchronously(in: list)
+    }
+  }
+
+  private func applyBottomOffsetSynchronously(in list: UIScrollView) {
+    guard !isAdjustingBottomOffset else {
+      pendingBottomSync = true
+      return
+    }
+    isAdjustingBottomOffset = true
+    defer {
+      isAdjustingBottomOffset = false
+      pendingBottomSync = false
+    }
+    var remainingPasses = 4
+    repeat {
+      pendingBottomSync = false
+      let targetY = CGFloat(
+        ThreadListScrollPlan.bottomContentOffsetY(
+          contentHeight: Double(list.contentSize.height),
+          boundsHeight: Double(list.bounds.height),
+          topInset: Double(list.adjustedContentInset.top),
+          bottomInset: Double(list.adjustedContentInset.bottom)
+        )
+      )
+      guard targetY.isFinite else { break }
+      if abs(targetY - list.contentOffset.y) > 0.5 {
+        list.contentOffset = CGPoint(x: list.contentOffset.x, y: targetY)
+      }
+      remainingPasses -= 1
+    } while pendingBottomSync && remainingPasses > 0
   }
 
   /// UIKit is taking the list somewhere this scroller did not send it, as after a tap on the status
@@ -215,6 +335,9 @@ final class ThreadListScroller {
   func cancel() {
     requestGeneration &+= 1
     pendingRequest = nil
+    isSettlingBottom = false
+    isLanding = false
+    pendingBottomSync = false
     pendingTask?.cancel()
     pendingTask = nil
   }
@@ -224,16 +347,20 @@ final class ThreadListScroller {
     animated: Bool,
     stopIfUserDragging: Bool = true,
     settle: Bool = false,
+    landing: Bool = false,
     onlyIf: @escaping () -> Bool = { true },
+    onSettled: (() -> Void)? = nil,
     resolveTarget: @escaping () -> ThreadListScrollPlan.Target?
   ) {
     enqueue(
       isBottom: true,
       settle: settle,
+      landing: landing,
       position: .bottom,
       animated: animated,
       stopIfUserDragging: stopIfUserDragging,
       onlyIf: onlyIf,
+      onSettled: onSettled,
       resolveTarget: resolveTarget
     )
   }
@@ -249,10 +376,12 @@ final class ThreadListScroller {
     enqueue(
       isBottom: false,
       settle: false,
+      landing: false,
       position: position,
       animated: animated,
       stopIfUserDragging: stopIfUserDragging,
       onlyIf: onlyIf,
+      onSettled: nil,
       resolveTarget: resolveTarget
     )
   }
@@ -260,10 +389,12 @@ final class ThreadListScroller {
   private func enqueue(
     isBottom: Bool,
     settle: Bool,
+    landing: Bool,
     position: UICollectionView.ScrollPosition,
     animated: Bool,
     stopIfUserDragging: Bool,
     onlyIf: @escaping () -> Bool,
+    onSettled: (() -> Void)?,
     resolveTarget: @escaping () -> ThreadListScrollPlan.Target?
   ) {
     // 若用户主动触发的跳底收敛正在进行中，普通流式跟随请求不应打断并覆盖它。
@@ -281,13 +412,17 @@ final class ThreadListScroller {
       generation: requestGeneration,
       isBottom: isBottom,
       settle: settle,
+      landing: landing,
       position: position,
       animated: animated,
       stopIfUserDragging: stopIfUserDragging,
       onlyIf: onlyIf,
+      onSettled: onSettled,
       resolveTarget: resolveTarget
     )
     pendingRequest = request
+    isSettlingBottom = isBottom && settle
+    isLanding = isBottom && landing
     schedule(generation: request.generation)
   }
 
@@ -374,14 +509,23 @@ final class ThreadListScroller {
             continue
           }
           scrollListToBottom(listView, animated: request.animated)
+          if request.landing, !request.animated, !listView.hasUncommittedUpdates {
+            // Force immediate narrow-width cell measurement at the bottom viewport while the
+            // landing veil is still up, collapsing initial self-sizing passes into one frame.
+            listView.layoutIfNeeded()
+            scrollListToBottom(listView, animated: false)
+          }
+          var settled = true
           if request.settle {
-            await settleToBottom(
+            settled = await settleToBottom(
               generation: generation,
               request: request,
               initialAnimated: request.animated
             )
           }
+          let notify = settled && pendingRequest?.generation == generation ? request.onSettled : nil
           clearIfCurrent(generation)
+          notify?()
           return
 
         case .item:
@@ -447,7 +591,10 @@ final class ThreadListScroller {
     generation: UInt64,
     request: Request,
     initialAnimated: Bool
-  ) async {
+  ) async -> Bool {
+    let interval = request.landing && !initialAnimated ? Self.landingSettleInterval : Self.settleInterval
+    let maxPasses = request.landing && !initialAnimated ? Self.maxLandingSettlePasses : Self.maxSettlePasses
+
     if initialAnimated {
       for _ in 0..<Self.animationWaitSteps {
         try? await Task.kettuSleep(for: Self.animationWaitSlice)
@@ -457,15 +604,16 @@ final class ThreadListScroller {
           let listView = resolveLiveList(),
           !(listView.isTracking || listView.isDragging)
         else {
-          return
+          return false
         }
       }
     } else {
-      try? await Task.kettuSleep(for: Self.settleInterval)
+      try? await Task.kettuSleep(for: interval)
     }
 
     var settledChecks = 0
-    for _ in 0..<Self.maxSettlePasses {
+    var lastContentHeight: Double?
+    for _ in 0..<maxPasses {
       guard !Task.isCancelled,
         generation == requestGeneration,
         request.onlyIf(),
@@ -473,30 +621,36 @@ final class ThreadListScroller {
         listView.window != nil,
         !(listView.isTracking || listView.isDragging)
       else {
-        return
+        return false
       }
 
       if !listView.hasUncommittedUpdates {
+        let currentHeight = Double(listView.contentSize.height)
         let remaining = ThreadListScrollPlan.remainingToBottom(
           currentOffsetY: Double(listView.contentOffset.y),
-          contentHeight: Double(listView.contentSize.height),
+          contentHeight: currentHeight,
           boundsHeight: Double(listView.bounds.height),
           topInset: Double(listView.adjustedContentInset.top),
           bottomInset: Double(listView.adjustedContentInset.bottom)
         )
-        if remaining > Self.settleTolerance {
+        let heightChanged = lastContentHeight.map { abs(currentHeight - $0) > 1.0 } ?? false
+        lastContentHeight = currentHeight
+        if remaining > Self.settleTolerance || (request.landing && heightChanged) {
           settledChecks = 0
-          scrollListToBottom(listView, animated: false)
+          if remaining > Self.settleTolerance {
+            scrollListToBottom(listView, animated: false)
+          }
         } else {
           settledChecks += 1
           if settledChecks >= Self.requiredSettledChecks {
-            return
+            return true
           }
         }
       }
 
-      try? await Task.kettuSleep(for: Self.settleInterval)
+      try? await Task.kettuSleep(for: interval)
     }
+    return !Task.isCancelled && generation == requestGeneration && request.onlyIf()
   }
 
   /// Rebind through the container probe if the list was detached or replaced.
@@ -564,6 +718,8 @@ final class ThreadListScroller {
   private func clearIfCurrent(_ generation: UInt64) {
     if pendingRequest?.generation == generation {
       pendingRequest = nil
+      isSettlingBottom = false
+      isLanding = false
       pendingTask = nil
     }
   }

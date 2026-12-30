@@ -39,24 +39,220 @@ final class AppModel: @preconcurrency ObservableObject {
     return Publishers.MergeMany(
       (pairingRequests.cardChanges + [
         lock.stateChanges, lock.$unlocking, star.$record, star.$starring, star.$burst, star.$thanking, galleryChanges,
-        $phase, $allHosts, $selection, $section, $paths,
-        $pendingExternalBackfill, $language, $hostFilter, $hostOrder, $homeProjectLayout,
-        $homeProjectSort, $homeShowEmptyProjects, $selectingSessions, $cleaningBots, $online,
-        $homeOnly, $addingProject, $homeFlatProjectOrder, $regular, $youInList,
-        $youAsks, $usesSplitSelection, $pairing, $remoteDesktop, $openedPairing,
-        $toast, $shared, $needsLocalNetworkNote, $chosenDeviceName, $ownRelayDiscoveries,
-        $ownRelayDiscoveryRevision, $localMode,
-        $botChatAsked, $botChatGone, $homePinnedProjectOrder, $knownHostsIssue,
-        $addedComputers, $pinning, $sharedInboxRevision, $splitShowsTabRoot,
+        core.$phase, core.$allHosts, $_selection, $_section, $_paths,
+        $_pendingExternalBackfill, core.$language, core.$hostFilter, core.$hostOrder, core.$homeProjectLayout,
+        core.$homeProjectSort, core.$homeShowEmptyProjects, $_selectingSessions, $_cleaningBots, core.$online,
+        $_homeOnly, $_addingProject, core.$homeFlatProjectOrder, $_regular, $_youInList,
+        $_youAsks, $_usesSplitSelection, $_pairing, $_remoteDesktop, $_openedPairing,
+        $_toast, $_shared, core.$needsLocalNetworkNote, core.$chosenDeviceName, core.$ownRelayDiscoveries,
+        core.$ownRelayDiscoveryRevision, core.$localMode,
+        $_botChatAsked, core.$botChatGone, core.$homePinnedProjectOrder, core.$knownHostsIssue,
+        core.$addedComputers, $_pinning, core.$sharedInboxRevision, $_splitShowsTabRoot,
         account.$status, account.$relayOn, account.$preferredRelay, account.regionStatus.$snapshot,
       ]).compactMap { $0 })
   }
 
   enum Phase { case welcome, main }
 
-  @KettuTracked private(set) var phase: Phase = .welcome
+  /// App-wide shared domain state and services owned once across all iPadOS/iOS window scenes.
+  /// Per-window navigation, layout mode, and modal presentation state live directly on each
+  /// scene's `AppModel` instance so side-by-side iPad windows navigate independently.
+  fileprivate final class SharedCore {
+    @KettuTracked var phase: Phase = .welcome
+    @KettuTracked var allHosts: [HostModel] = []
+    @KettuTracked var botChatGone: BotChatGone? = nil
+    @KettuTracked var language = AppLanguage.stored(in: .standard, domain: Bundle.main.bundleIdentifier ?? "") {
+      didSet { language.store(in: .standard) }
+    }
+    @KettuTracked var hostFilter: String? = nil {
+      didSet { defaults.set(hostFilter, forKey: "computerFilter") }
+    }
+    @KettuTracked var hostOrder: [String] =
+      UserDefaults.standard.stringArray(forKey: HomeDisplayStorageKeys.hostOrder) ?? []
+    {
+      didSet { defaults.set(hostOrder, forKey: HomeDisplayStorageKeys.hostOrder) }
+    }
+    @KettuTracked var homeProjectLayout: HomeProjectLayout =
+      UserDefaults.standard.string(forKey: HomeDisplayStorageKeys.projectLayout)
+      .flatMap(HomeProjectLayout.init(rawValue:)) ?? .computer
+    {
+      didSet { defaults.set(homeProjectLayout.rawValue, forKey: HomeDisplayStorageKeys.projectLayout) }
+    }
+    @KettuTracked var homeProjectSort: HomeProjectSort =
+      UserDefaults.standard.string(forKey: HomeDisplayStorageKeys.projectSort)
+      .flatMap(HomeProjectSort.init(rawValue:)) ?? .custom
+    {
+      didSet { defaults.set(homeProjectSort.rawValue, forKey: HomeDisplayStorageKeys.projectSort) }
+    }
+    @KettuTracked var homeShowEmptyProjects: Bool =
+      UserDefaults.standard.object(forKey: HomeDisplayStorageKeys.showEmptyProjects) as? Bool ?? true
+    {
+      didSet { defaults.set(homeShowEmptyProjects, forKey: HomeDisplayStorageKeys.showEmptyProjects) }
+    }
+    @KettuTracked var online = true
+    @KettuTracked var homeFlatProjectOrder: [String] =
+      UserDefaults.standard.stringArray(forKey: HomeDisplayStorageKeys.flatProjectOrder) ?? []
+    {
+      didSet { defaults.set(homeFlatProjectOrder, forKey: HomeDisplayStorageKeys.flatProjectOrder) }
+    }
+    @KettuTracked var homePinnedProjectOrder: [String] =
+      UserDefaults.standard.stringArray(forKey: "homePinnedProjectOrder") ?? []
+    {
+      didSet { defaults.set(homePinnedProjectOrder, forKey: "homePinnedProjectOrder") }
+    }
+    @KettuTracked var addedComputers = 0
+    @KettuTracked var needsLocalNetworkNote = false
+    @KettuTracked var chosenDeviceName = UserDefaults.standard.string(forKey: "deviceName") {
+      didSet { defaults.set(chosenDeviceName, forKey: "deviceName") }
+    }
+    @KettuTracked var ownRelayDiscoveries: [OwnRelayDiscoverySummary] = []
+    @KettuTracked var ownRelayDiscoveryRevision = 0
+    @KettuTracked var localMode = UserDefaults.standard.bool(forKey: "localMode") {
+      didSet {
+        defaults.set(localMode, forKey: "localMode")
+        NotificationsModel.shared.syncAll()
+      }
+    }
+    @KettuTracked var knownHostsIssue: KnownHostStore.Issue? = nil
+    @KettuTracked var sharedInboxRevision = 0
+
+    let defaults = UserDefaults.standard
+    let folds = HomeFolds()
+    let lock = AppLock()
+    let account = AccountModel()
+    let overview = OverviewReads()
+    let overviewStore = OverviewStore()
+    let agentInbox = AgentInboxStore()
+    let requests = RequestStore()
+    let star = StarPrompt()
+    let pairingRequests = PairingRequests()
+    let fleetUpdates = FleetUpdateModel()
+    let knownHosts = KnownHostStore()
+    let ownRelayDiscoveryStore = OwnRelayDiscoveryStore()
+    let deviceKeys = DeviceKeyStore.shared
+    var peerSystem: LibDataChannelPeerSystem?
+    let deviceCache = DeviceCache()
+    var receivingShares = false
+    var receivesSharesAgain = false
+    var openedShareIds: Set<UUID> = []
+    var hasDeferredBotShares = false
+    let draftStore = DraftStore()
+    let network = NWPathMonitor()
+    var lastNetwork: [String]?
+    var cellularOnly = false
+    var foreground = false
+    var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    var sessionFocusStack: [(screen: UUID, ref: SessionRef)] = []
+
+    struct WindowEntry {
+      let id: UUID
+      weak var model: AppModel?
+    }
+
+    weak var rootApp: AppModel?
+    var windows: [WindowEntry] = []
+    var foregroundWindowIds: Set<UUID> = []
+    var activeWindowId: UUID?
+    var hasAdoptedInitialNavigation = false
+
+    func registerWindow(_ window: AppModel) {
+      windows.removeAll { $0.model == nil || $0.id == window.windowId }
+      windows.append(WindowEntry(id: window.windowId, model: window))
+      if activeWindowId == nil {
+        activeWindowId = window.windowId
+      }
+    }
+
+    func unregisterWindow(_ id: UUID) {
+      windows.removeAll { $0.model == nil || $0.id == id }
+      foregroundWindowIds.remove(id)
+      if activeWindowId == id {
+        activeWindowId =
+          windows.last(where: { foregroundWindowIds.contains($0.id) })?.id
+          ?? windows.last?.id
+      }
+    }
+
+    var liveWindows: [AppModel] {
+      windows.compactMap(\.model)
+    }
+
+    var preferredNavigationWindow: AppModel? {
+      let live = liveWindows
+      guard !live.isEmpty else { return nil }
+      if let activeId = activeWindowId,
+        let active = live.first(where: { $0.windowId == activeId }),
+        foregroundWindowIds.contains(activeId) || foregroundWindowIds.isEmpty
+      {
+        return active
+      }
+      if let fg = live.last(where: { foregroundWindowIds.contains($0.windowId) }) {
+        return fg
+      }
+      if let activeId = activeWindowId,
+        let active = live.first(where: { $0.windowId == activeId })
+      {
+        return active
+      }
+      return live.last
+    }
+  }
+
+  /// Stable identifier for this window scene's `AppModel`, used to scope multi-window notifications.
+  let windowId = UUID()
+  private let core: SharedCore
+  /// True only for the single process-level backing `AppModel` created by `KettuApp`; false for
+  /// every per-window scene `AppModel(sharing:)`.
+  private let isRootBacking: Bool
+  private weak var attachedWindow: UIWindow?
+
+  /// Resolves which `AppModel` owns navigation mutations: each window owns its own state, while
+  /// external calls routed through the process-level backing `AppModel` (notifications, Siri
+  /// shortcuts, benchmarks) target the currently active window once at least one window exists.
+  private var navigationTarget: AppModel {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      return active
+    }
+    return self
+  }
+
+  // MARK: - Per-window navigation & presentation backing storage
+
+  @KettuTracked private var _selection: SessionRef? = nil
+  @KettuTracked private var _section: AppSection = .home
+  @KettuTracked private var _paths: [AppSection: [AppRoute]] = [:]
+  @KettuTracked private var _botChatAsked: BotChatAsked? = nil
+  @KettuTracked private var _pendingExternalBackfill: PendingExternalBackfill? = nil
+  private var _listActs = false
+  @KettuTracked private var _selectingSessions = false
+  @KettuTracked private var _cleaningBots = false
+  @KettuTracked private var _homeOnly = HomeOnly.all
+  @KettuTracked private var _addingProject: AddProjectTarget? = nil
+  @KettuTracked private var _regular = false
+  @KettuTracked private var _youInList = false
+  @KettuTracked private var _splitShowsTabRoot = false
+  @KettuTracked private var _youAsks = 0
+  @KettuTracked private var _usesSplitSelection = false
+  @KettuTracked private var _pairing: PairingStart? = nil
+  @KettuTracked private var _remoteDesktop: RemoteDesktopTarget? = nil
+  @KettuTracked private var _openedPairing: PairingStart? = nil
+  @KettuTracked private var _toast: Toast? = nil
+  @KettuTracked private var _pinning: PinPickerTarget? = nil
+  private var _homeOnScreen = false
+  private var _homeVisibleAnchors: Set<String> = []
+  @KettuTracked private var _shared: SharedDestination? = nil
+
+  // MARK: - Shared app-wide state
+
+  private(set) var phase: Phase {
+    get { core.phase }
+    set { core.phase = newValue }
+  }
   /// Every host this device knows, those of another account than the one signed in now included.
-  @KettuTracked private(set) var allHosts: [HostModel] = []
+  private(set) var allHosts: [HostModel] {
+    get { core.allHosts }
+    set { core.allHosts = newValue }
+  }
   /// 当前账号可见的主机列表，按本机自定义主机顺序排列（联动首页、顶栏电脑选择器与电脑列表）。
   var hosts: [HostModel] {
     let signedIn = account.account?.profile.id
@@ -68,194 +264,314 @@ final class AppModel: @preconcurrency ObservableObject {
     let signedIn = account.account?.profile.id
     return allHosts.filter { $0.belongsElsewhere(signedIn: signedIn) }
   }
-  /// The session open beside the list on iPad.
-  @KettuTracked var selection: SessionRef? = nil
-  /// The section in front: the iPhone's tab, the iPad sidebar's choice.
-  @KettuTracked var section: AppSection = .home
-  /// 每个 Tab 导航栈当前压入的路由序列（iPhone 按 Tab 分栈，iPad 详情列统一使用 `.sessions`）。
-  @KettuTracked var paths: [AppSection: [AppRoute]] = [:]
+  /// The session open beside the list on iPad (scoped per window).
+  var selection: SessionRef? {
+    get { navigationTarget._selection }
+    set { navigationTarget._selection = newValue }
+  }
+  /// The section in front: the iPhone's tab, the iPad sidebar's choice (scoped per window).
+  var section: AppSection {
+    get { navigationTarget._section }
+    set { navigationTarget._section = newValue }
+  }
+  /// 每个 Tab 导航栈当前压入的路由序列（iPhone 按 Tab 分栈，iPad 详情列统一使用 `.sessions`；按窗口隔离）。
+  var paths: [AppSection: [AppRoute]] {
+    get { navigationTarget._paths }
+    set { navigationTarget._paths = newValue }
+  }
   /// The Bot chat last archived or deleted from its row on Home, for a page that shows it.
-  @KettuTracked var botChatGone: BotChatGone? = nil
-  @KettuTracked var botChatAsked: BotChatAsked? = nil
+  var botChatGone: BotChatGone? {
+    get { core.botChatGone }
+    set { core.botChatGone = newValue }
+  }
+  var botChatAsked: BotChatAsked? {
+    get { navigationTarget._botChatAsked }
+    set { navigationTarget._botChatAsked = newValue }
+  }
   /// 冷启动外部入口因缺少本地缓存而暂以单层打开的会话标记，待拉回归属信息后静默补入父级页。
-  @KettuTracked private var pendingExternalBackfill: PendingExternalBackfill? = nil
+  private var pendingExternalBackfill: PendingExternalBackfill? {
+    get { navigationTarget._pendingExternalBackfill }
+    set { navigationTarget._pendingExternalBackfill = newValue }
+  }
 
   /// 判断指定会话当前是否正等待冷启动异步补栈，避免常规会话订阅无关列表状态。
   func hasPendingExternalBackfill(hostId: String, sessionId: String) -> Bool {
     pendingExternalBackfill?.hostId == hostId && pendingExternalBackfill?.sessionId == sessionId
   }
   /// The language chosen for Kettu, which the whole interface is drawn again in when it changes.
-  @KettuTracked var language = AppLanguage.stored(in: .standard, domain: Bundle.main.bundleIdentifier ?? "") {
-    didSet { language.store(in: .standard) }
+  var language: AppLanguage {
+    get { core.language }
+    set { core.language = newValue }
   }
   /// The computer the tabs' lists are filtered to; nil, the default, shows every computer. Kept
   /// on this device across launches.
-  @KettuTracked var hostFilter: String? = nil {
-    didSet { defaults.set(hostFilter, forKey: "computerFilter") }
+  var hostFilter: String? {
+    get { core.hostFilter }
+    set { core.hostFilter = newValue }
   }
   /// 本机保存的主机自定义顺序（仅影响当前设备上的展示顺序，不回写远端主机）。
-  @KettuTracked var hostOrder: [String] =
-    UserDefaults.standard.stringArray(forKey: HomeDisplayStorageKeys.hostOrder) ?? []
-  {
-    didSet { defaults.set(hostOrder, forKey: HomeDisplayStorageKeys.hostOrder) }
+  var hostOrder: [String] {
+    get { core.hostOrder }
+    set { core.hostOrder = newValue }
   }
   /// Home lists projects as a tree their sessions open in, so a session opened from outside goes
   /// back to Home with its project open rather than to a project's page.
   let homeProjectStyle = HomeProjectStyle.tree
   /// 首页项目布局偏好：按电脑分组（默认）或平铺列表。
-  @KettuTracked var homeProjectLayout: HomeProjectLayout =
-    UserDefaults.standard.string(forKey: HomeDisplayStorageKeys.projectLayout)
-    .flatMap(HomeProjectLayout.init(rawValue:)) ?? .computer
-  {
-    didSet { defaults.set(homeProjectLayout.rawValue, forKey: HomeDisplayStorageKeys.projectLayout) }
+  var homeProjectLayout: HomeProjectLayout {
+    get { core.homeProjectLayout }
+    set { core.homeProjectLayout = newValue }
   }
   /// 首页项目排序偏好：自定义拖拽（默认）、最近活跃或按名称。
-  @KettuTracked var homeProjectSort: HomeProjectSort =
-    UserDefaults.standard.string(forKey: HomeDisplayStorageKeys.projectSort)
-    .flatMap(HomeProjectSort.init(rawValue:)) ?? .custom
-  {
-    didSet { defaults.set(homeProjectSort.rawValue, forKey: HomeDisplayStorageKeys.projectSort) }
+  var homeProjectSort: HomeProjectSort {
+    get { core.homeProjectSort }
+    set { core.homeProjectSort = newValue }
   }
   /// 首页是否显示尚无任何会话的空项目（默认开启）。
-  @KettuTracked var homeShowEmptyProjects: Bool =
-    UserDefaults.standard.object(forKey: HomeDisplayStorageKeys.showEmptyProjects) as? Bool ?? true
-  {
-    didSet { defaults.set(homeShowEmptyProjects, forKey: HomeDisplayStorageKeys.showEmptyProjects) }
+  var homeShowEmptyProjects: Bool {
+    get { core.homeShowEmptyProjects }
+    set { core.homeShowEmptyProjects = newValue }
   }
   /// The list beside the page was touched last, so what opens next takes the page's place.
-  var listActs = false
+  var listActs: Bool {
+    get { navigationTarget._listActs }
+    set { navigationTarget._listActs = newValue }
+  }
   /// Home's sessions are being chosen, to act on many at once.
-  @KettuTracked var selectingSessions = false
+  var selectingSessions: Bool {
+    get { navigationTarget._selectingSessions }
+    set { navigationTarget._selectingSessions = newValue }
+  }
   /// The Bots nobody uses are being gone through.
-  @KettuTracked var cleaningBots = false
+  var cleaningBots: Bool {
+    get { navigationTarget._cleaningBots }
+    set { navigationTarget._cleaningBots = newValue }
+  }
   /// This device has a network at all.
-  @KettuTracked private(set) var online = true
+  private(set) var online: Bool {
+    get { core.online }
+    set { core.online = newValue }
+  }
   /// What Home is narrowed to, until Kettu starts again.
-  @KettuTracked var homeOnly = HomeOnly.all
+  var homeOnly: HomeOnly {
+    get { navigationTarget._homeOnly }
+    set { navigationTarget._homeOnly = newValue }
+  }
   /// The computer a project is being opened on, over the page in front.
-  @KettuTracked var addingProject: AddProjectTarget? = nil
+  var addingProject: AddProjectTarget? {
+    get { navigationTarget._addingProject }
+    set { navigationTarget._addingProject = newValue }
+  }
   /// 平铺模式下本机保存的跨主机项目自定义拖拽顺序（key 为 `hostId/projectPath` 或 `hostId/:none`）。
-  @KettuTracked var homeFlatProjectOrder: [String] =
-    UserDefaults.standard.stringArray(forKey: HomeDisplayStorageKeys.flatProjectOrder) ?? []
-  {
-    didSet { defaults.set(homeFlatProjectOrder, forKey: HomeDisplayStorageKeys.flatProjectOrder) }
+  var homeFlatProjectOrder: [String] {
+    get { core.homeFlatProjectOrder }
+    set { core.homeFlatProjectOrder = newValue }
   }
   /// Local drag order for cross-computer projects inside Home's Pinned section (keys are `hostId/projectPath`).
-  @KettuTracked var homePinnedProjectOrder: [String] =
-    UserDefaults.standard.stringArray(forKey: "homePinnedProjectOrder") ?? []
-  {
-    didSet { defaults.set(homePinnedProjectOrder, forKey: "homePinnedProjectOrder") }
+  var homePinnedProjectOrder: [String] {
+    get { core.homePinnedProjectOrder }
+    set { core.homePinnedProjectOrder = newValue }
   }
   /// Which parents on Home are folded, as the user left them.
-  let folds = HomeFolds()
-  /// The iPad's layout, where every page is pushed on the detail column.
-  @KettuTracked private(set) var regular = false
-  /// You stands in the list's place beside the page, which its rows open.
-  @KettuTracked var youInList = false
+  let folds: HomeFolds
+  /// The iPad's layout, where every page is pushed on the detail column (scoped per window).
+  private(set) var regular: Bool {
+    get { navigationTarget._regular }
+    set { navigationTarget._regular = newValue }
+  }
+  /// You stands in the list's place beside the page, which its rows open (scoped per window).
+  var youInList: Bool {
+    get { navigationTarget._youInList }
+    set { navigationTarget._youInList = newValue }
+  }
   /// A tab's root is on screen in the iPad's layout, beside the page or in its place. `SplitMain`
-  /// keeps it, since it knows which columns there is room for.
-  @KettuTracked var splitShowsTabRoot = false
+  /// keeps it, since it knows which columns there is room for (scoped per window).
+  var splitShowsTabRoot: Bool {
+    get { navigationTarget._splitShowsTabRoot }
+    set { navigationTarget._splitShowsTabRoot = newValue }
+  }
   /// Counts each time You is asked for there, so a list put aside comes back for it.
-  @KettuTracked private(set) var youAsks = 0
+  private(set) var youAsks: Int {
+    get { navigationTarget._youAsks }
+    set { navigationTarget._youAsks = newValue }
+  }
   /// True when `SplitMain` is wide enough (`>= 820pt`) to dock two columns and present sessions
-  /// via `selection` beside the sidebar rather than pushing `.session` onto `paths[.home]`.
-  @KettuTracked var usesSplitSelection = false
+  /// via `selection` beside the sidebar rather than pushing `.session` onto `paths[.home]`
+  /// (scoped per window so narrow and wide iPad windows never overwrite each other).
+  var usesSplitSelection: Bool {
+    get { navigationTarget._usesSplitSelection }
+    set { navigationTarget._usesSplitSelection = newValue }
+  }
   /// The pairing page over the tabs, when it is open.
-  @KettuTracked var pairing: PairingStart? = nil
+  var pairing: PairingStart? {
+    get { navigationTarget._pairing }
+    set { navigationTarget._pairing = newValue }
+  }
   /// Counts the computers added, as Done on the page that says so is tapped, so the page the scanner
   /// was opened from can close too.
-  @KettuTracked var addedComputers = 0
+  var addedComputers: Int {
+    get { core.addedComputers }
+    set { core.addedComputers = newValue }
+  }
   /// The full-screen Remote Desktop viewer over the tabs, when it is open.
-  @KettuTracked var remoteDesktop: RemoteDesktopTarget? = nil
+  var remoteDesktop: RemoteDesktopTarget? {
+    get { navigationTarget._remoteDesktop }
+    set { navigationTarget._remoteDesktop = newValue }
+  }
   /// A pairing link another app opened Kettu with, until the welcome page or the tabs open it.
-  @KettuTracked var openedPairing: PairingStart? = nil
+  var openedPairing: PairingStart? {
+    get { navigationTarget._openedPairing }
+    set { navigationTarget._openedPairing = newValue }
+  }
   /// Face ID before Kettu shows, when the user turned it on.
-  let lock = AppLock()
+  let lock: AppLock
   /// The Kettu account, which reaches hosts through the relay while signed in.
-  let account = AccountModel()
+  let account: AccountModel
   /// What the Overview read of its sessions and tasks, kept while it is closed.
-  let overview = OverviewReads()
+  let overview: OverviewReads
+  /// Overview tab state, kind filter, edit mode, away tracker, and row/batch actions.
+  let overviewStore: OverviewStore
   /// Non-blocking Agent Inbox messages across all paired computers (`agentInbox.*`).
-  let agentInbox = AgentInboxStore()
+  let agentInbox: AgentInboxStore
   /// The requests waiting on every computer, which the request bar shows on each tab root.
-  let requests = RequestStore()
+  let requests: RequestStore
   /// Starring Kettu on GitHub, and when to ask.
-  let star = StarPrompt()
+  let star: StarPrompt
   /// Requests of the account to join one of these computers, which this iPhone answers too.
-  let pairingRequests = PairingRequests()
+  let pairingRequests: PairingRequests
   /// Coordinates one-click updates across all paired computers from this device.
-  let fleetUpdates = FleetUpdateModel()
+  let fleetUpdates: FleetUpdateModel
   /// The note at the bottom of the screen, such as an archive the user can still undo.
-  @KettuTracked var toast: Toast? = nil
+  var toast: Toast? {
+    get { navigationTarget._toast }
+    set { navigationTarget._toast = newValue }
+  }
   /// The item whose pin place picker is open from a swipe or button.
-  @KettuTracked var pinning: PinPickerTarget? = nil
+  var pinning: PinPickerTarget? {
+    get { navigationTarget._pinning }
+    set { navigationTarget._pinning = newValue }
+  }
   /// Whether Home's list is currently visible on screen (not covered by a pushed page).
-  var homeOnScreen = false
+  var homeOnScreen: Bool {
+    get { navigationTarget._homeOnScreen }
+    set { navigationTarget._homeOnScreen = newValue }
+  }
   /// Section headers and project rows currently visible in Home's list, used to decide whether a
   /// pin's new place is out of view and needs a toast with Undo.
-  var homeVisibleAnchors: Set<String> = []
+  var homeVisibleAnchors: Set<String> {
+    get { navigationTarget._homeVisibleAnchors }
+    set { navigationTarget._homeVisibleAnchors = newValue }
+  }
   /// Where something shared from another app went, for the navigation to open and then clear.
-  @KettuTracked var shared: SharedDestination? = nil
+  var shared: SharedDestination? {
+    get { navigationTarget._shared }
+    set { navigationTarget._shared = newValue }
+  }
 
   /// The explanation before the first direct connection, which comes before the system's own
   /// local network prompt.
-  @KettuTracked private(set) var needsLocalNetworkNote = false
+  private(set) var needsLocalNetworkNote: Bool {
+    get { core.needsLocalNetworkNote }
+    set { core.needsLocalNetworkNote = newValue }
+  }
   /// The name chosen in Settings for this device on the hosts it pairs with from now on; nil for
   /// the suggested one.
-  @KettuTracked var chosenDeviceName = UserDefaults.standard.string(forKey: "deviceName") {
-    didSet { defaults.set(chosenDeviceName, forKey: "deviceName") }
+  var deviceNameChanges: ObservableObjectPublisher? { core.$chosenDeviceName }
+  var chosenDeviceName: String? {
+    get { core.chosenDeviceName }
+    set { core.chosenDeviceName = newValue }
   }
   /// Non-sensitive summaries of saved self-hosted relay discovery entries (keys stay isolated in Keychain).
-  @KettuTracked private(set) var ownRelayDiscoveries: [OwnRelayDiscoverySummary] = []
+  private(set) var ownRelayDiscoveries: [OwnRelayDiscoverySummary] {
+    get { core.ownRelayDiscoveries }
+    set { core.ownRelayDiscoveries = newValue }
+  }
   /// Primary saved self-hosted discovery summary for compatibility.
   var ownRelayDiscovery: OwnRelayDiscoverySummary? { ownRelayDiscoveries.first }
   /// Revision counter incremented whenever saved self-hosted discovery entries change.
-  @KettuTracked private(set) var ownRelayDiscoveryRevision = 0
+  private(set) var ownRelayDiscoveryRevision: Int {
+    get { core.ownRelayDiscoveryRevision }
+    set { core.ownRelayDiscoveryRevision = newValue }
+  }
   /// Local, chosen in the onboarding: this device goes through none of Kettu's servers, so it
   /// signs in to no account and gives its hosts no push target. Signing in ends it.
-  @KettuTracked var localMode = UserDefaults.standard.bool(forKey: "localMode") {
-    didSet {
-      defaults.set(localMode, forKey: "localMode")
-      NotificationsModel.shared.syncAll()
-    }
+  var localMode: Bool {
+    get { core.localMode }
+    set { core.localMode = newValue }
   }
 
-  private let defaults = UserDefaults.standard
-  let knownHosts = KnownHostStore()
+  private var defaults: UserDefaults { core.defaults }
+  let knownHosts: KnownHostStore
   /// What of the known hosts' file could not be read, for the notice in the lists.
-  @KettuTracked private(set) var knownHostsIssue: KnownHostStore.Issue? = nil
-  let ownRelayDiscoveryStore = OwnRelayDiscoveryStore()
-  private let deviceKeys = DeviceKeyStore.shared
-  private var peerSystem: LibDataChannelPeerSystem?
-  let deviceCache = DeviceCache()
+  private(set) var knownHostsIssue: KnownHostStore.Issue? {
+    get { core.knownHostsIssue }
+    set { core.knownHostsIssue = newValue }
+  }
+  let ownRelayDiscoveryStore: OwnRelayDiscoveryStore
+  private var deviceKeys: DeviceKeyStore { core.deviceKeys }
+  private var peerSystem: LibDataChannelPeerSystem? {
+    get { core.peerSystem }
+    set { core.peerSystem = newValue }
+  }
+  let deviceCache: DeviceCache
   /// A read of what was shared is under way, and whether to read once more after it, for a share that
   /// came meanwhile.
-  var receivingShares = false
-  var receivesSharesAgain = false
-  var openedShareIds: Set<UUID> = []
-  var hasDeferredBotShares = false
+  var receivingShares: Bool {
+    get { core.receivingShares }
+    set { core.receivingShares = newValue }
+  }
+  var receivesSharesAgain: Bool {
+    get { core.receivesSharesAgain }
+    set { core.receivesSharesAgain = newValue }
+  }
+  var openedShareIds: Set<UUID> {
+    get { core.openedShareIds }
+    set { core.openedShareIds = newValue }
+  }
+  var hasDeferredBotShares: Bool {
+    get { core.hasDeferredBotShares }
+    set { core.hasDeferredBotShares = newValue }
+  }
   /// Bumped when shares for an empty Bot chat arrive so an open `BotChatView` applies them at once.
-  @KettuTracked var sharedInboxRevision = 0
+  var sharedInboxRevision: Int {
+    get { core.sharedInboxRevision }
+    set { core.sharedInboxRevision = newValue }
+  }
 
   func retryDeferredBotShares() {
     guard hasDeferredBotShares else { return }
     hasDeferredBotShares = false
     receiveShares()
   }
-  let draftStore = DraftStore()
-  private let network = NWPathMonitor()
+  let draftStore: DraftStore
+  private var network: NWPathMonitor { core.network }
   /// The interfaces and gateways of the last network path, empty while there is none.
-  private var lastNetwork: [String]?
+  private var lastNetwork: [String]? {
+    get { core.lastNetwork }
+    set { core.lastNetwork = newValue }
+  }
   /// 当前是否仅处于蜂窝移动网络（无 Wi-Fi/有线且无 VPN），用于跳过局域网私有直连地址。
-  private var cellularOnly = false
+  private var cellularOnly: Bool {
+    get { core.cellularOnly }
+    set { core.cellularOnly = newValue }
+  }
   /// Off until the scene first says the app is in front, so a launch in the background, as for a
   /// push or a notification's action, reaches no host of its own accord.
-  private(set) var foreground = false
+  private(set) var foreground: Bool {
+    get { core.foreground }
+    set { core.foreground = newValue }
+  }
   /// The time iOS gives the app after it leaves the foreground, held until it runs out or the app is back.
-  private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+  private var backgroundTask: UIBackgroundTaskIdentifier {
+    get { core.backgroundTask }
+    set { core.backgroundTask = newValue }
+  }
   /// Visible `SessionScreen` instances ordered by most recent appearance so Live Activities follow
   /// the session the user is viewing when moving to the background.
-  private var sessionFocusStack: [(screen: UUID, ref: SessionRef)] = []
+  private var sessionFocusStack: [(screen: UUID, ref: SessionRef)] {
+    get { core.sessionFocusStack }
+    set { core.sessionFocusStack = newValue }
+  }
 
   /// The session currently on screen, if any.
   var focusedSession: SessionRef? { sessionFocusStack.last?.ref }
@@ -297,6 +613,24 @@ final class AppModel: @preconcurrency ObservableObject {
   }
 
   init() {
+    let shared = SharedCore()
+    core = shared
+    isRootBacking = true
+    folds = shared.folds
+    lock = shared.lock
+    account = shared.account
+    overview = shared.overview
+    overviewStore = shared.overviewStore
+    agentInbox = shared.agentInbox
+    requests = shared.requests
+    star = shared.star
+    pairingRequests = shared.pairingRequests
+    fleetUpdates = shared.fleetUpdates
+    knownHosts = shared.knownHosts
+    ownRelayDiscoveryStore = shared.ownRelayDiscoveryStore
+    deviceCache = shared.deviceCache
+    draftStore = shared.draftStore
+    shared.rootApp = self
     pairingRequests.app = self
     let regions = account.regions
     peerSystem = LibDataChannelPeerSystem {
@@ -333,7 +667,119 @@ final class AppModel: @preconcurrency ObservableObject {
         BlockRenderer.shared.trimMemory()
         ProjectIconImageCache.trimMemory()
         MediaLoading.trimMemory()
+        SwarmSessionModel.trimMemory()
       }
+    }
+  }
+
+  /// Creates a per-window `AppModel` sharing `root`'s hosts, connections, account, and stores
+  /// while keeping navigation stacks, split selection, and modal sheets isolated per scene.
+  init(sharing root: AppModel) {
+    let shared = root.core
+    core = shared
+    isRootBacking = false
+    folds = shared.folds
+    lock = shared.lock
+    account = shared.account
+    overview = shared.overview
+    overviewStore = shared.overviewStore
+    agentInbox = shared.agentInbox
+    requests = shared.requests
+    star = shared.star
+    pairingRequests = shared.pairingRequests
+    fleetUpdates = shared.fleetUpdates
+    knownHosts = shared.knownHosts
+    ownRelayDiscoveryStore = shared.ownRelayDiscoveryStore
+    deviceCache = shared.deviceCache
+    draftStore = shared.draftStore
+    if !core.hasAdoptedInitialNavigation {
+      core.hasAdoptedInitialNavigation = true
+      _selection = root._selection
+      _section = root._section
+      _paths = root._paths
+      _botChatAsked = root._botChatAsked
+      _pendingExternalBackfill = root._pendingExternalBackfill
+      _youInList = root._youInList
+      _openedPairing = root._openedPairing
+      _toast = root._toast
+      _shared = root._shared
+      root._selection = nil
+      root._section = .home
+      root._paths = [:]
+      root._botChatAsked = nil
+      root._pendingExternalBackfill = nil
+      root._youInList = false
+      root._openedPairing = nil
+      root._toast = nil
+      root._shared = nil
+    }
+    core.registerWindow(self)
+  }
+
+  isolated deinit {
+    guard !isRootBacking else { return }
+    core.unregisterWindow(windowId)
+    if core.foreground && core.foregroundWindowIds.isEmpty {
+      let hasOtherForegroundScene = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .contains { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+      if !hasOtherForegroundScene {
+        core.rootApp?.setForeground(false)
+      }
+    }
+  }
+
+  /// Records the `UIWindow` hosting this window scene's `AppModel`.
+  func attachWindow(_ window: UIWindow?) {
+    attachedWindow = window
+    if window?.isKeyWindow == true {
+      markWindowActive()
+    }
+  }
+
+  /// Marks this window as the active navigation/shortcut target across side-by-side iPad windows.
+  func markWindowActive() {
+    guard !isRootBacking else { return }
+    core.activeWindowId = windowId
+  }
+
+  private func markWindowActiveIfForeground() {
+    guard !isRootBacking else { return }
+    if attachedWindow == nil || attachedWindow?.windowScene?.activationState == .foregroundActive {
+      core.activeWindowId = windowId
+    }
+  }
+
+  /// True when this window should handle global (window-unscoped) hardware keyboard shortcuts.
+  var isActiveNavigationWindow: Bool {
+    if isRootBacking { return true }
+    let live = core.liveWindows
+    if live.count <= 1 { return true }
+    if let activeId = core.activeWindowId, live.contains(where: { $0.windowId == activeId }) {
+      return activeId == windowId
+    }
+    return core.preferredNavigationWindow?.windowId == windowId
+  }
+
+  /// Dismisses active text-input focus within this window without disturbing sibling iPad windows.
+  private func resignKeyboardInWindow() {
+    if let window = attachedWindow {
+      window.endEditing(true)
+    } else {
+      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+  }
+
+  /// Clears matching split-view session selections across every open window (e.g. after archiving
+  /// a session or removing a paired computer).
+  private func clearSelectionAcrossWindows(matching predicate: (SessionRef) -> Bool) {
+    for window in core.liveWindows {
+      if let selected = window._selection, predicate(selected) {
+        window._selection = nil
+      }
+    }
+    if let root = core.rootApp, let selected = root._selection, predicate(selected) {
+      root._selection = nil
     }
   }
 
@@ -350,17 +796,23 @@ final class AppModel: @preconcurrency ObservableObject {
   /// again at once, the relay now within reach.
   private func followAccount() {
     let statuses = account.statuses()
+    let initialAccountId = account.signedInId.value
     Task { [weak self] in
       var signedIn: Bool?
-      var accountId = self?.account.signedInId.value
+      var accountId = initialAccountId
       for await status in statuses {
         guard let self else { return }
         let now = status.account != nil
+        let id = status.account?.profile.id
+        // Update signedInId before notifying channels so accountChanged() never observes a stale id.
+        account.signedInId.set(id)
         if now && localMode { localMode = false }
+        if status != .signingIn && id != accountId {
+          await account.regions.clearRelayToken()
+        }
         await account.regions.setActive(now && account.relayOn)
         if signedIn == false && now { allHosts.forEach { host in Task { await host.remote?.retry() } } }
         // Hosts of another account than this one end their connections; the others are tried again.
-        let id = status.account?.profile.id
         if status != .signingIn && id != accountId {
           accountId = id
           allHosts.forEach { host in Task { await host.remote?.accountChanged() } }
@@ -567,7 +1019,7 @@ final class AppModel: @preconcurrency ObservableObject {
       let model = HostModel(
         info: host.info, channel: channel, deviceName: host.deviceName, deviceCache: deviceCache,
         drafts: draftStore)
-      model.app = self
+      model.app = core.rootApp ?? self
       model.remember(host)
       return model
     }
@@ -743,7 +1195,7 @@ final class AppModel: @preconcurrency ObservableObject {
     let model = HostModel(
       info: host.info, channel: channel, deviceName: host.deviceName, deviceCache: deviceCache,
       drafts: draftStore)
-    model.app = self
+    model.app = core.rootApp ?? self
     model.remember(host)
     allHosts.append(model)
     // Pairing again replaces a record that could not be read.
@@ -911,10 +1363,34 @@ final class AppModel: @preconcurrency ObservableObject {
     allHosts.forEach { $0.start() }
   }
 
+  /// Tracks foreground state across all open window scenes so closing or backgrounding one iPad
+  /// window never drops host connections while another window remains in the foreground.
+  func scenePhaseChanged(from old: ScenePhase, to new: ScenePhase) {
+    guard !isRootBacking else {
+      setForeground(new != .background)
+      return
+    }
+    if new == .background {
+      core.foregroundWindowIds.remove(windowId)
+    } else {
+      core.foregroundWindowIds.insert(windowId)
+      if new == .active {
+        core.activeWindowId = windowId
+      }
+    }
+    let anyForeground = !core.foregroundWindowIds.isEmpty
+    if anyForeground != foreground {
+      setForeground(anyForeground)
+    } else if new == .active && old != .active && foreground {
+      receiveShares()
+    }
+  }
+
   /// In the background a dropped connection waits for the foreground before it is made again.
   func setForeground(_ foreground: Bool) {
     guard self.foreground != foreground else { return }
     self.foreground = foreground
+    overviewStore.handleForegroundChange(foreground, in: self)
     // While iOS still runs the app after it leaves, the hosts hear the background pace and their
     // pings are answered, so a quick switch keeps the connections.
     if foreground { endBackgroundTask() } else { holdBackgroundTask() }
@@ -1021,6 +1497,11 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// Opens a page: over the one in front, or in its place when it is opened from the list beside it.
   func open(_ route: AppRoute) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.open(route)
+      return
+    }
+    markWindowActiveIfForeground()
     if regular && (listActs || route == .settings) {
       openInPlace(route)
       return
@@ -1028,12 +1509,17 @@ final class AppModel: @preconcurrency ObservableObject {
     pendingExternalBackfill = nil
     // Dismiss any active keyboard before pushing so it does not linger over the pushed screen
     // or collide with SwiftUI keyboard safe-area layout when popping back.
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    resignKeyboardInWindow()
     paths[stack, default: []].append(route)
   }
 
   /// Takes the page in front away.
   func goBack() {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.goBack()
+      return
+    }
+    markWindowActiveIfForeground()
     guard var path = paths[stack], !path.isEmpty else { return }
     path.removeLast()
     paths[stack] = path
@@ -1041,6 +1527,10 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// Goes back from a page of a Bot's overview to the chat under the overview.
   func goBackToBotChat() {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.goBackToBotChat()
+      return
+    }
     let path = paths[stack] ?? []
     let about = path.lastIndex { if case .botAbout = $0 { true } else { false } }
     guard let about else { return goBack() }
@@ -1049,6 +1539,10 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// Opens a Bot in place of the pages it was made on.
   func openNew(_ bot: BotRef) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openNew(bot)
+      return
+    }
     var path = paths[stack] ?? []
     while let last = path.last {
       switch last {
@@ -1065,6 +1559,11 @@ final class AppModel: @preconcurrency ObservableObject {
   /// Opens a page beside the list in place of the one there. Without a list it goes over the page in
   /// front.
   func openInPlace(_ route: AppRoute) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openInPlace(route)
+      return
+    }
+    markWindowActiveIfForeground()
     guard regular else { return open(route) }
     if route == .settings {
       youInList = true
@@ -1072,7 +1571,7 @@ final class AppModel: @preconcurrency ObservableObject {
       return
     }
     pendingExternalBackfill = nil
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    resignKeyboardInWindow()
     if usesSplitSelection, case .session(let ref) = route {
       paths[stack] = []
       selection = ref
@@ -1092,6 +1591,10 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// Puts a page in the place of the one in front, such as what a form just made.
   func replaceTop(_ route: AppRoute) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.replaceTop(route)
+      return
+    }
     var path = paths[stack] ?? []
     if !path.isEmpty { path.removeLast() }
     paths[stack] = path + [route]
@@ -1099,6 +1602,10 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// Pops the stack in front to its root.
   func popToRoot() {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.popToRoot()
+      return
+    }
     pendingExternalBackfill = nil
     paths[stack] = []
   }
@@ -1111,12 +1618,20 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// Opens New session as a page of the stack in front, in place of one already on top.
   func startNewSession(_ target: NewSessionTarget = NewSessionTarget()) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.startNewSession(target)
+      return
+    }
     if case .newSession? = paths[stack]?.last { paths[stack]?.removeLast() }
     open(.newSession(target))
   }
 
   /// Opens the session New session started, in place of New session itself.
   func openStarted(_ ref: SessionRef) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openStarted(ref)
+      return
+    }
     pendingExternalBackfill = nil
     prefetch(ref)
     if regular, (paths[stack] ?? []).count <= 1 {
@@ -1255,6 +1770,11 @@ final class AppModel: @preconcurrency ObservableObject {
   /// `kettu://session?host=<id>&id=<id>`、`kettu://task?host=<id>&id=<id>`、`kettu://routines?host=<id>`、
   /// `kettu://bot?host=<id>&id=<id>`、`kettu://project?host=<id>&path=<path>` 或配对链接。
   func handle(_ url: URL, regular: Bool) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.handle(url, regular: active.usesSplitSelection)
+      return
+    }
+    markWindowActiveIfForeground()
     if openPairing(url) { return }
     guard url.scheme == "kettu", let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
     let query = Dictionary(
@@ -1295,8 +1815,32 @@ final class AppModel: @preconcurrency ObservableObject {
     }
   }
 
+  /// Opens an Inbox auto-archive summary from an external notification, refreshing `agentInbox`
+  /// when the summary has not yet synced locally.
+  func openExternalInboxItem(hostId: String, itemId: String, sessionId: String?) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openExternalInboxItem(hostId: hostId, itemId: itemId, sessionId: sessionId)
+      return
+    }
+    guard let host = host(hostId) else { return }
+    pendingExternalBackfill = nil
+    section = .inbox
+    overviewStore.side = .inbox
+    selection = nil
+    let route = AppRoute.inboxDetail(.message(hostId: hostId, itemId: itemId, sessionId: sessionId))
+    paths[stack] = [route]
+    if agentInbox.item(hostId: hostId, itemId: itemId) == nil {
+      Task { await agentInbox.refresh(hosts: [host]) }
+    }
+  }
+
   /// 外部入口（通知、灵动岛、小组件、分享）打开会话：按归属合成容器返回栈并保留热启动上下文。
   func openExternalSession(hostId: String, sessionId: String, regular: Bool, hintRoutine: Bool = false) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openExternalSession(
+        hostId: hostId, sessionId: sessionId, regular: active.usesSplitSelection, hintRoutine: hintRoutine)
+      return
+    }
     guard let host = host(hostId) else { return }
     let ref = SessionRef(hostId: hostId, sessionId: sessionId)
     prefetch(ref)
@@ -1342,6 +1886,10 @@ final class AppModel: @preconcurrency ObservableObject {
   /// Opens a Bot's chat over Home from outside the app, its composer in focus when `writes`. `text`
   /// goes into the first message of a Bot nobody wrote to yet.
   func openExternalBot(_ ref: BotRef, text: String? = nil, writes: Bool = false) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openExternalBot(ref, text: text, writes: writes)
+      return
+    }
     guard let host = host(ref.hostId) else { return }
     section = .home
     selection = nil
@@ -1360,6 +1908,10 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// 外部入口打开 Workflow 任务页：已知所属项目时将项目页合成在返回栈下方。
   func openExternalTask(hostId: String, taskId: String, regular: Bool) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openExternalTask(hostId: hostId, taskId: taskId, regular: active.usesSplitSelection)
+      return
+    }
     guard let host = host(hostId) else { return }
     if regular && usesSplitSelection {
       pendingExternalBackfill = nil
@@ -1383,6 +1935,10 @@ final class AppModel: @preconcurrency ObservableObject {
 
   /// 外部入口打开用量页：压在首页之上，仅在当前筛选为其他电脑时限定到那一台。
   func openExternalUsage(hostId: String?) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openExternalUsage(hostId: hostId)
+      return
+    }
     pendingExternalBackfill = nil
     let scoped = ExternalNavigationPlanner.needsHostScopedPush(
       targetHostId: hostId, currentHostFilter: hostFilter)
@@ -1394,6 +1950,10 @@ final class AppModel: @preconcurrency ObservableObject {
   /// Opens the pushed Routines page under Library, scoped to one computer only when the current
   /// filter is set to a different computer.
   func openExternalRoutines(hostId: String?) {
+    if isRootBacking, let active = core.preferredNavigationWindow {
+      active.openExternalRoutines(hostId: hostId)
+      return
+    }
     pendingExternalBackfill = nil
     let needsScopedPush = ExternalNavigationPlanner.needsHostScopedPush(
       targetHostId: hostId, currentHostFilter: hostFilter)
@@ -1470,7 +2030,7 @@ final class AppModel: @preconcurrency ObservableObject {
     case .keepCurrent:
       return
     case .replace(let tab, let plannedStack, let needsBackfill):
-      UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+      resignKeyboardInWindow()
       let targetSection = AppSection(tab)
       let existingStack = section == targetSection ? (paths[.home] ?? []) : []
       let resolved = resolveAppRoutes(plannedStack, preservingFrom: existingStack)
@@ -1618,14 +2178,17 @@ final class AppModel: @preconcurrency ObservableObject {
   /// this device stop. With no host left and no account, the app starts over at the welcome page,
   /// as on first launch.
   func remove(_ host: HostModel) {
-    // The host stops notifying this device first, while it can still be told.
+    // Flush any pending deferred workflow answers and tell the host to stop notifying while still connected.
     Task {
+      await overviewStore.flushPendingAnswers(hostId: host.id)
       await NotificationsModel.shared.forget(host)
       host.stop()
     }
     host.deleteCache()
     PendingShareStore.appGroup?.remove(host: host.id)
     agentInbox.removeHost(host.id)
+    SwarmSessionModel.removeHost(host.id)
+    SwarmUiState.shared.removeHost(host.id)
     allHosts.removeAll { $0.id == host.id }
     let removedId = host.id
     let remainingOwnRelays = allHosts.flatMap(\.ownRelayEndpoints)
@@ -1633,7 +2196,7 @@ final class AppModel: @preconcurrency ObservableObject {
       await account.regions.removeHost(removedId)
       await account.regions.registerOwnRelays(remainingOwnRelays)
     }
-    if selection?.hostId == host.id { selection = nil }
+    clearSelectionAcrossWindows { $0.hostId == host.id }
     if hostFilter == host.id { hostFilter = nil }
     hostOrder = HomeSequenceOrder.removing(host.id, from: hostOrder)
     let prefix = "\(host.id)/"
@@ -1667,15 +2230,17 @@ final class AppModel: @preconcurrency ObservableObject {
   /// `subSessions` false what hangs under it stays in the list. Archiving clears any pin and
   /// Undo restores the pin with the place it had.
   func archive(_ host: HostModel, _ summary: SessionSummary, subSessions: Bool = true) {
+    let target = navigationTarget
     let previousPin = summary.effectivePinScope
     let note = Toast(message: String(localized: "Archived \u{201C}\(summary.shownTitle)\u{201D}")) {
       host.unarchive(summary.id, restorePin: previousPin)
     }
-    host.archive(summary.id, subSessions: subSessions) { [weak self] in
-      if self?.toast?.id == note.id { self?.toast = nil }
+    host.archive(summary.id, subSessions: subSessions) { [weak target] in
+      if target?.toast?.id == note.id { target?.toast = nil }
     }
-    if selection == SessionRef(hostId: host.id, sessionId: summary.id) { selection = nil }
-    toast = note
+    let archived = SessionRef(hostId: host.id, sessionId: summary.id)
+    clearSelectionAcrossWindows { $0 == archived }
+    target.toast = note
   }
 }
 

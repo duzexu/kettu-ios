@@ -134,14 +134,14 @@ struct RootTabs: View {
   }
 
   private var homePage: some View { root(.home) { StandingPage { HomeView() }.equatable() } }
-  private var inboxPage: some View { root(.inbox) { StandingPage { InboxView() }.equatable() } }
+  private var inboxPage: some View { root(.inbox) { StandingPage { OverviewTabRootView() }.equatable() } }
   private var libraryPage: some View { root(.library) { StandingPage { LibraryView() }.equatable() } }
   private var computersPage: some View { root(.computers) { StandingPage { ComputersTab() }.equatable() } }
 
   private var homeIcon: some View { TabIcon.view(.home, "Home", scheme: scheme) }
   private var libraryIcon: some View { TabIcon.view(.library, "Library", scheme: scheme) }
   private func inboxIcon(_ mark: TabMark?) -> some View {
-    TabIcon.view(.inbox, "Inbox", mark: mark, scheme: scheme)
+    TabIcon.view(.overview, "Overview", mark: mark, scheme: scheme)
   }
   private var computersIcon: some View { TabIcon.view(.laptop, "Computers", scheme: scheme) }
   private var newSessionIcon: some View { TabIcon.view(.newSession, "New session", scheme: scheme) }
@@ -221,7 +221,7 @@ struct SideTabs: View {
     VStack(spacing: 12) {
       VStack(spacing: 0) {
         tab(.home) { TabIcon.view(.home, "Home", scheme: scheme) }
-        tab(.inbox) { TabIcon.view(.inbox, "Inbox", mark: mark, scheme: scheme) }
+        tab(.inbox) { TabIcon.view(.overview, "Overview", mark: mark, scheme: scheme) }
         tab(.library) { TabIcon.view(.library, "Library", scheme: scheme) }
         tab(.computers) { TabIcon.view(.laptop, "Computers", scheme: scheme) }
       }
@@ -354,13 +354,15 @@ enum TabIcon {
 }
 
 extension AppModel {
-  /// Only the Inbox tab carries a dot: orange when a hand-off waits, else blue when unread.
+  /// Only the Overview/Inbox tab carries a dot: orange when a request or hand-off waits, else blue when unread.
   func tabMark(_ section: AppSection) -> TabMark? {
     guard section == .inbox else { return nil }
-    switch agentInbox.tabDot {
-    case .waiting: return .waiting
-    case .unread: return .unread
-    case .none: return nil
+    if requests.digest(in: self).any || agentInbox.tabDot == .waiting {
+      return .waiting
     }
+    if agentInbox.tabDot == .unread {
+      return .unread
+    }
+    return nil
   }
 }

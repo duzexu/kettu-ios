@@ -67,6 +67,12 @@
 - **只有系统本身不具备且无法等效提供的能力，才可在对应版本标为不适用。** 必须说明依据和影响范围，保留其他版本的原有能力。遵循上表已确定的目标范围。其他未完成的页面、扩展和系统分支仍需核对。
 - **遇到需要另行确认的范围**，保留该项待核状态，其他独立范围继续适配。
 
+### 音频播放代理
+
+主应用 [AudioPlayback](../../Kettu/Media/AudioClip.swift) 的 `audioPlayerDidFinishPlaying` 和 `audioPlayerDecodeErrorDidOccur` 由非隔离代理回调进入。Swift 6 下，两个局部 `nonisolated(unsafe)` 常量只强持有原 `AVAudioPlayer`，用于在原 `Task { @MainActor in … }` 内比较 `self.player === callbackPlayer`。禁止通过回调引用读写播放状态，保留原任务时序，所有操作继续使用主执行器上的当前播放器。此例外限于这两个回调。
+
+核对[线程内音频](../../Kettu/Session/ThreadMedia.swift)和[音频抽屉](../../Kettu/Session/SessionDrawers.swift)。快速切换或离开后，旧回调应直接返回。当前音频自然结束时重置进度，解码失败时记录不可播放并停止。两条路径沿用[音频会话协调器](../../Kettu/Media/MediaAudioSession.swift)的原释放顺序。
+
 ## 一致性标准
 
 | 维度 | 验收要求 |

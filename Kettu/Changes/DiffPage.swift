@@ -19,7 +19,7 @@ struct DiffPage: View {
   private var file: ChangedFile? { index.map { changes.files[$0] } }
 
   var body: some View {
-    observingProperties([changes.$files, changes.$diffs]) { diffContent }
+    observingProperties([changes.$files, changes.$diffs, changes.$generation]) { diffContent }
   }
 
   @ViewBuilder private var diffContent: some View {
@@ -48,6 +48,7 @@ struct DiffPage: View {
         .disabled((index ?? changes.files.count) >= changes.files.count - 1)
     }
     .kettuOnChange(of: path, initial: true) { if let file { changes.open(file) } }
+    .kettuOnChange(of: changes.generation) { if let file { changes.open(file) } }
     .kettuSensoryFeedback(.selection, trigger: path)
   }
 

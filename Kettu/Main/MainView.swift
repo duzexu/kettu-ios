@@ -61,6 +61,8 @@ enum AppRoute: Hashable {
   case overview
   /// Pushed reading & answering detail page for an Inbox item.
   case inboxDetail(InboxDetailRoute)
+  /// Pushed Overview detail page for a workflow task, session, or routine.
+  case overviewDetail(OverviewDetailRoute)
   case newSession(NewSessionTarget)
   /// Reporting a problem from this iPhone; ticks its crash report when opened from the notice.
   case phoneReport(crash: Bool)
@@ -204,13 +206,18 @@ struct MainView: View {
   var body: some View {
     // The alert reads each host through a deferred binding, outside the window's body.
     observingProperties(
-      [app.requests.$sheet, CrashReports.shared.$notice]
-        + app.allHosts.flatMap { [$0.$info, $0.$account, $0.$refusedAccount, $0.$actionError] }
+      [
+        app.requests.$sheet, app.overviewStore.$reviewQueueSheet, app.overviewStore.$sendFailureAlert,
+        CrashReports.shared.$notice,
+      ]
+        + app.allHosts.flatMap { [$0.$state, $0.$info, $0.$account, $0.$refusedAccount, $0.$actionError] }
     ) { windowContent }
   }
 
   @ViewBuilder private var windowContent: some View {
     let requests = app.requests
+    let overviewStore = app.overviewStore
+    let connectedHostIds = Set(app.hosts.filter { $0.state.isConnected }.map(\.id))
     Group {
       if sizeClass == .regular {
         TabletWorkbenchHost(gridBuilder: Self.workbenchGridBuilder) {
@@ -245,6 +252,10 @@ struct MainView: View {
     .kettuBottomBars(bars)
     .popHost()
     .drawer(isPresented: Binding(get: { requests.sheet }, set: { requests.sheet = $0 })) { NeedDrawer() }
+    .drawer(isPresented: Binding(get: { overviewStore.reviewQueueSheet }, set: { overviewStore.reviewQueueSheet = $0 }))
+    {
+      OverviewWaitingReviewDrawer()
+    }
     .drawer(item: $app.pinning) { PinPlaceDrawer(target: $0) }
     .modifier(RequestReads())
     .pairingRequestSheet(app.pairingRequests)
@@ -273,6 +284,33 @@ struct MainView: View {
       }
     }
     .kettuOnChange(of: sharedKey, initial: true) { openShared() }
+    .kettuOnChange(of: connectedHostIds) { oldIds, newIds in
+      let dropped = oldIds.subtracting(newIds)
+      for hostId in dropped {
+        app.overviewStore.handleHostDisconnected(hostId: hostId)
+      }
+    }
+    .alert(
+      "Could not send",
+      isPresented: Binding(
+        get: { !app.overviewStore.sendFailureAlert.isEmpty },
+        set: { if !$0 { app.overviewStore.clearSendFailureAlert() } }
+      )
+    ) {
+      Button("OK", role: .cancel) {
+        app.overviewStore.clearSendFailureAlert()
+      }
+    } message: {
+      let lines = app.overviewStore.sendFailureAlert.map { failure in
+        let reason = failure.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        return reason.isEmpty
+          ? "\(failure.title) (\(failure.actionLabel))"
+          : "\(failure.title) (\(failure.actionLabel)): \(reason)"
+      }.joined(separator: "\n")
+      Text(
+        "These items were returned to Needs you:\n\(lines)"
+      )
+    }
     .alert(
       "Something went wrong",
       isPresented: Binding(
@@ -435,6 +473,7 @@ struct RouteView: View {
     case .search: SearchView()
     case .overview: NeedPage()
     case .inboxDetail(let route): InboxDetailPage(initialRoute: route)
+    case .overviewDetail(let route): OverviewDetailPage(route: route)
     case .newSession(let target): NewSessionView(target: target)
     case .phoneReport(let crash): PhoneReportPage(crash: crash)
     case .newSubSession(let parent):
